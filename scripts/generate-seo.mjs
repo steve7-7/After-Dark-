@@ -17,6 +17,14 @@ const API = "https://www.eporner.com/api/v2";
 
 // Excluded from generated crawlable pages (age-ambiguous term, even though 18+ only).
 const EXCLUDE_SLUGS = new Set(["teens", "teen"]);
+// Offline-safe keyword hubs used only when the provider category endpoint is unavailable.
+// These are search topics, not a claim that the API returned verified categories.
+const FALLBACK_CATEGORIES = [
+  { id: "fallback-popular", slug: "popular", name: "Popular" },
+  { id: "fallback-trending", slug: "trending", name: "Trending" },
+  { id: "fallback-recent", slug: "recently-added", name: "Recently Added" },
+  { id: "fallback-rated", slug: "top-rated", name: "Top Rated" },
+];
 
 const esc = (s = "") =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -134,10 +142,18 @@ async function mapConcurrent(items, limit, fn) {
 
 async function main() {
   console.log("SEO: fetching categories…");
-  const catData = await api("/categories/");
-  const categories = (catData.categories || []).filter(
-    (c) => c.slug && !EXCLUDE_SLUGS.has(String(c.slug).toLowerCase())
-  );
+  let categories;
+  let providerAvailable = true;
+  try {
+    const catData = await api("/categories/");
+    categories = (catData.categories || []).filter(
+      (c) => c.slug && !EXCLUDE_SLUGS.has(String(c.slug).toLowerCase())
+    );
+  } catch (err) {
+    providerAvailable = false;
+    categories = FALLBACK_CATEGORIES;
+    console.warn(`SEO: category API unavailable (${err.message}); using ${categories.length} offline keyword hubs and skipping live listing fetches.`);
+  }
   console.log(`SEO: ${categories.length} categories (excluded: ${[...EXCLUDE_SLUGS].join(", ")})`);
 
   const catDir = path.join(DIST, "category");
@@ -153,6 +169,10 @@ async function main() {
   const byCategory = new Map(); // slug -> videos[]
   await mapConcurrent(categories, 4, async (cat) => {
     let videos = [];
+    if (!providerAvailable) {
+      byCategory.set(cat.slug, videos);
+      return;
+    }
     try {
       const d = await api("/video/search/", {
         query: cat.name, page: "1", per_page: "12",
