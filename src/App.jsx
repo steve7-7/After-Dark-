@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, Play, Flame, Clock3, Star, ChevronLeft, ChevronRight,
   Menu, X, ShieldCheck, RefreshCw, ArrowLeft, Heart, Users, ExternalLink,
@@ -6,8 +6,9 @@ import {
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 
+const DEFAULT_SORT = "latest";
 const SORTS = [
-  ["most-popular", "Most popular"], ["latest", "Recently added"],
+  ["latest", "Recently added"], ["most-popular", "Most popular"],
   ["top-rated", "Top rated"], ["top-weekly", "Trending this week"],
   ["top-monthly", "Trending this month"], ["longest", "Longest"], ["shortest", "Shortest"],
 ];
@@ -48,17 +49,19 @@ function AgeGate({ onAccept }) {
 
 function VideoCard({ video, saved, onToggleSave }) {
   const thumb = video.default_thumb?.src;
+  const [thumbFailed,setThumbFailed]=useState(false);
   return <article className="video-card">
     <a className="video-open" href={`/watch/${video.id}/`} aria-label={`Open details for ${video.title}`}>
       <div className="thumb-wrap">
-        {thumb ? <img src={thumb} alt="" loading="lazy"/> : <div className="thumb-placeholder"><Play/></div>}
+        {thumb && !thumbFailed ? <img src={thumb} alt="" loading="lazy" decoding="async" onError={()=>setThumbFailed(true)}/> : <div className="thumb-placeholder"><Play/></div>}
+        {video.quality?.hd&&<span className="quality-badge">{Number(video.quality.fps)>=60?"HD · 60 FPS":"HD"}</span>}
         <span className="duration">{video.length_min || "—"}</span><span className="play-overlay"><Play fill="currentColor" size={25}/></span>
       </div>
       <div className="video-info"><h3 title={video.title}>{video.title}</h3>
         <div className="video-meta"><span><Eye size={13}/> {compact(video.views)} views</span><span><Star size={13}/> {video.rate || "—"}</span></div>
       </div>
     </a>
-    <button className={`save-btn ${saved ? "is-saved" : ""}`} onClick={() => onToggleSave(video)} aria-label={saved ? "Remove saved video" : "Save video"}><Heart size={15} fill={saved ? "currentColor" : "none"}/></button>
+    <button className={`save-btn ${saved ? "is-saved" : ""}`} onClick={() => onToggleSave(video)} aria-label={saved ? `Remove ${video.title} from saved listings` : `Save ${video.title}`}><Heart size={15} fill={saved ? "currentColor" : "none"}/></button>
   </article>;
 }
 
@@ -78,10 +81,10 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
   </>;
 }
 
-function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, heading, onPage, emptyAction }) {
+function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, duration, setDuration, clearDuration, heading, onPage, emptyAction }) {
   return <section className="catalogue" id="popular">
     <div className="section-heading catalogue-heading"><div><span className="eyebrow">THE COLLECTION</span><h2>{heading}</h2><p className="subtle">{compact(totalCount)} listings available</p></div>
-      <label className="sort-control">Sort by <select value={sort} onChange={e => setSort(e.target.value)}>{SORTS.map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label>
+      <div className="catalogue-controls"><label className="sort-control">Sort by <select value={sort} onChange={e => setSort(e.target.value)}>{SORTS.map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label><label className="sort-control">Duration <select value={duration} onChange={e => setDuration(e.target.value)}><option value="all">Any length</option><option value="short">Under 10 min</option><option value="medium">10–30 min</option><option value="long">Over 30 min</option></select></label>{duration!=="all"&&<button className="clear-filter" onClick={clearDuration}>Clear duration</button>}</div>
     </div>
     {error && <div className="error-panel"><p>{error}</p><button onClick={retry}>Try again</button></div>}
     {loading && <div className="loading-grid">{Array.from({length:8}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
@@ -93,7 +96,9 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
 
 function VideoDetail({ id, savedIds, toggleSave }) {
   const [video,setVideo]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState("");
-  useEffect(()=>{let active=true; setLoading(true); getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
+  const [related,setRelated]=useState([]),[relatedPage,setRelatedPage]=useState(1),[relatedPages,setRelatedPages]=useState(1),[relatedLoading,setRelatedLoading]=useState(false),[relatedError,setRelatedError]=useState(""),[relatedCategory,setRelatedCategory]=useState(""),[relatedRetry,setRelatedRetry]=useState(0);
+  useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");setRelatedCategory(v?.categories?.[0]?.name||"");setRelatedPage(1);}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
+  useEffect(()=>{if(!video||!relatedCategory)return;let active=true;setRelatedLoading(true);setRelatedError("");searchVideos({query:relatedCategory,page:relatedPage,order:"most-popular",perPage:12}).then(d=>{if(active){setRelated((d.videos||[]).filter(v=>v.id!==video.id));setRelatedPages(d.total_pages||1);}}).catch(e=>active&&setRelatedError(e.message||"Could not load similar listings.")).finally(()=>active&&setRelatedLoading(false));return()=>{active=false;};},[video,relatedCategory,relatedPage,relatedRetry]);
   if(loading) return <div className="detail-loading"><div className="skeleton-player"/><p>Loading listing details…</p></div>;
   if(error || !video) return <div className="detail-empty"><a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a><h2>Listing unavailable</h2><p>{error || "This listing could not be found."}</p></div>;
   const saved=savedIds.includes(video.id);
@@ -112,6 +117,14 @@ function VideoDetail({ id, savedIds, toggleSave }) {
       </div>
       <aside className="detail-sidebar"><div className="side-note"><ShieldCheck/><h3>Browse responsibly</h3><p>Only access lawful material involving consenting adults. Use the provider's reporting and removal processes for policy violations.</p></div><a className="external-link" href={video.url} target="_blank" rel="noreferrer">Open source page <ExternalLink size={14}/></a></aside>
     </div>
+    {video.categories?.length>0&&<section className="related-section" aria-labelledby="related-title">
+      <div className="section-heading related-heading"><div><span className="eyebrow">MORE TO EXPLORE</span><h2 id="related-title">Similar listings</h2><p className="subtle">Browse more in {relatedCategory}.</p></div>
+        {video.categories.length>1&&<div className="category-row related-category-picks" aria-label="Choose a related category">{video.categories.map(c=><button key={c.id} className={`category-chip ${relatedCategory===c.name?"active-chip":""}`} onClick={()=>{setRelatedCategory(c.name);setRelatedPage(1);}}>{c.name}</button>)}</div>}
+      </div>
+      {relatedError&&<div className="error-panel"><p>{relatedError}</p><button onClick={()=>setRelatedRetry(v=>v+1)}>Try again</button></div>}
+      {relatedLoading?<div className="loading-grid">{Array.from({length:8}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>:related.length>0?<div className="video-grid">{related.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>:!relatedError&&<div className="empty-state"><h3>No similar listings found</h3><p>Try another category above.</p></div>}
+      {relatedPages>1&&<div className="pagination"><button disabled={relatedPage<=1||relatedLoading} onClick={()=>setRelatedPage(p=>p-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{relatedPage}</b> of {relatedPages}</span><button disabled={relatedPage>=relatedPages||relatedLoading} onClick={()=>setRelatedPage(p=>p+1)}>Next <ChevronRight size={17}/></button></div>}
+    </section>}
   </main>;
 }
 
@@ -134,10 +147,13 @@ function SavedPage({ saved, savedIds, toggleSave }) {
 export default function App() {
   const [ageOk,setAgeOk]=useState(()=>sessionStorage.getItem("adult-confirmed")==="yes");
   const [route,setRoute]=useState(routeFromPath);
-  const [videos,setVideos]=useState([]),[categories,setCategories]=useState([]);
-  const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState("most-popular");
+  const [videos,setVideos]=useState([]),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
+  const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
   const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(0);
   const [loading,setLoading]=useState(false),[error,setError]=useState(""),[mobileMenu,setMobileMenu]=useState(false);
+  const [categoryTerm,setCategoryTerm]=useState("");
+  const [showAllCategories,setShowAllCategories]=useState(false);
+  const requestId = useRef(0);
   const [saved,setSaved]=useState(()=>{try{return JSON.parse(localStorage.getItem("afterdark-saved")||"[]");}catch{return[];}});
   const savedIds=useMemo(()=>saved.map(v=>v.id),[saved]);
 
@@ -176,8 +192,15 @@ export default function App() {
     const onPop = () => {
       setRoute(routeFromPath());
       setMobileMenu(false);
-      const q = new URLSearchParams(window.location.search).get("q");
-      if (q !== null) { const term = q.trim(); setQuery(term); load({ query: term || "all", page: 1 }); }
+      if (window.location.pathname === "/") {
+        const params = new URLSearchParams(window.location.search);
+        const term = (params.get("q") || "").trim();
+        const nextPage = Math.max(1, Number(params.get("page")) || 1);
+        const nextSort = SORTS.some(([value]) => value === params.get("sort")) ? params.get("sort") : DEFAULT_SORT;
+        const nextDuration = ["all", "short", "medium", "long"].includes(params.get("duration")) ? (params.get("duration") || "all") : "all";
+        setQuery(term); setDuration(nextDuration);
+        load({ query: term || "all", page: nextPage, sort: nextSort, duration: nextDuration, syncUrl: false });
+      }
     };
     document.addEventListener("click", onClick);
     window.addEventListener("popstate", onPop);
@@ -185,15 +208,40 @@ export default function App() {
   },[]);
   useEffect(()=>{localStorage.setItem("afterdark-saved",JSON.stringify(saved));},[saved]);
   async function load(next={}) {
-    const q=next.query??activeQuery,p=next.page??page,s=next.sort??sort;
+    const q=next.query??activeQuery,p=next.page??page,s=next.sort??sort,durationValue=next.duration??duration;
+    const id=++requestId.current;
     setLoading(true);setError("");
-    try {const d=await searchVideos({query:q,page:p,order:s,perPage:24});setVideos(d.videos||[]);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);}
-    catch(e){setError(e.message||"Could not load listings.");setVideos([]);}finally{setLoading(false);}
+    if (next.syncUrl !== false && window.location.pathname === "/") {
+      const params = new URLSearchParams();
+      if (q !== "all") params.set("q", q);
+      if (p > 1) params.set("page", String(p));
+      if (s !== DEFAULT_SORT) params.set("sort", s);
+      if (durationValue !== "all") params.set("duration", durationValue);
+      const search = params.toString();
+      const nextUrl = `/${search ? `?${search}` : ""}`;
+      if (next.pushHistory) window.history.pushState({}, "", nextUrl);
+      else window.history.replaceState({}, "", nextUrl);
+    }
+    try {
+      const lengthBounds = durationValue === "short" ? { maxLength: 10 } : durationValue === "medium" ? { minLength: 10, maxLength: 30 } : durationValue === "long" ? { minLength: 30 } : {};
+      const d=await searchVideos({query:q,page:p,order:s,perPage:24,...lengthBounds});
+      if(id!==requestId.current)return;
+      const seenIds=new Set();
+      const uniqueVideos=(Array.isArray(d.videos)?d.videos:[]).filter(v=>{if(!v?.id||seenIds.has(v.id))return false;seenIds.add(v.id);return true;});
+      setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);
+    } catch(e) {
+      if(id!==requestId.current)return;
+      setError(e.message||"Could not load listings.");setVideos([]);
+    } finally { if(id===requestId.current)setLoading(false); }
   }
-  useEffect(()=>{if(!ageOk)return;const q=new URLSearchParams(window.location.search).get("q");const initial=q&&q.trim()?q.trim():"all";if(q){window.history.replaceState({},"","/");setQuery(initial==="all"?"":initial);}load({query:initial,page:1});getCategories().then(d=>setCategories(d.categories||[])).catch(()=>{});},[ageOk]);
-  function submitSearch(e){e.preventDefault();load({query:query.trim()||"all",page:1});if(window.location.pathname!=="/"){window.history.pushState({},"","/");setRoute({page:"home"});}}
+  async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
+  function browseCategory(term){const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}setQuery(term);load({query:term,page:1,pushHistory:alreadyHome});window.scrollTo({top:520,behavior:"smooth"});}
+  useEffect(()=>{if(!ageOk)return;const params=new URLSearchParams(window.location.search);const term=(params.get("q")||"").trim();const initial=term||"all";const initialPage=Math.max(1,Number(params.get("page"))||1);const initialSort=SORTS.some(([v])=>v===params.get("sort"))?params.get("sort"):DEFAULT_SORT;const initialDuration=["all","short","medium","long"].includes(params.get("duration"))?(params.get("duration")||"all"):"all";setQuery(term);setDuration(initialDuration);load({query:initial,page:initialPage,sort:initialSort,duration:initialDuration});loadCategories();},[ageOk]);
+  function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
+  const suggestedCategories=categories.length?categories.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase())):[{id:"suggest-trending",name:"Trending"},{id:"suggest-popular",name:"Popular"},{id:"suggest-new",name:"New releases"},{id:"suggest-rated",name:"Top rated"}].filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
+  const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,12);
   if(!ageOk)return <AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>;
   return <div className="app-shell">
     <Header mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
@@ -203,13 +251,15 @@ export default function App() {
     {route.page==="home"&&<main>
       <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>Explore a searchable catalogue with popular, newly added and highly rated listings.</p>
         <form className="hero-search" onSubmit={submitSearch}><Search size={20}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue..." aria-label="Search catalogue"/><button type="submit"><Search size={17}/> Explore</button></form>
-        <div className="hero-foot"><span><ShieldCheck size={14}/> 18+ audience</span><span><RefreshCw size={14}/> Live catalogue results</span></div></div>
+        <div className="hero-foot"><span><ShieldCheck size={14}/> 18+ audience</span><span><RefreshCw size={14}/> Live catalogue results</span><a href="#popular">Browse listings ↓</a></div></div>
         <div className="hero-art" aria-hidden="true"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-core"><Play fill="currentColor" size={42}/></div><div className="art-tag tag-one">DISCOVER</div><div className="art-tag tag-two">EXPLORE</div></div>
       </section>
-      <section className="category-section"><div className="section-heading"><div><span className="eyebrow">BROWSE BY TOPIC</span><h2>Popular categories</h2></div><span className="subtle">Choose a category to explore</span></div>
-        <div className="category-row">{categories.slice(0,12).map(cat=>cat.slug?<a key={cat.id} className="category-chip" href={`/category/${encodeURIComponent(cat.slug)}/`}>{cat.name}<span>↗</span></a>:<button key={cat.id} className="category-chip" onClick={()=>{setQuery(cat.name);load({query:cat.name,page:1});}}>{cat.name}</button>)}{categories.length===0&&["Trending","Popular","New releases","Top rated"].map(x=><span className="category-chip muted-chip" key={x}>{x}</span>)}</div>
+      <section className="category-section"><div className="section-heading"><div><span className="eyebrow">BROWSE BY TOPIC</span><h2>Popular categories</h2></div><label className="category-search"><Search size={15}/><input value={categoryTerm} onChange={e=>setCategoryTerm(e.target.value)} placeholder="Find a category" aria-label="Find a category"/></label></div>
+        {categoriesError&&<div className="category-load-error" role="status">{categoriesError} <button onClick={loadCategories}>Retry</button> · Showing suggested searches instead.</div>}
+        <div className="category-row">{visibleCategories.map(cat=><button key={cat.id} className={`category-chip ${categories.length?"":"muted-chip"}`} onClick={()=>browseCategory(cat.name)}>{cat.name}</button>)}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
+        {suggestedCategories.length>12&&!categoryTerm.trim()&&<button className="show-categories" onClick={()=>setShowAllCategories(v=>!v)}>{showAllCategories?"Show fewer topics":"Show all topics"}</button>}
       </section>
-      <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}}/>
+      <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}}/>
       <section className="safety" id="safety"><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
     </main>}
     <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All categories</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
