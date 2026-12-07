@@ -130,3 +130,9 @@ body:has(.gate){overflow:hidden}
 .teaser-cta{display:inline-flex;align-items:center;gap:9px;padding:13px 18px;border-radius:9px;background:#e94c75;color:#fff;font-size:12px;font-weight:700;white-space:nowrap}
 .teaser-cta:hover{background:#f2597f}
 .teaser-cta span{opacity:.75}
+
+/* Play page: dense related listings */
+.related-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:12px 0 16px;border-top:1px solid var(--line);margin-top:6px}
+.related-browse-link{font-size:11px;font-weight:600;color:#f4a0b7;border:1px solid #4a2f3c;border-radius:7px;padding:9px 13px;white-space:nowrap}
+.related-browse-link:hover{background:#2a1c25;color:#fff}
+.related-section .video-grid.dense{margin-top:4px}

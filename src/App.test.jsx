@@ -38,19 +38,46 @@ describe("core discovery flows", () => {
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ order: "latest", page: 1 }));
   });
 
-  it("shows paginated similar listings from the current video's category", async () => {
+  it("shows a dense grid of related listings from the current video's category", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({ ...sampleVideo, categories: [{ id: "cat-1", name: "BBW", slug: "bbw" }] });
+    const relatedVideos = Array.from({ length: 48 }, (_, i) => ({ ...sampleVideo, id: `related00${i}`, title: `Related ${i}` }));
+    searchVideos.mockImplementation(async ({ query }) => query === "BBW"
+      ? { videos: relatedVideos, total_pages: 40, total_count: 1920 }
+      : { videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /More in “BBW”/ });
+    await screen.findByText("Related 0");
+    // 48 per batch on the dense grid, not the old 12.
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "BBW", page: 1, perPage: 48 }));
+    expect(container.querySelectorAll(".related-section .video-grid.dense article")).toHaveLength(48);
+    // Appending, not replacing.
+    await userEvent.click(screen.getByRole("button", { name: /Load 48 more/ }));
+    await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "BBW", page: 2, perPage: 48 })));
+  });
+
+  it("switches related listings to another category without a reload", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({ ...sampleVideo, categories: [{ id: "cat-1", name: "BBW" }, { id: "cat-2", name: "Amateur" }] });
+    searchVideos.mockResolvedValue({ videos: [{ ...sampleVideo, id: "other000001", title: "Other listing" }], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await screen.findByRole("heading", { name: /More in “BBW”/ });
+    await userEvent.click(screen.getByRole("button", { name: "Amateur" }));
+    await screen.findByRole("heading", { name: /More in “Amateur”/ });
+    await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Amateur", page: 1 })));
+  });
+
+  it("never repeats the current listing in its related grid", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/abcdefghijk/");
     getVideoById.mockResolvedValue({ ...sampleVideo, categories: [{ id: "cat-1", name: "BBW" }] });
-    const relatedVideos = Array.from({ length: 12 }, (_, i) => ({ ...sampleVideo, id: `related00${i}`, title: `Related ${i}` }));
-    searchVideos.mockImplementation(async ({ query, page }) => query === "BBW"
-      ? { videos: relatedVideos, total_pages: 2, total_count: 24 }
-      : { videos: [], total_pages: 1, total_count: 0 });
-    render(<App />);
-    await screen.findByRole("heading", { name: "Similar listings" });
-    await screen.findByText("Related 0");
-    await userEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "BBW", page: 2, perPage: 12 })));
+    searchVideos.mockResolvedValue({ videos: [{ ...sampleVideo, id: "abcdefghijk", title: "Sample listing" }], total_pages: 1, total_count: 1 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /More in “BBW”/ });
+    await waitFor(() => expect(container.querySelector(".related-section .empty-state")).toBeTruthy());
+    expect(container.querySelectorAll(".related-section .video-grid.dense article")).toHaveLength(0);
   });
 
   it("requires age confirmation before loading catalogue data", async () => {

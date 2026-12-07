@@ -163,11 +163,92 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
   </section>;
 }
 
+// The play page used to show twelve related listings with one-screen paging,
+// which is a dead end for a catalogue this size. This pulls 48 at a time on a
+// dense grid, appends on demand, and lets the reader retarget by any category
+// the current listing carries or by search term.
+const RELATED_PAGE_SIZE = 48;
+
+function RelatedListings({ video, savedIds, toggleSave }) {
+  const categories=video.categories||[];
+  const [category,setCategory]=useState(categories[0]?.name||"");
+  const [query,setQuery]=useState(categories[0]?.name||"");
+  const [order,setOrder]=useState("most-popular");
+  const [videos,setVideos]=useState([]);
+  const [page,setPage]=useState(1);
+  const [totalPages,setTotalPages]=useState(1);
+  const [totalCount,setTotalCount]=useState(0);
+  const [loading,setLoading]=useState(true);
+  const [loadingMore,setLoadingMore]=useState(false);
+  const [error,setError]=useState("");
+  const [retry,setRetry]=useState(0);
+  const seen=useRef(new Set());
+  const requestId=useRef(0);
+
+  async function fetchPage(nextPage,{append=false}={}){
+    if(!query)return;
+    const id=++requestId.current;
+    append?setLoadingMore(true):setLoading(true);
+    setError("");
+    try{
+      const d=await searchVideos({query,page:nextPage,order,perPage:RELATED_PAGE_SIZE,fields:"categories"});
+      if(id!==requestId.current)return;
+      const fresh=[];
+      for(const v of (Array.isArray(d.videos)?d.videos:[])){
+        if(!v?.id||v.id===video.id||seen.current.has(v.id))continue;
+        seen.current.add(v.id);
+        fresh.push(v);
+      }
+      setVideos(prev=>append?[...prev,...fresh]:fresh);
+      setTotalPages(d.total_pages||1);
+      setTotalCount(d.total_count||0);
+      setPage(nextPage);
+    }catch(e){
+      if(id===requestId.current)setError(e.message||"Could not load more listings.");
+    }finally{
+      if(id===requestId.current){setLoading(false);setLoadingMore(false);}
+    }
+  }
+
+  useEffect(()=>{seen.current=new Set();setVideos([]);setPage(1);fetchPage(1);},[query,order,retry]);
+
+  function pick(name){setCategory(name);setQuery(name);}
+  const canLoadMore=page<totalPages&&videos.length>0&&!loading;
+
+  return <section className="related-section" aria-labelledby="related-title">
+    <div className="section-heading related-heading">
+      <div>
+        <span className="eyebrow">KEEP WATCHING</span>
+        <h2 id="related-title">{query?`More in “${query}”`:"More listings"}</h2>
+        <p className="subtle">{loading?"Loading…":`${compact(totalCount)} listings in this thread. Showing ${videos.length} on this page, ${RELATED_PAGE_SIZE} per batch.`}</p>
+      </div>
+      <a className="related-browse-link" href={query?`/browse/${(categories.find(c=>c.name===query)?.slug)||""}`:"/browse"}>Browse the full catalogue →</a>
+    </div>
+
+    <div className="related-controls">
+      <div className="category-row related-category-picks" aria-label="Choose a related category">
+        {categories.map(c=><button key={c.id} className={`category-chip ${category===c.name?"active-chip":""}`} onClick={()=>pick(c.name)}>{c.name}</button>)}
+        <button className={`category-chip ${category==="all"?"active-chip":""}`} onClick={()=>{setCategory("all");setQuery("all");}}>Everything</button>
+        {video.pornstars?.length>0&&<button className={`category-chip ${category===video.pornstars[0].name?"active-chip":""}`} onClick={()=>pick(video.pornstars[0].name)}>{video.pornstars[0].name}</button>}
+      </div>
+      <label className="sort-control">Sort by <select value={order} onChange={e=>setOrder(e.target.value)}>{SORTS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+    </div>
+
+    {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>setRetry(v=>v+1)}>Try again</button></div>}
+    {loading&&<div className="loading-grid dense">{Array.from({length:18}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
+    {!loading&&videos.length>0&&<div className="video-grid dense">{videos.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>}
+    {!loading&&videos.length===0&&!error&&<div className="empty-state"><h3>No related listings found</h3><p>Try another category above, or open the full catalogue.</p><a className="primary-btn" href="/browse">Browse all listings</a></div>}
+
+    {canLoadMore&&<div className="browse-more">
+      <button className="primary-btn" disabled={loadingMore} onClick={()=>fetchPage(page+1,{append:true})}>{loadingMore?"Loading…":`Load ${RELATED_PAGE_SIZE} more`}</button>
+      <span className="subtle">Page {page} of {compact(totalPages)} · {compact(totalCount)} listings</span>
+    </div>}
+  </section>;
+}
+
 function VideoDetail({ id, savedIds, toggleSave }) {
   const [video,setVideo]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState("");
-  const [related,setRelated]=useState([]),[relatedPage,setRelatedPage]=useState(1),[relatedPages,setRelatedPages]=useState(1),[relatedLoading,setRelatedLoading]=useState(false),[relatedError,setRelatedError]=useState(""),[relatedCategory,setRelatedCategory]=useState(""),[relatedRetry,setRelatedRetry]=useState(0);
-  useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");setRelatedCategory(v?.categories?.[0]?.name||"");setRelatedPage(1);}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
-  useEffect(()=>{if(!video||!relatedCategory)return;let active=true;setRelatedLoading(true);setRelatedError("");searchVideos({query:relatedCategory,page:relatedPage,order:"most-popular",perPage:12}).then(d=>{if(active){setRelated((d.videos||[]).filter(v=>v.id!==video.id));setRelatedPages(d.total_pages||1);}}).catch(e=>active&&setRelatedError(e.message||"Could not load similar listings.")).finally(()=>active&&setRelatedLoading(false));return()=>{active=false;};},[video,relatedCategory,relatedPage,relatedRetry]);
+  useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
   if(loading) return <div className="detail-loading"><div className="skeleton-player"/><p>Loading listing details…</p></div>;
   if(error || !video) return <div className="detail-empty"><a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a><h2>Listing unavailable</h2><p>{error || "This listing could not be found."}</p></div>;
   const saved=savedIds.includes(video.id);
@@ -186,14 +267,7 @@ function VideoDetail({ id, savedIds, toggleSave }) {
       </div>
       <aside className="detail-sidebar"><div className="side-note"><ShieldCheck/><h3>Browse responsibly</h3><p>Only access lawful material involving consenting adults. Use the provider's reporting and removal processes for policy violations.</p></div><a className="external-link" href={video.url} target="_blank" rel="noreferrer">Open source page <ExternalLink size={14}/></a></aside>
     </div>
-    {video.categories?.length>0&&<section className="related-section" aria-labelledby="related-title">
-      <div className="section-heading related-heading"><div><span className="eyebrow">MORE TO EXPLORE</span><h2 id="related-title">Similar listings</h2><p className="subtle">Browse more in {relatedCategory}.</p></div>
-        {video.categories.length>1&&<div className="category-row related-category-picks" aria-label="Choose a related category">{video.categories.map(c=><button key={c.id} className={`category-chip ${relatedCategory===c.name?"active-chip":""}`} onClick={()=>{setRelatedCategory(c.name);setRelatedPage(1);}}>{c.name}</button>)}</div>}
-      </div>
-      {relatedError&&<div className="error-panel"><p>{relatedError}</p><button onClick={()=>setRelatedRetry(v=>v+1)}>Try again</button></div>}
-      {relatedLoading?<div className="loading-grid">{Array.from({length:8}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>:related.length>0?<div className="video-grid">{related.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>:!relatedError&&<div className="empty-state"><h3>No similar listings found</h3><p>Try another category above.</p></div>}
-      {relatedPages>1&&<div className="pagination"><button disabled={relatedPage<=1||relatedLoading} onClick={()=>setRelatedPage(p=>p-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{relatedPage}</b> of {relatedPages}</span><button disabled={relatedPage>=relatedPages||relatedLoading} onClick={()=>setRelatedPage(p=>p+1)}>Next <ChevronRight size={17}/></button></div>}
-    </section>}
+    <RelatedListings video={video} savedIds={savedIds} toggleSave={toggleSave}/>
   </main>;
 }
 
