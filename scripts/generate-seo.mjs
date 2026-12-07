@@ -16,9 +16,18 @@ import {
 import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+// DIST and API are overridable so the generator can be exercised against a
+// fixture provider in tests without touching the real build output.
+const DIST = process.env.AFTERDARK_DIST || path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
-const API = "https://www.eporner.com/api/v2";
+const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
+
+// Hub pagination. Page 1 keeps /category/<slug>/ so existing links and the
+// canonical stay put; extra pages are real static documents. Two provider
+// slices (48 listings) feed up to HUB_MAX_PAGES; beyond that the catalogue
+// browser at /browse/<slug>/ is the honest route to the rest.
+const HUB_PAGE_SIZE = 24;
+const HUB_MAX_PAGES = 2;
 
 // Topic moderation lives in src/content.js so the generated pages, the sitemap
 // and the in-app topic chips all apply one rule (see isExcludedTopic).
@@ -121,7 +130,9 @@ async function main() {
   //    so pages and /watch routes are built from it rather than skipped: the
   //    snapshot is what the app itself falls back to on a failed request.
   const videoIndex = new Map(); // id -> { video, cats: Set<slug> }
-  const byCategory = new Map(); // slug -> videos[]
+  const byCategory = new Map(); // slug -> videos[] (page 1 + page 2, up to 48)
+  const totals = new Map();     // slug -> provider total_count, for honest copy
+  const extraPages = [];        // { slug, name, page } for /category/<slug>/page/<n>/
   const usingArchive = !providerAvailable && snapshotListings.length > 0;
   if (usingArchive) {
     console.warn(`SEO: provider unavailable; building from the ${snapshotListings.length}-listing snapshot instead of skipping.`);
@@ -147,10 +158,24 @@ async function main() {
     }
     try {
       const d = await api("/video/search/", {
-        query: cat.name, page: "1", per_page: "12",
+        query: cat.name, page: "1", per_page: "24",
         order: "most-popular", thumbsize: "big", thumbs: "default",
       });
       videos = (d.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
+      totals.set(cat.slug, Number(d.total_count) || 0);
+      // A second slice only when the first came back full: an empty or short
+      // response means there is no useful page 2 to publish.
+      if (videos.length >= HUB_PAGE_SIZE) {
+        const d2 = await api("/video/search/", {
+          query: cat.name, page: "2", per_page: "24",
+          order: "most-popular", thumbsize: "big", thumbs: "default",
+        });
+        const more = (d2.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
+        if (more.length) {
+          videos = videos.concat(more);
+          totals.set(cat.slug, Number(d2.total_count) || totals.get(cat.slug) || 0);
+        }
+      }
     } catch (err) {
       console.warn(`SEO: listing fetch failed for ${cat.slug}: ${err.message}`);
     }
@@ -212,31 +237,54 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
   });
   console.log(`SEO: wrote ${watchWritten} /watch/<id>/ pages`);
 
-  // 3) prerender /category/<slug>/ pages (linking to /watch/<id>/)
+  // 3) prerender /category/<slug>/ pages (linking to /watch/<id>/), and one
+  //    extra page per hub that has more listings than fit on the first one.
+  //    Each page is a real, self-canonical document with its own title,
+  //    description and ItemList — not a JS-driven "page 2" that Google sees as
+  //    a duplicate of page 1.
   const generated = [];
   for (const cat of categories) {
-    const videos = byCategory.get(cat.slug) || [];
-    const canonical = `${BASE}/category/${cat.slug}/`;
-    const title = `${cat.name} Videos — AfterDark`;
-    const description = `Browse ${cat.name} listings on AfterDark: the provider's most-watched results for that topic, refreshed at build time. Adults only, 18+.`;
-    const itemList = {
-      "@context": "https://schema.org",
-      "@type": "ItemList",
-      name: `${cat.name} videos`,
-      url: canonical,
-      numberOfItems: videos.length,
-      itemListElement: videos.map((v, i) => ({
-        "@type": "ListItem", position: i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
-      })),
-    };
-    const html = shell({
-      title, description, canonical,
-      // An empty hub is thin content: keep it reachable for visitors, with an
-      // explicit noindex so it cannot drag the rest of the site down.
-      robots: videos.length ? "index,follow" : "noindex,follow",
-      body: `<main class="wrap">
+    const all = byCategory.get(cat.slug) || [];
+    const total = totals.get(cat.slug) || all.length;
+    const pageCount = Math.min(HUB_MAX_PAGES, Math.max(1, Math.ceil(all.length / HUB_PAGE_SIZE)));
+    const hubCanonical = (n) => (n === 1 ? `${BASE}/category/${cat.slug}/` : `${BASE}/category/${cat.slug}/page/${n}/`);
+    let firstPageVideos = all.slice(0, HUB_PAGE_SIZE);
+
+    for (let pageNo = 1; pageNo <= pageCount; pageNo++) {
+      const videos = all.slice((pageNo - 1) * HUB_PAGE_SIZE, pageNo * HUB_PAGE_SIZE);
+      if (pageNo > 1 && videos.length === 0) break;
+      const canonical = hubCanonical(pageNo);
+      const pageSuffix = pageNo > 1 ? ` — Page ${pageNo}` : "";
+      const title = `${cat.name} Videos${pageSuffix} — AfterDark`;
+      const description = pageNo === 1
+        ? `Browse ${cat.name} listings on AfterDark: the provider's most-watched results for that topic, refreshed at build time. Adults only, 18+.`
+        : `Page ${pageNo} of the ${cat.name} topic hub on AfterDark, continuing the provider's most-watched results for that topic. Adults only, 18+.`;
+      const itemList = {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: `${cat.name} videos${pageSuffix}`,
+        url: canonical,
+        numberOfItems: videos.length,
+        itemListElement: videos.map((v, i) => ({
+          "@type": "ListItem", position: (pageNo - 1) * HUB_PAGE_SIZE + i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+        })),
+      };
+      // Rel=prev/next is no longer a Google indexing signal, but paginated
+      // hubs still need crawlable links, so a visible pager carries it.
+      const pager = pageCount > 1
+        ? `<nav class="pagination" aria-label="${esc(cat.name)} pages">${Array.from({ length: pageCount }, (_, i) => i + 1)
+            .map((n) => (n === pageNo
+              ? `<span aria-current="page">${n}</span>`
+              : `<a href="${esc(hubCanonical(n).replace(BASE, ""))}">${n}</a>`)).join(" ")}</nav>`
+        : "";
+      const html = shell({
+        title, description, canonical,
+        // An empty hub is thin content: keep it reachable for visitors, with an
+        // explicit noindex so it cannot drag the rest of the site down.
+        robots: videos.length ? "index,follow" : "noindex,follow",
+        body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
-<h1>${esc(cat.name)} listings</h1>
+<h1>${esc(cat.name)} listings${pageNo > 1 ? ` <small>page ${pageNo}</small>` : ""}</h1>
 ${(() => {
   const lead = [...videos].sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))[0];
   const longest = videos.map((v) => v.length_min).filter(Boolean).filter((m) => /^\d+:\d{2}$/.test(m))
@@ -249,19 +297,34 @@ ${(() => {
     leadTitle: lead?.title,
     builtISO: today,
   });
-  return `<p class="sub">${esc(copy.intro)}</p>
+  // Page 1 carries the hub prose; later pages add their own line so they are
+  // not near-duplicates of page 1 with a different grid.
+  const position = pageNo > 1
+    ? `<p class="sub">This is page ${pageNo} of ${pageCount} for ${esc(cat.name)}. ${total > all.length
+        ? `The provider reports ${compact(total)} listings for this topic and AfterDark bakes the most-watched ${all.length} into static pages, so the <a href="/browse/${esc(cat.slug)}/">catalogue browser</a> is the way to reach the rest.`
+        : `Earlier pages hold the preceding listings; the <a href="/browse/${esc(cat.slug)}/">catalogue browser</a> pages through the whole set.`}</p>`
+    : "";
+  return `${position}<p class="sub">${esc(copy.intro)}</p>
 <p class="sub">${esc(copy.context)}</p>
 <p class="sub">${copy.tips}</p>`;
 })()}
 <div class="notice">18+ adults only. Third-party metadata and thumbnails; listings may be mismatched, mislabeled or low quality. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
+${pager}
 <script type="application/ld+json">${ld(itemList)}</script>
 </main>`,
-    });
-    const dir = path.join(catDir, cat.slug);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, "index.html"), html);
-    generated.push({ slug: cat.slug, name: cat.name });
+      });
+      const dir = pageNo === 1 ? path.join(catDir, cat.slug) : path.join(catDir, cat.slug, "page", String(pageNo));
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, "index.html"), html);
+      if (pageNo === 1) {
+        generated.push({ slug: cat.slug, name: cat.name });
+        firstPageVideos = videos;
+      } else {
+        extraPages.push({ slug: cat.slug, name: cat.name, page: pageNo });
+      }
+    }
+    byCategory.set(cat.slug, firstPageVideos);
   }
 
   // 4) /category/ index hub — a real directory: a jump bar, letter sections,
@@ -345,6 +408,14 @@ ${sections}
       freq: "weekly",
       image: (byCategory.get(g.slug) || [])[0]?.default_thumb?.src,
     })),
+    // Continuation pages. Only listed when they hold real listings, and they
+    // reuse the hub's lastmod because they are rebuilt from the same fetch.
+    ...extraPages.map((p) => ({
+      loc: `${BASE}/category/${p.slug}/page/${p.page}/`,
+      priority: "0.5",
+      freq: "weekly",
+      image: (byCategory.get(p.slug) || [])[0]?.default_thumb?.src,
+    })),
     ...[...videoIndex.values()].map(({ video: v }) => ({
       loc: watchUrl(v.id),
       priority: "0.6",
@@ -388,7 +459,7 @@ Disallow: /*&production=
 Sitemap: ${BASE}/sitemap.xml
 `);
 
-  console.log(`SEO: done — ${generated.length} category pages (${hubsWithContent.length} with listings), ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs) and robots.txt written to dist/`);
+  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs) and robots.txt written to dist/`);
 }
 
 main().catch((err) => {
