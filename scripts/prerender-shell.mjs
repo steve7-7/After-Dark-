@@ -152,6 +152,7 @@ function shellBody(listings) {
       <a class="brand" href="/"><span class="brand-mark">AD</span><span>AFTER<span class="brand-accent">DARK</span><small>VIDEO DISCOVERY</small></span></a>
       <nav class="nav">
         <a href="/">Discover</a>
+        <a href="/browse">Browse</a>
         <a href="/performers">Performers</a>
         <a href="/category/">Topics</a>
         <a href="/saved">Saved</a>
@@ -264,6 +265,37 @@ export function performerGridMarkup(performers) {
     </li>`).join("\n      ");
 }
 
+// /browse is a client-rendered catalogue view; without this it has no HTML at
+// all. The static page explains what the browser does and pre-links the
+// strongest topics, so it is indexable and useful with JavaScript off.
+async function writeBrowsePage(topics) {
+  const canonical = `${BASE}/browse`;
+  const byCount = [...topics].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
+  const links = (byCount.length ? byCount : topics).slice(0, 36).map((t) =>
+    `<li><a href="/browse/${esc(t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}/">${esc(t.name)}${Number(t.count) ? `<small>${formatCount(t.count)}</small>` : ""}</a></li>`).join("\n        ");
+
+  const html = shell({
+    title: "Browse every listing — the full catalogue — AfterDark",
+    description: "Browse the whole AfterDark catalogue in a dense, fast view: sixty listings at a time, with search, sort and production filters. Adults only, 18+.",
+    canonical,
+    body: `<main class="wrap">
+<span class="eyebrow">Catalogue</span>
+<h1>Browse every listing</h1>
+<p class="sub">The homepage shows a handful of results. This view pulls the catalogue sixty listings at a time and keeps going, so you can move through it quickly instead of paging one screen at a time.</p>
+<p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.</p>
+<div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> · <a href="/">Back to discover</a></div>
+<h2 style="font-size:16px;margin:24px 0 6px">Start with a topic</h2>
+<ul class="cat-index" style="list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px">
+        ${links}
+</ul>
+<p class="sub" style="margin-top:20px"><a href="/browse">Open the live catalogue browser →</a> — it needs JavaScript, the topic links above do not.</p>
+</main>`,
+  });
+  await mkdir(path.join(DIST, "browse"), { recursive: true });
+  await writeFile(path.join(DIST, "browse", "index.html"), html);
+  return (byCount.length ? byCount : topics).slice(0, 36).length;
+}
+
 async function writePerformersPage(performers) {
   const canonical = `${BASE}/performers`;
   const known = performers.length;
@@ -356,6 +388,10 @@ async function main() {
 
   // Prerendered performer directory page: /performers is otherwise purely
   // client-rendered, so it needs its own static HTML to be indexable.
+  const browseTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  const browseLinks = await writeBrowsePage(browseTopics);
+  console.log(`prerender: /browse written with ${browseLinks} topic links`);
+
   const performerCount = await writePerformersPage(snapshotPerformers);
   console.log(`prerender: /performers written with ${performerCount} performers`);
 

@@ -258,3 +258,66 @@ describe("production filter", () => {
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ fields: "categories" }));
   });
 });
+
+describe("dense catalogue browser", () => {
+  const row = (i) => ({ ...sampleVideo, id: `vid${String(i).padStart(8, "0")}`, title: `Listing ${i}`, categories: [{ slug: "homemade" }] });
+
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/browse");
+    sessionStorage.setItem("adult-confirmed", "yes");
+  });
+
+  it("requests a large page from the search endpoint", async () => {
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 500, total_count: 4606898 });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".video-grid.dense")).toBeTruthy());
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ perPage: 60, page: 1 }));
+    expect(screen.getByText(/4\.6M listings match/)).toBeTruthy();
+  });
+
+  it("appends the next batch instead of replacing it", async () => {
+    searchVideos.mockImplementation(async ({ page }) => ({
+      videos: page === 1 ? [row(1), row(2)] : [row(3), row(4)],
+      total_pages: 9,
+      total_count: 500,
+    }));
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: /Load 60 more/ }));
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(4));
+    expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+  });
+
+  it("drops duplicate ids across batches", async () => {
+    searchVideos
+      .mockResolvedValueOnce({ videos: [row(1), row(2)], total_pages: 9, total_count: 500 })
+      .mockResolvedValueOnce({ videos: [row(2), row(3)], total_pages: 9, total_count: 500 });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: /Load 60 more/ }));
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(3));
+  });
+
+  it("searches from the browse bar without a reload", async () => {
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await screen.findByText("Listing 1");
+    await userEvent.type(screen.getByRole("textbox", { name: "Search the catalogue" }), "yoga");
+    await userEvent.click(screen.getAllByRole("button", { name: "Search" }).at(-1));
+    await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "yoga", page: 1 })));
+  });
+
+  it("hides Load more when there is nothing left", async () => {
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await screen.findByText("Listing 1");
+    expect(screen.queryByRole("button", { name: /Load 60 more/ })).toBeNull();
+  });
+
+  it("starts on a topic from /browse/<slug>/", async () => {
+    window.history.replaceState({}, "", "/browse/big-tits");
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "big tits" })));
+  });
+});

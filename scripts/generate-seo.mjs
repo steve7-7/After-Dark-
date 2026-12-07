@@ -327,7 +327,7 @@ ${sections}
   //  * image entries for pages whose thumbnails are worth indexing;
   //  * changefreq/priority are ignored by Google, so they are kept minimal.
   const staticPages = [
-    "/", "/category/", "/performers",
+    "/", "/category/", "/performers", "/browse",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
   // A hub is only worth indexing when it has listings; an empty topic page is a
@@ -336,8 +336,8 @@ ${sections}
   const urls = [
     ...staticPages.map((p) => ({
       loc: `${BASE}${p}`,
-      priority: p === "/" ? "1.0" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
-      freq: p === "/performers" ? "weekly" : "monthly",
+      priority: p === "/" ? "1.0" : p === "/browse" ? "0.9" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
+      freq: p === "/performers" || p === "/browse" ? "weekly" : "monthly",
     })),
     ...hubsWithContent.map((g) => ({
       loc: `${BASE}/category/${g.slug}/`,
