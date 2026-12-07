@@ -311,7 +311,8 @@ async function main() {
   const performerCount = await writePerformersPage(snapshotPerformers);
   console.log(`prerender: /performers written with ${performerCount} performers`);
 
-  // Refresh robots.txt with a sitemap reference pointing at the live domain.
+  // robots.txt is owned by generate-seo.mjs (which runs first); only report on
+  // it here so the crawl directives cannot be clobbered by a later step.
   const sitemapPath = path.join(DIST, "sitemap.xml");
   let sitemapUrls = [];
   try {
@@ -320,11 +321,9 @@ async function main() {
   } catch {
     sitemapUrls = [`${BASE}/`];
   }
-  await writeFile(path.join(DIST, "robots.txt"),
-    `User-agent: *\nAllow: /\n\nSitemap: ${BASE}/sitemap.xml\n`);
 
   console.log(`prerender: homepage written (${listings.length} listings, ${body.length} bytes of markup)`);
-  console.log(`prerender: robots.txt refreshed, ${sitemapUrls.length} sitemap URLs present`);
+  console.log(`prerender: ${sitemapUrls.length} sitemap URLs present`);
 }
 
 main().catch((err) => {

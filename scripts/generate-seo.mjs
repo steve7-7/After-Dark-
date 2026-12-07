@@ -124,9 +124,15 @@ async function main() {
   await mapConcurrent(categories, 4, async (cat) => {
     let videos = [];
     if (!providerAvailable) {
-      // No live feed: give every hub the archive set so the hub pages are not
-      // empty shelves, and record the grouping for the watch-page breadcrumbs.
-      videos = snapshotListings.slice(0, 12);
+      // No live feed. Only show a listing under a hub when its own keywords or
+      // title actually mention that topic — never the same archive set on all
+      // 108 hubs, which would be 108 near-duplicate pages and invite a Google
+      // duplicate-content filter. Hubs with no real match stay honestly empty.
+      const name = String(cat.name).toLowerCase();
+      videos = snapshotListings.filter((v) => {
+        const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
+        return haystack.includes(name);
+      }).slice(0, 12);
       byCategory.set(cat.slug, videos);
       for (const v of videos) videoIndex.get(v.id)?.cats.add(cat.slug);
       return;
@@ -217,6 +223,9 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
     };
     const html = shell({
       title, description, canonical,
+      // An empty hub is thin content: keep it reachable for visitors, with an
+      // explicit noindex so it cannot drag the rest of the site down.
+      robots: videos.length ? "index,follow" : "noindex,follow",
       body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings</h1>
@@ -288,31 +297,75 @@ ${sections}
   });
   await writeFile(path.join(catDir, "index.html"), indexHtml);
 
-  // 5) sitemap.xml — static + categories + watch pages
+  // 5) sitemap.xml — static + categories + watch pages.
+  //
+  // Google's rules applied here:
+  //  * only canonical, 200-status URLs (a sitemap must not advertise empties);
+  //  * lastmod reflects real content change, not "now" on every deploy;
+  //  * image entries for pages whose thumbnails are worth indexing;
+  //  * changefreq/priority are ignored by Google, so they are kept minimal.
   const today = new Date().toISOString().slice(0, 10);
   const staticPages = [
     "/", "/category/", "/performers",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
+  // A hub is only worth indexing when it has listings; an empty topic page is a
+  // soft 404 and thin content in Google's eyes.
+  const hubsWithContent = generated.filter((g) => (byCategory.get(g.slug) || []).length > 0);
   const urls = [
     ...staticPages.map((p) => ({
       loc: `${BASE}${p}`,
       priority: p === "/" ? "1.0" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
       freq: p === "/performers" ? "weekly" : "monthly",
     })),
-    ...generated.map((g) => ({ loc: `${BASE}/category/${g.slug}/`, priority: "0.7", freq: "weekly" })),
-    ...[...videoIndex.keys()].map((id) => ({ loc: watchUrl(id), priority: "0.6", freq: "monthly" })),
+    ...hubsWithContent.map((g) => ({
+      loc: `${BASE}/category/${g.slug}/`,
+      priority: "0.7",
+      freq: "weekly",
+      image: (byCategory.get(g.slug) || [])[0]?.default_thumb?.src,
+    })),
+    ...[...videoIndex.values()].map(({ video: v }) => ({
+      loc: watchUrl(v.id),
+      priority: "0.6",
+      freq: "monthly",
+      // Last real change, not the build time: Google ignores lastmod when it
+      // moves on every deploy.
+      lastmod: String(v.added || "").slice(0, 10) || today,
+      image: v.default_thumb?.src,
+    })),
   ];
-  const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
-    .map((u) => `  <url><loc>${esc(u.loc)}</loc><lastmod>${today}</lastmod><changefreq>${u.freq}</changefreq><priority>${u.priority}</priority></url>`)
-    .join("\n")}\n</urlset>\n`;
+  const img = (src) => (src ? `<image:image><image:loc>${esc(src)}</image:loc></image:image>` : "");
+  const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${urls
+    .map((u) => `  <url><loc>${esc(u.loc)}</loc><lastmod>${u.lastmod || today}</lastmod><changefreq>${u.freq}</changefreq><priority>${u.priority}</priority>${
+      u.image ? img(u.image) : ""
+    }</url>`)
+    .join("\n")}
+</urlset>
+`;
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
 
-  // 6) robots.txt
+  // 6) robots.txt — point at the sitemap and keep facets/no-value routes out.
+  //    (Crawl-delay is not a Google directive and is deliberately omitted.)
   await writeFile(path.join(DIST, "robots.txt"),
-    `User-agent: *\nAllow: /\nSitemap: ${BASE}/sitemap.xml\n`);
+    `User-agent: *
+Allow: /
 
-  console.log(`SEO: done — ${generated.length} category pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs) and robots.txt written to dist/`);
+# Search, sort and filter URLs are duplicates of the catalogue front page.
+Disallow: /?q=
+Disallow: /?sort=
+Disallow: /?page=
+Disallow: /performers?page=
+Disallow: /*?q=
+Disallow: /*&sort=
+Disallow: /*&duration=
+
+Sitemap: ${BASE}/sitemap.xml
+`);
+
+  console.log(`SEO: done — ${generated.length} category pages (${hubsWithContent.length} with listings), ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs) and robots.txt written to dist/`);
 }
 
 main().catch((err) => {

@@ -103,6 +103,8 @@ export const snapshotListings = (SNAPSHOT.listings || [])
   .map((v) => ({
     id: v.id,
     title: v.title || "Untitled listing",
+    keywords: v.keywords || "",
+    added: v.added || "",
     length_min: v.length_min || "",
     views: Number(v.views) || 0,
     rate: v.rate || "",

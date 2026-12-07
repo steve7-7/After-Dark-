@@ -8,7 +8,7 @@ const esc = (value = "") =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-export const shell = ({ title, description, canonical, image, body, base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
+export const shell = ({ title, description, canonical, image, body, robots = "index,follow", base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -16,7 +16,7 @@ export const shell = ({ title, description, canonical, image, body, base = "http
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="rating" content="adult">
-<meta name="robots" content="index,follow">
+<meta name="robots" content="${robots || "index,follow"}">
 <meta name="theme-color" content="#111016">
 <link rel="canonical" href="${esc(canonical)}">
 <meta property="og:type" content="video.other">
