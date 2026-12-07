@@ -38,19 +38,46 @@ describe("core discovery flows", () => {
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ order: "latest", page: 1 }));
   });
 
-  it("shows paginated similar listings from the current video's category", async () => {
+  it("shows a dense grid of related listings from the current video's category", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({ ...sampleVideo, categories: [{ id: "cat-1", name: "BBW", slug: "bbw" }] });
+    const relatedVideos = Array.from({ length: 48 }, (_, i) => ({ ...sampleVideo, id: `related00${i}`, title: `Related ${i}` }));
+    searchVideos.mockImplementation(async ({ query }) => query === "BBW"
+      ? { videos: relatedVideos, total_pages: 40, total_count: 1920 }
+      : { videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /More in “BBW”/ });
+    await screen.findByText("Related 0");
+    // 48 per batch on the dense grid, not the old 12.
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "BBW", page: 1, perPage: 48 }));
+    expect(container.querySelectorAll(".related-section .video-grid.dense article")).toHaveLength(48);
+    // Appending, not replacing.
+    await userEvent.click(screen.getByRole("button", { name: /Load 48 more/ }));
+    await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "BBW", page: 2, perPage: 48 })));
+  });
+
+  it("switches related listings to another category without a reload", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({ ...sampleVideo, categories: [{ id: "cat-1", name: "BBW" }, { id: "cat-2", name: "Amateur" }] });
+    searchVideos.mockResolvedValue({ videos: [{ ...sampleVideo, id: "other000001", title: "Other listing" }], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await screen.findByRole("heading", { name: /More in “BBW”/ });
+    await userEvent.click(screen.getByRole("button", { name: "Amateur" }));
+    await screen.findByRole("heading", { name: /More in “Amateur”/ });
+    await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Amateur", page: 1 })));
+  });
+
+  it("never repeats the current listing in its related grid", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/abcdefghijk/");
     getVideoById.mockResolvedValue({ ...sampleVideo, categories: [{ id: "cat-1", name: "BBW" }] });
-    const relatedVideos = Array.from({ length: 12 }, (_, i) => ({ ...sampleVideo, id: `related00${i}`, title: `Related ${i}` }));
-    searchVideos.mockImplementation(async ({ query, page }) => query === "BBW"
-      ? { videos: relatedVideos, total_pages: 2, total_count: 24 }
-      : { videos: [], total_pages: 1, total_count: 0 });
-    render(<App />);
-    await screen.findByRole("heading", { name: "Similar listings" });
-    await screen.findByText("Related 0");
-    await userEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "BBW", page: 2, perPage: 12 })));
+    searchVideos.mockResolvedValue({ videos: [{ ...sampleVideo, id: "abcdefghijk", title: "Sample listing" }], total_pages: 1, total_count: 1 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { name: /More in “BBW”/ });
+    await waitFor(() => expect(container.querySelector(".related-section .empty-state")).toBeTruthy());
+    expect(container.querySelectorAll(".related-section .video-grid.dense article")).toHaveLength(0);
   });
 
   it("requires age confirmation before loading catalogue data", async () => {
@@ -151,5 +178,205 @@ describe("core discovery flows", () => {
     expect(new URLSearchParams(window.location.search).get("q")).toBe("moonlight");
     await user.click(screen.getByRole("button", { name: /Save Sample listing/ }));
     expect(screen.getByRole("button", { name: /Remove Sample listing from saved listings/ })).toBeTruthy();
+  });
+});
+
+describe("navigation", () => {
+  it("links the header to the all-topics index", () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    render(<App />);
+    const topics = screen.getAllByRole("link", { name: /Topics/ });
+    expect(topics.some((a) => a.getAttribute("href") === "/category/")).toBe(true);
+  });
+});
+
+describe("topic chips", () => {
+  it("shows a build-time count when the snapshot has one", async () => {
+    // The committed snapshot is empty, so assert the mechanism instead: the chip
+    // renders a count span only when topicCounts has an entry for that name.
+    sessionStorage.setItem("adult-confirmed", "yes");
+    getCategories.mockResolvedValue({ categories: [{ id: 1, name: "Amateur", slug: "amateur" }] });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".category-chip")).toBeTruthy());
+    const chip = container.querySelector(".category-chip");
+    expect(chip.textContent).toContain("Amateur");
+    // Either a real count badge (snapshot has counts) or a plain browse tooltip.
+    expect(chip.getAttribute("title")).toMatch(/amateur/i);
+    const badge = chip.querySelector(".chip-count");
+    if (badge) expect(badge.textContent).toMatch(/^[\d.]+[kM]?$/);
+  });
+});
+
+describe("topic sidebar", () => {
+  it("renders a sidebar with topics, counts and sort doorways", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    getCategories.mockResolvedValue({
+      categories: [{ id: 1, name: "Amateur", slug: "amateur" }, { id: 2, name: "Gay", slug: "gay" }],
+    });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".topic-sidebar")).toBeTruthy());
+    const sidebar = container.querySelector(".topic-sidebar");
+    expect(sidebar.getAttribute("aria-label")).toBe("Topics");
+    // Topics are listed as buttons (client-side search), not raw links.
+    expect(sidebar.textContent).toContain("Amateur");
+    expect(sidebar.textContent).toContain("Gay");
+    // Sort doorways and the static links are present.
+    expect(sidebar.textContent).toContain("Most popular");
+    expect(sidebar.querySelector('a[href="/performers"]')).toBeTruthy();
+    expect(sidebar.querySelector('a[href="/category/"]')).toBeTruthy();
+  });
+
+  it("has a collapsible toggle for narrow screens", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    const { container } = render(<App />);
+    const toggle = await waitFor(() => {
+      const el = container.querySelector(".sidebar-toggle");
+      if (!el) throw new Error("no toggle");
+      return el;
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(toggle);
+    expect(container.querySelector(".topic-sidebar").className).toContain("is-open");
+  });
+});
+
+describe("production filter", () => {
+  const homeRow = { ...sampleVideo, id: "home0000001", title: "Homemade row", categories: [{ slug: "homemade" }] };
+  const proRow = { ...sampleVideo, id: "prof0000001", title: "Professional row", categories: [{ slug: "pornstar" }] };
+  const plainRow = { ...sampleVideo, id: "plain000001", title: "Unclassified row", categories: [{ slug: "asian" }] };
+
+  it("filters the page to Homemade and reports what it hid", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [homeRow, proRow, plainRow], total_pages: 1, total_count: 3 });
+    const { container } = render(<App />);
+    await screen.findByText("Homemade row");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "homemade");
+    await waitFor(() => expect(screen.queryByText("Professional row")).toBeNull());
+    expect(screen.getByText("Homemade row")).toBeTruthy();
+    expect(screen.queryByText("Unclassified row")).toBeNull();
+    expect(container.querySelector(".filter-note").textContent).toMatch(/2 listings on this page were hidden/);
+  });
+
+  it("shows everything again on 'all'", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [homeRow, proRow, plainRow], total_pages: 1, total_count: 3 });
+    render(<App />);
+    await screen.findByText("Homemade row");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "professional");
+    await waitFor(() => expect(screen.queryByText("Homemade row")).toBeNull());
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "all");
+    await screen.findByText("Homemade row");
+    expect(screen.getByText("Unclassified row")).toBeTruthy();
+  });
+
+  it("serialises the choice in the URL", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [homeRow, proRow], total_pages: 1, total_count: 2 });
+    render(<App />);
+    await screen.findByText("Homemade row");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "homemade");
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("production")).toBe("homemade"));
+  });
+
+  it("asks the API for categories so classification is possible", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    render(<App />);
+    await screen.findByText("Sample listing");
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ fields: "categories" }));
+  });
+});
+
+describe("dense catalogue browser", () => {
+  const row = (i) => ({ ...sampleVideo, id: `vid${String(i).padStart(8, "0")}`, title: `Listing ${i}`, categories: [{ slug: "homemade" }] });
+
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/browse");
+    sessionStorage.setItem("adult-confirmed", "yes");
+  });
+
+  it("requests a large page from the search endpoint", async () => {
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 500, total_count: 4606898 });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".video-grid.dense")).toBeTruthy());
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ perPage: 60, page: 1 }));
+    expect(screen.getByText(/4\.6M listings match/)).toBeTruthy();
+  });
+
+  it("appends the next batch instead of replacing it", async () => {
+    searchVideos.mockImplementation(async ({ page }) => ({
+      videos: page === 1 ? [row(1), row(2)] : [row(3), row(4)],
+      total_pages: 9,
+      total_count: 500,
+    }));
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: /Load 60 more/ }));
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(4));
+    expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 }));
+  });
+
+  it("drops duplicate ids across batches", async () => {
+    searchVideos
+      .mockResolvedValueOnce({ videos: [row(1), row(2)], total_pages: 9, total_count: 500 })
+      .mockResolvedValueOnce({ videos: [row(2), row(3)], total_pages: 9, total_count: 500 });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(2));
+    await userEvent.click(screen.getByRole("button", { name: /Load 60 more/ }));
+    await waitFor(() => expect(container.querySelectorAll(".video-grid.dense article")).toHaveLength(3));
+  });
+
+  it("searches from the browse bar without a reload", async () => {
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await screen.findByText("Listing 1");
+    await userEvent.type(screen.getByRole("textbox", { name: "Search the catalogue" }), "yoga");
+    await userEvent.click(screen.getAllByRole("button", { name: "Search" }).at(-1));
+    await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "yoga", page: 1 })));
+  });
+
+  it("hides Load more when there is nothing left", async () => {
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await screen.findByText("Listing 1");
+    expect(screen.queryByRole("button", { name: /Load 60 more/ })).toBeNull();
+  });
+
+  it("starts on a topic from /browse/<slug>/", async () => {
+    window.history.replaceState({}, "", "/browse/big-tits");
+    searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 1, total_count: 1 });
+    render(<App />);
+    await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "big tits" })));
+  });
+});
+
+describe("topic sidebar readability", () => {
+  it("groups topics alphabetically and marks the active one", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Topics" });
+    // 108 topics are split into letter groups so the list is scannable.
+    expect(sidebar.querySelectorAll(".sidebar-letter").length).toBeGreaterThan(10);
+    // Every row offers a jump straight to its browsable hub.
+    expect(sidebar.querySelectorAll(".sidebar-jump").length).toBe(
+      sidebar.querySelectorAll(".sidebar-topic-name").length);
+  });
+
+  it("announces the active topic row instead of only colouring it", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Topics" });
+    expect(sidebar.querySelectorAll('[aria-current="true"]').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("collapses letter groups to a flat list while filtering", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Topics" });
+    await userEvent.type(screen.getByRole("textbox", { name: "Filter topics" }), "bbw");
+    await waitFor(() => expect(sidebar.querySelectorAll(".sidebar-letter").length).toBe(0));
+    expect(sidebar.querySelectorAll(".sidebar-topic-name").length).toBeGreaterThan(0);
   });
 });

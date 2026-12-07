@@ -51,6 +51,11 @@ Why this matters:
   the result in `sessionStorage`, and falls back to a colour-coded initials tile
   when nothing resolves. `scripts/fetch-content.mjs` also stores a thumbnail per
   performer at build time so the first paint already has images.
+- **Indexable pages beyond the homepage.** `/performers` is prerendered with
+  directory copy and a performer grid (thumbnails where resolved, initials
+  tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
+  sitemap alongside every `/category/<slug>/` and `/watch/<id>/` URL. Pass
+  `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
@@ -58,7 +63,8 @@ Why this matters:
 Every build re-fetches the snapshot, and the deploy workflow also runs nightly
 (`schedule` in `.github/workflows/deploy.yml`) so topic hubs stay current. If the
 provider API is unreachable the build still succeeds using the committed
-snapshot and the keyword hubs in `src/content.js`.
+snapshot and the keyword hubs in `src/content.js` — including the `/watch/<id>/`
+pages and category hubs, which are built from the snapshot rather than skipped.
 
 ## API methods used
 - `GET /video/search/`

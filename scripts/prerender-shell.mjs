@@ -8,10 +8,18 @@
 // Also writes the homepage JSON-LD, refreshes sitemap/robots, and normalises the
 // static pages' canonical URLs. Runs after generate-seo.mjs.
 
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SITE, EDITORIAL, snapshotListings, snapshotCategories, FALLBACK_CATEGORIES } from "../src/content.js";
+import {
+  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers,
+  FALLBACK_CATEGORIES, formatCount,
+} from "../src/content.js";
+import { SORTS } from "../src/sorts.js";
+
+// Query-param links for the prerendered sidebar (the app handles these client-side).
+const SORT_LINKS = SORTS.filter(([value]) => value !== "latest");
+import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -75,6 +83,61 @@ export function topicCardsMarkup(topics) {
     </section>`;
 }
 
+// Static twin of the app's topic sidebar: every topic with its count plus the
+// sort doorways, so the served HTML has the same navigation as the hydrated app.
+export function topicSidebarMarkup(topics) {
+  // The static twin mirrors the React sidebar: intro, letter groups, accent
+  // rail on the first topic, count pills and a jump-to-hub arrow per row.
+  const slugOf = (t) => t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const sorted = [...topics].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const groups = new Map();
+  for (const t of sorted) {
+    const key = String(t.name).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, "#");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+  const grouped = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+
+  const row = (t, first) => {
+    const count = Number(t.count) || 0;
+    const slug = slugOf(t);
+    return `<li><a${first ? ' class="is-active"' : ""} href="/category/${esc(slug)}/"><span class="sidebar-topic-name">${esc(t.name)}</span>${count ? `<small>${formatCount(count)}</small>` : ""}</a><a class="sidebar-jump" href="/browse/${esc(slug)}/" title="Browse all ${esc(t.name)} listings" aria-label="Browse all ${esc(t.name)} listings" tabindex="-1">&#8599;</a></li>`;
+  };
+
+  let firstRow = true;
+  const groupsHtml = grouped.map(([letter, list]) => {
+    const rows = list.map((t) => { const html = row(t, firstRow); firstRow = false; return html; }).join("\n          ");
+    return `<div class="sidebar-group"><span class="sidebar-letter" aria-hidden="true">${esc(letter)}</span><ul class="sidebar-list">\n          ${rows}\n        </ul></div>`;
+  }).join("\n        ");
+
+  const sorts = SORT_LINKS.map(([value, label]) =>
+    `<li><a href="/?sort=${encodeURIComponent(value)}">${esc(label)}</a></li>`).join("\n        ");
+
+  return `<aside class="topic-sidebar" aria-label="Topics">
+      <div class="sidebar-intro"><span class="eyebrow">CATALOGUE</span><p>${topics.length} topics, refreshed with the catalogue. Pick one to filter the listings, or jump straight to its hub.</p></div>
+      <p class="sidebar-heading">Browse by topic</p>
+      ${groupsHtml}
+      <p class="sidebar-heading">Production</p>
+      <ul class="sidebar-list sidebar-links">
+        <li><a href="/"><span class="sidebar-dot"></span>All</a></li>
+        <li><a href="/?production=professional"><span class="sidebar-dot"></span>Professional</a></li>
+        <li><a href="/?production=homemade"><span class="sidebar-dot"></span>Homemade</a></li>
+      </ul>
+      <p class="sidebar-heading">Sort by</p>
+      <ul class="sidebar-list sidebar-links">
+        ${sorts}
+      </ul>
+      <p class="sidebar-heading">More</p>
+      <ul class="sidebar-list sidebar-links">
+        <li><a href="/browse">Browse all listings</a></li>
+        <li><a href="/performers">Performers</a></li>
+        <li><a href="/category/">All topics</a></li>
+        <li><a href="/report.html">Report content</a></li>
+      </ul>
+      <p class="sidebar-foot">18+ only · metadata from the original publishers</p>
+    </aside>`;
+}
+
 export function topicLinksMarkup(topics) {
   return topics.map((t) => (t.slug
     ? `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
@@ -91,11 +154,16 @@ function editorialMarkup() {
       <div class="faq-block"><h3>Questions</h3>
         ${EDITORIAL.faq.map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join("\n        ")}
       </div>
+      <section class="welcome-block" id="welcome">
+        <h3>${esc(EDITORIAL.welcome.heading)}</h3>
+        <p>${esc(EDITORIAL.welcome.body)}</p>
+      </section>
     </section>`;
 }
 
 function shellBody(listings) {
-  const topics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES.map((c) => ({ name: c.name }));
+  // Keep slugs so every sidebar and chip link points at a real hub page.
+  const topics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
   const grid = listings.length
     ? listingGridMarkup(listings)
     : topicCardsMarkup(topics);
@@ -106,9 +174,10 @@ function shellBody(listings) {
       <a class="brand" href="/"><span class="brand-mark">AD</span><span>AFTER<span class="brand-accent">DARK</span><small>VIDEO DISCOVERY</small></span></a>
       <nav class="nav">
         <a href="/">Discover</a>
+        <a href="/browse">Browse</a>
         <a href="/performers">Performers</a>
+        <a href="/category/">Topics</a>
         <a href="/saved">Saved</a>
-        <a href="/category/">All topics</a>
       </nav>
       <form class="searchbar" action="/" method="get" role="search">
         <label class="visually-hidden" for="prerender-search">Search videos</label>
@@ -116,7 +185,9 @@ function shellBody(listings) {
         <button type="submit">Search</button>
       </form>
     </header>
-    <main>
+    <div class="home-layout">
+    <aside class="topic-sidebar-wrap">${topicSidebarMarkup(topics)}</aside>
+    <main class="home-main">
       <section class="hero" id="discover">
         <div class="hero-content">
           <span class="hero-kicker">VIDEO DISCOVERY</span>
@@ -146,6 +217,7 @@ function shellBody(listings) {
         </div>
       </section>
     </main>
+    </div>
     <footer>
       <a class="footer-brand" href="/">AFTER<span>DARK</span></a>
       <span>Independent discovery interface · Metadata supplied by a third-party API</span>
@@ -196,6 +268,108 @@ function homeJsonLd(listings) {
   return { "@context": "https://schema.org", "@graph": graph };
 }
 
+const initialsOf = (name = "") => String(name).split(/\s+/).filter(Boolean).slice(0, 2)
+  .map((part) => part[0].toUpperCase()).join("") || "?";
+
+const hueOf = (name = "") => {
+  let h = 0;
+  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) % 360;
+  return h;
+};
+
+export function performerGridMarkup(performers) {
+  return performers.map((p) => `<li class="perf-card">
+      ${p.thumb
+        ? `<img class="perf-img" src="${esc(p.thumb)}" alt="" loading="lazy" decoding="async">`
+        : `<span class="perf-img perf-initials" style="background:linear-gradient(135deg,hsl(${hueOf(p.name)} 45% 32%),hsl(${(hueOf(p.name) + 40) % 360} 40% 20%))">${esc(initialsOf(p.name))}</span>`}
+      <a href="${esc(p.url || `https://www.eporner.com/pornstar/${encodeURIComponent(p.name)}/`)}" rel="noreferrer nofollow">${esc(p.name)}</a>
+      ${p.videos ? `<small>${compact(p.videos)} listings</small>` : ""}
+    </li>`).join("\n      ");
+}
+
+// /browse is a client-rendered catalogue view; without this it has no HTML at
+// all. The static page explains what the browser does and pre-links the
+// strongest topics, so it is indexable and useful with JavaScript off.
+async function writeBrowsePage(topics) {
+  const canonical = `${BASE}/browse`;
+  const byCount = [...topics].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
+  const links = (byCount.length ? byCount : topics).slice(0, 36).map((t) =>
+    `<li><a href="/browse/${esc(t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}/">${esc(t.name)}${Number(t.count) ? `<small>${formatCount(t.count)}</small>` : ""}</a></li>`).join("\n        ");
+
+  const html = shell({
+    title: "Browse every listing — the full catalogue — AfterDark",
+    description: "Browse the whole AfterDark catalogue in a dense, fast view: sixty listings at a time, with search, sort and production filters. Adults only, 18+.",
+    canonical,
+    body: `<main class="wrap">
+<span class="eyebrow">Catalogue</span>
+<h1>Browse every listing</h1>
+<p class="sub">The homepage shows a handful of results. This view pulls the catalogue sixty listings at a time and keeps going, so you can move through it quickly instead of paging one screen at a time.</p>
+<p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.</p>
+<div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> · <a href="/">Back to discover</a></div>
+<h2 style="font-size:16px;margin:24px 0 6px">Start with a topic</h2>
+<ul class="cat-index" style="list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px">
+        ${links}
+</ul>
+<p class="sub" style="margin-top:20px"><a href="/browse">Open the live catalogue browser →</a> — it needs JavaScript, the topic links above do not.</p>
+</main>`,
+  });
+  await mkdir(path.join(DIST, "browse"), { recursive: true });
+  await writeFile(path.join(DIST, "browse", "index.html"), html);
+  return (byCount.length ? byCount : topics).slice(0, 36).length;
+}
+
+async function writePerformersPage(performers) {
+  const canonical = `${BASE}/performers`;
+  const known = performers.length;
+  const copy = [
+    "The performer directory is read from the provider's public index, ordered by popularity. It is a name list: the endpoint publishes no profile photos, so the pictures shown on this site are thumbnails taken from listings the provider ties to that performer, and a card falls back to an initials tile when nothing resolves.",
+    "Each card links to the performer's own page at the source, where their full filmography lives. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
+  ];
+  const html = shell({
+    title: "Performers — browse the adult performer directory — AfterDark",
+    description: known
+      ? `Browse ${known} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
+      : "The performer directory for the AfterDark adults-only catalogue, most popular first. Adults only, 18+.",
+    canonical,
+    body: `<main class="wrap">
+<span class="eyebrow">Directory</span>
+<h1>Performers</h1>
+<p class="sub">The catalogue's performer index, most popular first.</p>
+${copy.map((c) => `<p class="sub">${esc(c)}</p>`).join("\n")}
+<div class="notice">18+ adults only. Names and counts are third-party metadata; pictures are listing thumbnails, not official profile photos. <a href="/report.html">Report content</a> · <a href="/">Search the catalogue →</a></div>
+${known
+  ? `<h2 style="font-size:16px;margin:22px 0 4px">Most popular at build time</h2>
+<ul class="perf-grid">
+      ${performerGridMarkup(performers)}
+</ul>
+<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 36 at a time. <a href="/performers">Open the live directory →</a></p>`
+  : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers">Open the live directory →</a></p>`}
+<script type="application/ld+json">${ld({
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: "Performer directory",
+    description: "Performer index for the AfterDark catalogue.",
+    url: canonical,
+    ...(known ? {
+      mainEntity: {
+        "@type": "ItemList",
+        numberOfItems: known,
+        itemListElement: performers.map((p, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: p.name,
+          url: p.url || `${BASE}/performers`,
+        })),
+      },
+    } : {}),
+  })}</script>
+</main>`,
+  });
+  await mkdir(path.join(DIST, "performers"), { recursive: true });
+  await writeFile(path.join(DIST, "performers", "index.html"), html);
+  return known;
+}
+
 async function main() {
   const indexFile = path.join(DIST, "index.html");
   let html;
@@ -234,7 +408,17 @@ async function main() {
   // the same prerendered shell so SPA deep links still render something useful.
   await writeFile(path.join(DIST, "404.html"), html);
 
-  // Refresh robots.txt with a sitemap reference pointing at the live domain.
+  // Prerendered performer directory page: /performers is otherwise purely
+  // client-rendered, so it needs its own static HTML to be indexable.
+  const browseTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  const browseLinks = await writeBrowsePage(browseTopics);
+  console.log(`prerender: /browse written with ${browseLinks} topic links`);
+
+  const performerCount = await writePerformersPage(snapshotPerformers);
+  console.log(`prerender: /performers written with ${performerCount} performers`);
+
+  // robots.txt is owned by generate-seo.mjs (which runs first); only report on
+  // it here so the crawl directives cannot be clobbered by a later step.
   const sitemapPath = path.join(DIST, "sitemap.xml");
   let sitemapUrls = [];
   try {
@@ -243,11 +427,9 @@ async function main() {
   } catch {
     sitemapUrls = [`${BASE}/`];
   }
-  await writeFile(path.join(DIST, "robots.txt"),
-    `User-agent: *\nAllow: /\n\nSitemap: ${BASE}/sitemap.xml\n`);
 
   console.log(`prerender: homepage written (${listings.length} listings, ${body.length} bytes of markup)`);
-  console.log(`prerender: robots.txt refreshed, ${sitemapUrls.length} sitemap URLs present`);
+  console.log(`prerender: ${sitemapUrls.length} sitemap URLs present`);
 }
 
 main().catch((err) => {
