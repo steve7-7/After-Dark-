@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, Play, Flame, Clock3, Star, ChevronLeft, ChevronRight,
   Menu, X, ShieldCheck, RefreshCw, ArrowLeft, Heart, Users, ExternalLink,
-  Eye, CalendarDays, Film, BookmarkCheck, LayoutGrid, Grid3x3, Layers
+  Eye, CalendarDays, Film, BookmarkCheck, LayoutGrid, Grid3x3, Layers, ChevronDown, ArrowUpRight, ArrowUpDown, Flag
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
@@ -94,51 +94,94 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
 // Persistent topic sidebar: every topic with its build-time count, plus the
 // sort doorways and the static pages. Collapsible on narrow screens so it does
 // not eat the viewport on mobile.
-function TopicSidebar({ topics, counts, current, onPick, open, setOpen, production, onProduction }) {
+// Alphabetical grouping makes a 108-item list scannable: the reader looks for a
+// letter, not a line. Groups only appear when the filter is empty, because a
+// filtered list is already short.
+function groupTopics(list) {
+  const groups = new Map();
+  for (const t of list) {
+    const key = String(t.name).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, "#");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+  return [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+}
+
+function TopicSidebar({ topics, counts, current, onPick, open, setOpen, production, onProduction, sort, onSort }) {
   const [term,setTerm]=useState("");
-  const shown=topics.filter(t=>String(t.name).toLowerCase().includes(term.trim().toLowerCase()));
+  const filtered=topics.filter(t=>String(t.name).toLowerCase().includes(term.trim().toLowerCase()));
+  const shown=[...filtered].sort((a,b)=>String(a.name).localeCompare(String(b.name)));
+  // Topics are grouped by letter; with a filter active the grouping is dropped
+  // so the reader sees a flat list of matches.
+  const grouped = term.trim()
+    ? [["", shown]]
+    : topics.length < 26
+      ? [["", shown]]
+      : groupTopics(shown);
+  const activeName = current ? String(current).toLowerCase() : "";
+
+  const topicRow = (t) => {
+    const count=counts[String(t.name).toLowerCase()];
+    const active=activeName && String(t.name).toLowerCase()===activeName;
+    const slug=t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+    return <li key={t.id||t.slug||t.name}>
+      <button className={active?"is-active":""} onClick={()=>onPick(t.name)} aria-current={active?"true":undefined} title={count?`${formatCount(count)} listings at build time`:`Browse ${t.name}`}>
+        <span className="sidebar-topic-name">{t.name}</span>
+        {count?<small>{formatCount(count)}</small>:null}
+      </button>
+      <a className="sidebar-jump" href={`/browse/${slug}/`} title={`Browse all ${t.name} listings`} aria-label={`Browse all ${t.name} listings`} tabIndex={-1}><ArrowUpRight size={11}/></a>
+    </li>;
+  };
+
   return <aside className={`topic-sidebar ${open?"is-open":""}`} aria-label="Topics">
     <button className="sidebar-toggle" onClick={()=>setOpen(v=>!v)} aria-expanded={open}>
       <LayoutGrid size={15}/> All topics <span className="sidebar-toggle-count">{topics.length}</span>
+      <ChevronDown size={14} className="sidebar-toggle-caret"/>
     </button>
     <div className="sidebar-body">
+      <div className="sidebar-intro">
+        <span className="eyebrow">CATALOGUE</span>
+        <p>108 topics, refreshed with the catalogue. Pick one to filter the listings, or jump straight to its hub.</p>
+      </div>
       <label className="sidebar-search">
         <Search size={13}/>
         <input value={term} onChange={e=>setTerm(e.target.value)} placeholder="Filter topics" aria-label="Filter topics"/>
+        {term&&<button type="button" className="sidebar-search-clear" onClick={()=>setTerm("")} aria-label="Clear topic filter"><X size={12}/></button>}
       </label>
-      <p className="sidebar-heading">Browse by topic</p>
-      <ul className="sidebar-list">
-        {shown.map(t=>{
-          const count=counts[String(t.name).toLowerCase()];
-          const active=current && String(t.name).toLowerCase()===String(current).toLowerCase();
-          return <li key={t.id||t.name}>
-            <button className={active?"is-active":""} onClick={()=>onPick(t.name)}>
-              <span>{t.name}</span>{count?<small>{formatCount(count)}</small>:null}
-            </button>
-          </li>;
-        })}
-        {shown.length===0&&<li className="sidebar-empty">No topic matches “{term}”.</li>}
-      </ul>
-      <p className="sidebar-heading">Production</p>
+
+      <p className="sidebar-heading"><Layers size={11}/> Browse by topic {term?<em>{shown.length} match{shown.length===1?"":"es"}</em>:null}</p>
+      {grouped.map(([letter,list])=>(
+        <div className="sidebar-group" key={letter||"all"}>
+          {letter&&<span className="sidebar-letter" aria-hidden="true">{letter}</span>}
+          <ul className="sidebar-list">{list.map(topicRow)}</ul>
+        </div>
+      ))}
+      {shown.length===0&&<p className="sidebar-empty">No topic matches “{term}”. <a href="/category/">See all topics</a>.</p>}
+
+      <p className="sidebar-heading"><Film size={11}/> Production</p>
       <ul className="sidebar-list sidebar-links">
         {PRODUCTION_OPTIONS.map(o=><li key={o.value}>
-          <button className={production===o.value?"is-active":""} onClick={()=>onProduction(o.value)} title={o.hint}>{o.label}</button>
+          <button className={production===o.value?"is-active":""} onClick={()=>onProduction(o.value)} title={o.hint} aria-current={production===o.value?"true":undefined}>
+            <span className="sidebar-dot"/><span>{o.label}</span>
+          </button>
         </li>)}
       </ul>
-      <p className="sidebar-heading">Sort by</p>
+
+      <p className="sidebar-heading"><ArrowUpDown size={11}/> Sort by</p>
       <ul className="sidebar-list sidebar-links">
-        {SORTS.map(([value,label])=><li key={value}>
-          <button className={value===undefined?"":""} onClick={()=>onPick(null,value)}>{label}</button>
+        {SORTS.map(([value,label])=><li key={label}>
+          <button className={sort===value?"is-active":""} onClick={()=>onSort(value)} aria-current={sort===value?"true":undefined}><span>{label}</span></button>
         </li>)}
       </ul>
+
       <p className="sidebar-heading">More</p>
       <ul className="sidebar-list sidebar-links">
-        <li><a href="/browse">Browse all listings</a></li>
-        <li><a href="/performers">Performers</a></li>
-        <li><a href="/category/">All topics</a></li>
-        <li><a href="/category/">Topic index</a></li>
-        <li><a href="/report.html">Report content</a></li>
+        <li><a href="/browse"><Grid3x3 size={12}/> Browse all listings</a></li>
+        <li><a href="/performers"><Users size={12}/> Performers</a></li>
+        <li><a href="/category/"><LayoutGrid size={12}/> All topics</a></li>
+        <li><a href="/report.html"><Flag size={12}/> Report content</a></li>
       </ul>
+      <p className="sidebar-foot">18+ only · metadata from the original publishers</p>
     </div>
   </aside>;
 }
@@ -583,7 +626,7 @@ export default function App() {
     {route.page==="browse"&&<BrowsePage key={route.topic} initialTopic={route.topic} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="home"&&<div className="home-layout">
-      <TopicSidebar topics={suggestedCategories.length?suggestedCategories:topicSource} counts={topicCounts} current={activeQuery==="all"?"":activeQuery} open={sidebarOpen} setOpen={setSidebarOpen} onPick={(name,sortValue)=>{ if(sortValue){load({sort:sortValue,page:1});return;} browseCategory(name); }} production={production} onProduction={v=>load({production:v,page:1})}/>
+      <TopicSidebar topics={suggestedCategories.length?suggestedCategories:topicSource} counts={topicCounts} current={activeQuery==="all"?"":activeQuery} open={sidebarOpen} setOpen={setSidebarOpen} onPick={(name,sortValue)=>{ if(sortValue){load({sort:sortValue,page:1});return;} browseCategory(name); }} production={production} onProduction={v=>load({production:v,page:1})} sort={sort} onSort={v=>load({sort:v,page:1})}/>
       <main className="home-main">
       <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>{EDITORIAL.lede}</p>
         <form className="hero-search" onSubmit={submitSearch}><Search size={20}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue..." aria-label="Search catalogue"/><button type="submit"><Search size={17}/> Explore</button></form>

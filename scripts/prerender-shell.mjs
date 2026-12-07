@@ -86,22 +86,42 @@ export function topicCardsMarkup(topics) {
 // Static twin of the app's topic sidebar: every topic with its count plus the
 // sort doorways, so the served HTML has the same navigation as the hydrated app.
 export function topicSidebarMarkup(topics) {
-  const items = topics.map((t) => {
+  // The static twin mirrors the React sidebar: intro, letter groups, accent
+  // rail on the first topic, count pills and a jump-to-hub arrow per row.
+  const slugOf = (t) => t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const sorted = [...topics].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const groups = new Map();
+  for (const t of sorted) {
+    const key = String(t.name).trim().charAt(0).toUpperCase().replace(/[^A-Z0-9]/, "#");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(t);
+  }
+  const grouped = [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+
+  const row = (t, first) => {
     const count = Number(t.count) || 0;
-    return `<li><a href="${t.slug ? `/category/${esc(t.slug)}/` : `/?q=${encodeURIComponent(t.name)}`}"><span>${esc(t.name)}</span>${count ? `<small>${formatCount(count)}</small>` : ""}</a></li>`;
+    const slug = slugOf(t);
+    return `<li><a${first ? ' class="is-active"' : ""} href="/category/${esc(slug)}/"><span class="sidebar-topic-name">${esc(t.name)}</span>${count ? `<small>${formatCount(count)}</small>` : ""}</a><a class="sidebar-jump" href="/browse/${esc(slug)}/" title="Browse all ${esc(t.name)} listings" aria-label="Browse all ${esc(t.name)} listings" tabindex="-1">&#8599;</a></li>`;
+  };
+
+  let firstRow = true;
+  const groupsHtml = grouped.map(([letter, list]) => {
+    const rows = list.map((t) => { const html = row(t, firstRow); firstRow = false; return html; }).join("\n          ");
+    return `<div class="sidebar-group"><span class="sidebar-letter" aria-hidden="true">${esc(letter)}</span><ul class="sidebar-list">\n          ${rows}\n        </ul></div>`;
   }).join("\n        ");
+
   const sorts = SORT_LINKS.map(([value, label]) =>
     `<li><a href="/?sort=${encodeURIComponent(value)}">${esc(label)}</a></li>`).join("\n        ");
+
   return `<aside class="topic-sidebar" aria-label="Topics">
+      <div class="sidebar-intro"><span class="eyebrow">CATALOGUE</span><p>${topics.length} topics, refreshed with the catalogue. Pick one to filter the listings, or jump straight to its hub.</p></div>
       <p class="sidebar-heading">Browse by topic</p>
-      <ul class="sidebar-list">
-        ${items}
-      </ul>
+      ${groupsHtml}
       <p class="sidebar-heading">Production</p>
       <ul class="sidebar-list sidebar-links">
-        <li><a href="/">All</a></li>
-        <li><a href="/?production=professional">Professional</a></li>
-        <li><a href="/?production=homemade">Homemade</a></li>
+        <li><a href="/"><span class="sidebar-dot"></span>All</a></li>
+        <li><a href="/?production=professional"><span class="sidebar-dot"></span>Professional</a></li>
+        <li><a href="/?production=homemade"><span class="sidebar-dot"></span>Homemade</a></li>
       </ul>
       <p class="sidebar-heading">Sort by</p>
       <ul class="sidebar-list sidebar-links">
@@ -109,10 +129,12 @@ export function topicSidebarMarkup(topics) {
       </ul>
       <p class="sidebar-heading">More</p>
       <ul class="sidebar-list sidebar-links">
+        <li><a href="/browse">Browse all listings</a></li>
         <li><a href="/performers">Performers</a></li>
         <li><a href="/category/">All topics</a></li>
         <li><a href="/report.html">Report content</a></li>
       </ul>
+      <p class="sidebar-foot">18+ only · metadata from the original publishers</p>
     </aside>`;
 }
 

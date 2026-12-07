@@ -348,3 +348,35 @@ describe("dense catalogue browser", () => {
     await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "big tits" })));
   });
 });
+
+describe("topic sidebar readability", () => {
+  it("groups topics alphabetically and marks the active one", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Topics" });
+    // 108 topics are split into letter groups so the list is scannable.
+    expect(sidebar.querySelectorAll(".sidebar-letter").length).toBeGreaterThan(10);
+    // Every row offers a jump straight to its browsable hub.
+    expect(sidebar.querySelectorAll(".sidebar-jump").length).toBe(
+      sidebar.querySelectorAll(".sidebar-topic-name").length);
+  });
+
+  it("announces the active topic row instead of only colouring it", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Topics" });
+    expect(sidebar.querySelectorAll('[aria-current="true"]').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("collapses letter groups to a flat list while filtering", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    const sidebar = await screen.findByRole("complementary", { name: "Topics" });
+    await userEvent.type(screen.getByRole("textbox", { name: "Filter topics" }), "bbw");
+    await waitFor(() => expect(sidebar.querySelectorAll(".sidebar-letter").length).toBe(0));
+    expect(sidebar.querySelectorAll(".sidebar-topic-name").length).toBeGreaterThan(0);
+  });
+});
