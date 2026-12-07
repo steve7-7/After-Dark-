@@ -8,10 +8,11 @@
 // Also writes the homepage JSON-LD, refreshes sitemap/robots, and normalises the
 // static pages' canonical URLs. Runs after generate-seo.mjs.
 
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SITE, EDITORIAL, snapshotListings, snapshotCategories, FALLBACK_CATEGORIES } from "../src/content.js";
+import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES } from "../src/content.js";
+import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -196,6 +197,77 @@ function homeJsonLd(listings) {
   return { "@context": "https://schema.org", "@graph": graph };
 }
 
+const initialsOf = (name = "") => String(name).split(/\s+/).filter(Boolean).slice(0, 2)
+  .map((part) => part[0].toUpperCase()).join("") || "?";
+
+const hueOf = (name = "") => {
+  let h = 0;
+  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) % 360;
+  return h;
+};
+
+export function performerGridMarkup(performers) {
+  return performers.map((p) => `<li class="perf-card">
+      ${p.thumb
+        ? `<img class="perf-img" src="${esc(p.thumb)}" alt="" loading="lazy" decoding="async">`
+        : `<span class="perf-img perf-initials" style="background:linear-gradient(135deg,hsl(${hueOf(p.name)} 45% 32%),hsl(${(hueOf(p.name) + 40) % 360} 40% 20%))">${esc(initialsOf(p.name))}</span>`}
+      <a href="${esc(p.url || `https://www.eporner.com/pornstar/${encodeURIComponent(p.name)}/`)}" rel="noreferrer nofollow">${esc(p.name)}</a>
+      ${p.videos ? `<small>${compact(p.videos)} listings</small>` : ""}
+    </li>`).join("\n      ");
+}
+
+async function writePerformersPage(performers) {
+  const canonical = `${BASE}/performers`;
+  const known = performers.length;
+  const copy = [
+    "The performer directory is read from the provider's public index, ordered by popularity. It is a name list: the endpoint publishes no profile photos, so the pictures shown on this site are thumbnails taken from listings the provider ties to that performer, and a card falls back to an initials tile when nothing resolves.",
+    "Each card links to the performer's own page at the source, where their full filmography lives. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
+  ];
+  const html = shell({
+    title: "Performers — browse the adult performer directory — AfterDark",
+    description: known
+      ? `Browse ${known} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
+      : "The performer directory for the AfterDark adults-only catalogue, most popular first. Adults only, 18+.",
+    canonical,
+    body: `<main class="wrap">
+<span class="eyebrow">Directory</span>
+<h1>Performers</h1>
+<p class="sub">The catalogue's performer index, most popular first.</p>
+${copy.map((c) => `<p class="sub">${esc(c)}</p>`).join("\n")}
+<div class="notice">18+ adults only. Names and counts are third-party metadata; pictures are listing thumbnails, not official profile photos. <a href="/report.html">Report content</a> · <a href="/">Search the catalogue →</a></div>
+${known
+  ? `<h2 style="font-size:16px;margin:22px 0 4px">Most popular at build time</h2>
+<ul class="perf-grid">
+      ${performerGridMarkup(performers)}
+</ul>
+<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 36 at a time. <a href="/performers">Open the live directory →</a></p>`
+  : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers">Open the live directory →</a></p>`}
+<script type="application/ld+json">${ld({
+    "@context": "https://schema.org",
+    "@type": "CollectionPage",
+    name: "Performer directory",
+    description: "Performer index for the AfterDark catalogue.",
+    url: canonical,
+    ...(known ? {
+      mainEntity: {
+        "@type": "ItemList",
+        numberOfItems: known,
+        itemListElement: performers.map((p, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: p.name,
+          url: p.url || `${BASE}/performers`,
+        })),
+      },
+    } : {}),
+  })}</script>
+</main>`,
+  });
+  await mkdir(path.join(DIST, "performers"), { recursive: true });
+  await writeFile(path.join(DIST, "performers", "index.html"), html);
+  return known;
+}
+
 async function main() {
   const indexFile = path.join(DIST, "index.html");
   let html;
@@ -233,6 +305,11 @@ async function main() {
   // 404 fallback: GitHub Pages serves 404.html for unknown paths. It must carry
   // the same prerendered shell so SPA deep links still render something useful.
   await writeFile(path.join(DIST, "404.html"), html);
+
+  // Prerendered performer directory page: /performers is otherwise purely
+  // client-rendered, so it needs its own static HTML to be indexable.
+  const performerCount = await writePerformersPage(snapshotPerformers);
+  console.log(`prerender: /performers written with ${performerCount} performers`);
 
   // Refresh robots.txt with a sitemap reference pointing at the live domain.
   const sitemapPath = path.join(DIST, "sitemap.xml");

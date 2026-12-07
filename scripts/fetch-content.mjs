@@ -30,6 +30,8 @@ async function api(pathname, params = {}) {
   return res.json();
 }
 
+const norm = (v = "") => String(v).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
 const cleanListings = (payload) =>
   (payload?.videos || [])
     .filter((v) => v && /^[A-Za-z0-9]{11}$/.test(String(v.id || "")) && v.title)
@@ -48,13 +50,17 @@ const cleanListings = (payload) =>
 // the provider actually ties to them, and store the first usable thumb.
 async function fetchPerformerThumbs(limit = 12) {
   let directory = [];
-  try {
-    const d = await api("/pornstars/", { page: "1", per_page: String(limit) });
-    directory = (d.pornstars || []).filter((p) => p && p.name && p.id !== undefined);
-  } catch (err) {
-    console.warn(`snapshot: performer directory unavailable (${err.message})`);
-    return [];
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const d = await api("/pornstars/", { page: "1", per_page: String(limit), format: "json" });
+      directory = (d.pornstars || []).filter((p) => p && p.name && p.id !== undefined);
+      break;
+    } catch (err) {
+      console.warn(`snapshot: performer directory attempt ${attempt} failed (${err.message})`);
+      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1500));
+    }
   }
+  if (!directory.length) return [];
 
   const out = [];
   for (const p of directory) {
@@ -72,7 +78,8 @@ async function fetchPerformerThumbs(limit = 12) {
         return title.includes(wanted) || tagged;
       }) || rows[0];
       const thumb = row?.default_thumb?.src;
-      if (thumb) out.push({ id: p.id, name: p.name, thumb });
+      // A miss is still recorded so the client can skip a doomed request.
+      out.push({ id: p.id, name: p.name, thumb: thumb || "", miss: !thumb, checkedAt: Date.now() });
     } catch (err) {
       // One performer without a picture is fine; the client falls back to initials.
     }
@@ -115,12 +122,13 @@ async function main() {
 
   try {
     performers = await fetchPerformerThumbs();
-    console.log(`snapshot: ${performers.length} performer thumbnails`);
+    console.log(`snapshot: ${performers.filter((p) => p.thumb).length}/${performers.length} performer thumbnails resolved`);
   } catch (err) {
     console.warn(`snapshot: performer thumbnails skipped (${err.message})`);
   }
 
-  if (!listings.length && !categories.length && !performers.length) {
+  const withThumbs = performers.filter((p) => p.thumb);
+  if (!listings.length && !categories.length && !withThumbs.length) {
     console.warn("snapshot: nothing fetched; leaving src/snapshot.js untouched");
     return;
   }

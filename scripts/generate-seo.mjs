@@ -9,7 +9,10 @@
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter } from "../src/content.js";
+import {
+  FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
+} from "../src/content.js";
+import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -52,86 +55,6 @@ async function api(pathname, params = {}) {
   return res.json();
 }
 
-const shell = ({ title, description, canonical, image, body }) => `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)}</title>
-<meta name="description" content="${esc(description)}">
-<meta name="rating" content="adult">
-<meta name="robots" content="index,follow">
-<meta name="theme-color" content="#111016">
-<link rel="canonical" href="${esc(canonical)}">
-<meta property="og:type" content="video.other">
-<meta property="og:site_name" content="AfterDark">
-<meta property="og:title" content="${esc(title)}">
-<meta property="og:description" content="${esc(description)}">
-<meta property="og:url" content="${esc(canonical)}">
-${image ? `<meta property="og:image" content="${esc(image)}">` : `<meta property="og:image" content="${BASE}/og-cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">`}
-<meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<style>
-:root{color-scheme:dark;--bg:#111016;--panel:#1a1820;--line:#34303a;--text:#f4eff5;--muted:#aaa3b0;--accent:#ef4b75}
-*{box-sizing:border-box;margin:0}
-body{background:var(--bg);color:var(--text);font:15px/1.7 Inter,system-ui,sans-serif;padding:0 18px}
-a{color:#f28aa4;text-decoration:none}
-header.site,footer.site,main.wrap{width:min(1200px,100%);margin:0 auto}
-header.site{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
-.brand{font-weight:800;letter-spacing:.06em;color:#fff}.brand span{color:var(--accent)}
-nav.crumbs a{color:var(--muted);font-size:13px}
-main.wrap{padding:28px 0 56px}
-.eyebrow{font-size:11px;letter-spacing:.18em;font-weight:700;color:var(--accent);text-transform:uppercase}
-h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
-.sub{color:var(--muted);max-width:680px;margin:0 0 14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;color:var(--text)}
-.card img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#0c0b10;display:block}
-.card .body{padding:10px 12px 12px}
-.card h2{font-size:13px;font-weight:600;line-height:1.4;height:2.8em;overflow:hidden}
-.card small{color:var(--muted);font-size:11px;display:block;margin-top:6px}
-.card:hover{border-color:#4a4050}
-.pill{display:inline-block;font-size:10px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--muted)}
-.notice{border:1px solid #513044;background:#241b23;color:#f3c6d2;border-radius:10px;padding:12px 14px;font-size:12px;margin:18px 0}
-.cat-index{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
-.cat-index a{border:1px solid var(--line);border-radius:999px;padding:8px 14px;color:#e8dce4;font-size:13px}
-.cat-index a:hover{border-color:var(--accent);color:#fff}
-.jump-bar{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 8px}
-.jump-bar a{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:7px;padding:6px 9px;color:#e8dce4;font-size:12px;font-weight:700}
-.jump-bar a small{color:var(--muted);font-weight:400;font-size:10px}
-.jump-bar a:hover{border-color:var(--accent);color:#fff}
-.letter-group{margin-top:30px;scroll-margin-top:18px}
-.letter-heading{display:flex;align-items:baseline;gap:10px;font-size:26px;letter-spacing:-.02em;border-bottom:1px solid var(--line);padding-bottom:7px}
-.letter-heading span{font-size:11px;font-weight:400;color:var(--muted);letter-spacing:0}
-.topic-list{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin:14px 0 0;padding:0}
-.topic-list a{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-.topic-list a:hover{border-color:var(--accent)}
-.topic-list strong{font-size:13px;color:#f0ecf3;font-weight:600}
-.topic-list small{color:var(--muted);font-size:10px}
-.player-frame{width:100%;aspect-ratio:16/9;background:#050507;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:14px 0}
-.player-frame iframe{width:100%;height:100%;border:0}
-.meta-row{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:10px 0 4px}
-.kw{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
-.kw a{display:inline-block;padding:6px 9px;background:#211e27;border:1px solid var(--line);border-radius:6px;color:#c9c3ce;font-size:11px}
-.kw a:hover{border-color:var(--accent);color:#fff}
-a.pill{cursor:pointer;transition:border-color .15s ease,color .15s ease}
-a.pill:hover{border-color:var(--accent);color:#fff}
-footer.site{border-top:1px solid var(--line);padding:18px 0 30px;color:var(--muted);font-size:12px;display:flex;gap:18px;flex-wrap:wrap}
-</style>
-</head>
-<body>
-<header class="site">
-  <a class="brand" href="/">AFTER<span>DARK</span></a>
-  <nav class="crumbs"><a href="/">Discover</a> · <a href="/category/">All topics</a></nav>
-</header>
-${body}
-<footer class="site">
-  <span>AfterDark · 18+ adults only</span>
-  <a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a>
-</footer>
-</body>
-</html>`;
-
 const videoCard = (v) => {
   const thumb = v.default_thumb?.src || "";
   return `<a class="card" href="/watch/${esc(v.id)}/">
@@ -172,7 +95,7 @@ async function main() {
   } catch (err) {
     providerAvailable = false;
     categories = FALLBACK_CATEGORIES;
-    console.warn(`SEO: category API unavailable (${err.message}); using ${categories.length} offline keyword hubs and skipping live listing fetches.`);
+    console.warn(`SEO: category API unavailable (${err.message}); using ${categories.length} offline keyword hubs.`);
   }
   const seenSlugs = new Set();
   categories = categories.filter((c) => (seenSlugs.has(c.slug) ? false : seenSlugs.add(c.slug)));
@@ -185,14 +108,27 @@ async function main() {
   await mkdir(catDir, { recursive: true });
   await mkdir(watchDir, { recursive: true });
 
-  // 1) fetch top listings per category, dedup globally
+  // 1) fetch top listings per category, dedup globally.
+  //    When the provider is unreachable we still have the build-time snapshot,
+  //    so pages and /watch routes are built from it rather than skipped: the
+  //    snapshot is what the app itself falls back to on a failed request.
   const videoIndex = new Map(); // id -> { video, cats: Set<slug> }
-  const catNames = new Map(categories.map((c) => [c.slug, c.name])); // slug -> display name
   const byCategory = new Map(); // slug -> videos[]
+  const usingArchive = !providerAvailable && snapshotListings.length > 0;
+  if (usingArchive) {
+    console.warn(`SEO: provider unavailable; building from the ${snapshotListings.length}-listing snapshot instead of skipping.`);
+    for (const video of snapshotListings.slice(0, 24)) {
+      videoIndex.set(video.id, { video, cats: new Set() });
+    }
+  }
   await mapConcurrent(categories, 4, async (cat) => {
     let videos = [];
     if (!providerAvailable) {
+      // No live feed: give every hub the archive set so the hub pages are not
+      // empty shelves, and record the grouping for the watch-page breadcrumbs.
+      videos = snapshotListings.slice(0, 12);
       byCategory.set(cat.slug, videos);
+      for (const v of videos) videoIndex.get(v.id)?.cats.add(cat.slug);
       return;
     }
     try {
@@ -354,9 +290,16 @@ ${sections}
 
   // 5) sitemap.xml — static + categories + watch pages
   const today = new Date().toISOString().slice(0, 10);
-  const staticPages = ["/", "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html", "/category/"];
+  const staticPages = [
+    "/", "/category/", "/performers",
+    "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
+  ];
   const urls = [
-    ...staticPages.map((p) => ({ loc: `${BASE}${p}`, priority: p === "/" ? "1.0" : "0.5", freq: "monthly" })),
+    ...staticPages.map((p) => ({
+      loc: `${BASE}${p}`,
+      priority: p === "/" ? "1.0" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
+      freq: p === "/performers" ? "weekly" : "monthly",
+    })),
     ...generated.map((g) => ({ loc: `${BASE}/category/${g.slug}/`, priority: "0.7", freq: "weekly" })),
     ...[...videoIndex.keys()].map((id) => ({ loc: watchUrl(id), priority: "0.6", freq: "monthly" })),
   ];

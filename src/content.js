@@ -118,9 +118,15 @@ export const snapshotCategories = (SNAPSHOT.categories || [])
 // no image field of any kind. Performer pictures are therefore derived at
 // runtime from video thumbnails tagged with the performer (see
 // performers.js), and the build-time snapshot stores those thumbnails here.
+// Entries with `miss: true` mean the build tried and found nothing; they are
+// honoured for a while (so the client does not repeat a doomed request) but not
+// forever, in case the provider gains a usable thumbnail later.
+const PERFORMER_MISS_TTL = 1000 * 60 * 60 * 24 * 3;
+
 export const snapshotPerformers = (SNAPSHOT.performers || [])
-  .filter((p) => p && p.name && p.thumb)
-  .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb }));
+  .filter((p) => p && p.name)
+  .filter((p) => (p.thumb ? true : !p.checkedAt || Date.now() - p.checkedAt < PERFORMER_MISS_TTL))
+  .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 }));
 
 // Shown when the directory cannot be reached at all, so the page still has
 // topics to browse instead of an empty grid. No performer names are invented.

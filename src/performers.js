@@ -118,6 +118,12 @@ export async function resolvePerformerImage(performer) {
   const name = String(performer?.name || "").trim();
   if (!name) return "";
 
+  // A build-time miss is authoritative for a while: skip the network entirely.
+  if (performer?.miss && !performer?.thumb) {
+    const checkedAt = Number(performer.checkedAt) || 0;
+    if (!checkedAt || Date.now() - checkedAt < MISS_TTL * 96) return "";
+  }
+
   const key = norm(name);
   if (MEMORY.has(key)) return MEMORY.get(key);
 
@@ -147,6 +153,24 @@ export async function resolvePerformerImage(performer) {
 
   rememberMiss(name);
   return "";
+}
+
+/**
+ * Seed the caches with thumbnails and misses captured at build time, so a page
+ * of performers the build already resolved needs no requests at all.
+ */
+export function primeFromSnapshot(performers = []) {
+  for (const p of performers) {
+    if (!p?.name) continue;
+    const key = norm(p.name);
+    if (p.thumb) {
+      const store = readStorage();
+      if (!store[key]?.url) { store[key] = { url: p.thumb, at: Date.now(), attemptAt: Date.now() }; writeStorage(); }
+      MEMORY.set(key, p.thumb);
+    } else if (p.miss) {
+      MEMORY.set(key, "");
+    }
+  }
 }
 
 /** Concurrent, order-preserving resolution for a whole page of performers. */

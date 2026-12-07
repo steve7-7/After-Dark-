@@ -7,7 +7,7 @@ import {
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
 import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES } from "./content";
-import { resolvePerformerImage, resolvePerformerImages, thumbOf, initialsOf, hueOf } from "./performers";
+import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf } from "./performers";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -146,7 +146,7 @@ function EditorialSections() {
 // A performer card. The directory API supplies no pictures, so the image is
 // resolved separately (src/performers.js) from thumbnails tagged with the
 // performer; until then — or if nothing resolves — an initials tile is shown.
-function PerformerCard({ performer, thumb: knownThumb }) {
+function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
   const [thumb,setThumb]=useState(knownThumb||"");
   const [failed,setFailed]=useState(false);
   const hue=hueOf(performer.name);
@@ -154,9 +154,9 @@ function PerformerCard({ performer, thumb: knownThumb }) {
     if(knownThumb){setThumb(knownThumb);return;}
     if(performer.thumb){setThumb(performer.thumb);return;}
     let active=true;
-    resolvePerformerImage(performer).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
+    resolvePerformerImage({...performer,miss:snapshot?.miss,checkedAt:snapshot?.checkedAt}).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
     return ()=>{active=false;};
-  },[performer.id,performer.name,knownThumb,performer.thumb]);
+  },[performer.id,performer.name,knownThumb,performer.thumb,snapshot?.miss,snapshot?.checkedAt]);
   const showImage=thumb&&!failed;
   return <a className={`performer-card ${showImage?"has-photo":"no-photo"}`} href={performer.url} target="_blank" rel="noreferrer">
     <span className="performer-photo" style={showImage?undefined:{background:`linear-gradient(135deg,hsl(${hue} 45% 32%),hsl(${(hue+40)%360} 40% 20%))`}}>
@@ -178,6 +178,9 @@ function PerformersPage() {
   const [names,setNames]=useState({}),[count,setCount]=useState(0);
   const [reload,setReload]=useState(0);
   function loadPage(next){setPage(next);setReload(n=>n+1);}
+  // Build-time thumbnails and misses are seeded once, before the first request.
+  const primed=useRef(false);
+  if(!primed.current){primeFromSnapshot(snapshotPerformers);primed.current=true;}
   useEffect(()=>{
     let active=true;setLoading(true);setError("");
     getPerformers({page,perPage:36}).then(d=>{
@@ -190,11 +193,11 @@ function PerformersPage() {
     return ()=>{active=false;};
   },[page,reload]);
   // Performer thumbnails captured at build time are a free, instant fallback.
-  const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p.thumb])),[]);
-  const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]||p.thumb).length;
+  const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p])),[]);
+  const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]?.thumb||p.thumb).length;
   return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Performers</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
     {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>loadPage(page)}>Try again</button></div>}
-    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]||p.thumb||""}/>)}</div>}
+    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]?.thumb||p.thumb||""} snapshot={snapshotByName[p.name]}/>)}</div>}
     {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
     {!loading&&!error&&items.length>0&&<p className="subtle performer-note">{photoCount} of {items.length} cards on this page resolved a listing thumbnail; the rest show initials.</p>}
     <div className="pagination"><button disabled={page<=1||loading} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>setPage(p=>p+1)}>Next <ChevronRight size={17}/></button></div>
