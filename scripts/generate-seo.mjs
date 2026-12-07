@@ -27,7 +27,13 @@ const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
 // slices (48 listings) feed up to HUB_MAX_PAGES; beyond that the catalogue
 // browser at /browse/<slug>/ is the honest route to the rest.
 const HUB_PAGE_SIZE = 24;
-const HUB_MAX_PAGES = 2;
+// Depth is now bounded by a request budget rather than a fixed page count: the
+// provider asks for gentle, sequential use, so a deploy may spend only so many
+// listing requests. Hubs are filled in rounds — every hub gets page 1 before
+// any hub gets page 2 — so a budget cut-off degrades evenly instead of starving
+// the hubs at the end of the list.
+const HUB_MAX_PAGES = 10;
+const HUB_MAX_REQUESTS = Number(process.env.AFTERDARK_MAX_REQUESTS || 400);
 
 // Topic moderation lives in src/content.js so the generated pages, the sitemap
 // and the in-app topic chips all apply one rule (see isExcludedTopic).
@@ -63,6 +69,57 @@ async function api(pathname, params = {}) {
   });
   if (!res.ok) throw new Error(`API ${pathname} -> HTTP ${res.status}`);
   return res.json();
+}
+
+// Spends the listing-request budget in rounds: round 1 fetches page 1 for every
+// hub, round 2 fetches page 2 for hubs whose page 1 came back full, and so on.
+// Requests are sequential because the provider asks for one at a time. A hub
+// stops the moment a slice comes back short — there is no page to publish.
+async function fetchHubRounds({ categories, byCategory, totals, log }) {
+  let spent = 0;
+  let stopped = "";
+  const full = new Set(); // hubs whose last slice was full, so a next page may exist
+
+  for (let page = 1; page <= HUB_MAX_PAGES; page += 1) {
+    const queue = page === 1
+      ? categories
+      : categories.filter((c) => full.has(c.slug));
+    if (queue.length === 0) break;
+
+    for (const cat of queue) {
+      if (spent >= HUB_MAX_REQUESTS) {
+        stopped = `request budget of ${HUB_MAX_REQUESTS} reached at page ${page}`;
+        break;
+      }
+      spent += 1;
+      try {
+        const d = await api("/video/search/", {
+          query: cat.name, page: String(page), per_page: String(HUB_PAGE_SIZE),
+          order: "most-popular", thumbsize: "big", thumbs: "default",
+        });
+        const rows = (d.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
+        const merged = new Map((byCategory.get(cat.slug) || []).map((v) => [v.id, v]));
+        for (const v of rows) if (!merged.has(v.id)) merged.set(v.id, v);
+        byCategory.set(cat.slug, [...merged.values()]);
+        if (Number(d.total_count)) totals.set(cat.slug, Number(d.total_count));
+        // A short or empty slice means this hub has no further page worth
+        // publishing, even if total_count claims otherwise.
+        if (rows.length < HUB_PAGE_SIZE) full.delete(cat.slug);
+        else full.add(cat.slug);
+      } catch (err) {
+        full.delete(cat.slug);
+        log(`SEO: listing fetch failed for ${cat.slug} page ${page}: ${err.message}`);
+      }
+    }
+    if (stopped) break;
+    log(`SEO: round ${page} done — ${spent} listing requests spent`);
+  }
+
+  const depth = new Map();
+  for (const [slug, videos] of byCategory) depth.set(slug, Math.ceil(videos.length / HUB_PAGE_SIZE));
+  const byDepth = [...depth.values()].reduce((acc, n) => ({ ...acc, [n]: (acc[n] || 0) + 1 }), {});
+  log(`SEO: ${spent} listing requests, hub depth ${JSON.stringify(byDepth)}${stopped ? `, ${stopped}` : ""}`);
+  return { spent, stopped };
 }
 
 const videoCard = (v) => {
@@ -140,7 +197,7 @@ async function main() {
       videoIndex.set(video.id, { video, cats: new Set() });
     }
   }
-  await mapConcurrent(categories, 4, async (cat) => {
+  for (const cat of categories) {
     let videos = [];
     if (!providerAvailable) {
       // No live feed. Only show a listing under a hub when its own keywords or
@@ -154,38 +211,23 @@ async function main() {
       }).slice(0, 12);
       byCategory.set(cat.slug, videos);
       for (const v of videos) videoIndex.get(v.id)?.cats.add(cat.slug);
-      return;
+      continue;
     }
-    try {
-      const d = await api("/video/search/", {
-        query: cat.name, page: "1", per_page: "24",
-        order: "most-popular", thumbsize: "big", thumbs: "default",
-      });
-      videos = (d.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
-      totals.set(cat.slug, Number(d.total_count) || 0);
-      // A second slice only when the first came back full: an empty or short
-      // response means there is no useful page 2 to publish.
-      if (videos.length >= HUB_PAGE_SIZE) {
-        const d2 = await api("/video/search/", {
-          query: cat.name, page: "2", per_page: "24",
-          order: "most-popular", thumbsize: "big", thumbs: "default",
-        });
-        const more = (d2.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
-        if (more.length) {
-          videos = videos.concat(more);
-          totals.set(cat.slug, Number(d2.total_count) || totals.get(cat.slug) || 0);
-        }
-      }
-    } catch (err) {
-      console.warn(`SEO: listing fetch failed for ${cat.slug}: ${err.message}`);
-    }
+    // Page 1 is fetched for every hub by the round loop below; nothing to do
+    // here beyond registering the hub.
     byCategory.set(cat.slug, videos);
     for (const v of videos) {
       if (!videoIndex.has(v.id)) videoIndex.set(v.id, { video: v, cats: new Set() });
       videoIndex.get(v.id).cats.add(cat.slug);
     }
-    console.log(`SEO: fetched ${videos.length} listings for ${cat.slug}`);
-  });
+  }
+  if (providerAvailable) await fetchHubRounds({ categories, byCategory, totals, log: console.log });
+  for (const [slug, videos] of byCategory) {
+    for (const v of videos) {
+      if (!videoIndex.has(v.id)) videoIndex.set(v.id, { video: v, cats: new Set() });
+      videoIndex.get(v.id).cats.add(slug);
+    }
+  }
   console.log(`SEO: ${videoIndex.size} unique videos to prerender`);
 
   // 2) prerender /watch/<id>/ detail pages
