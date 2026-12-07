@@ -31,8 +31,10 @@ describe("core discovery flows", () => {
   it("starts with recent listings and removes duplicate IDs from the first page", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     searchVideos.mockResolvedValue({ videos: [sampleVideo, { ...sampleVideo, title: "Duplicate listing" }], total_pages: 1, total_count: 2 });
-    render(<App />);
-    await waitFor(() => expect(screen.getAllByRole("article")).toHaveLength(1));
+    const { container } = render(<App />);
+    // Scope to the catalogue grid: the page also carries editorial content blocks.
+    const gridCards = () => container.querySelectorAll(".video-grid article");
+    await waitFor(() => expect(gridCards()).toHaveLength(1));
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ order: "latest", page: 1 }));
   });
 
@@ -80,6 +82,27 @@ describe("core discovery flows", () => {
     })));
     expect(screen.getByRole("textbox", { name: "Search catalogue" }).value).toBe("archive");
     expect(screen.getByRole("combobox", { name: /Duration/ }).value).toBe("long");
+  });
+
+  it("keeps editorial content rendered while the age gate is open", () => {
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
+    // The page body is not replaced by the gate: written content and topic links stay mounted.
+    expect(screen.getByRole("heading", { name: "What you are looking at" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Popular topics" })).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /Discover/ }).length).toBeGreaterThan(0);
+  });
+
+  it("renders a static snapshot instead of an empty grid when the API fails", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockRejectedValue(new Error("Could not connect to the catalogue."));
+    const { container } = render(<App />);
+    await waitFor(() => expect(screen.getByText("Could not connect to the catalogue.")).toBeTruthy());
+    // Either the build-time snapshot or the explanatory empty state must be present — never a bare grid.
+    const hasFallbackGrid = container.querySelectorAll(".video-grid article").length > 0;
+    const hasEmptyState = container.querySelector(".empty-state");
+    expect(hasFallbackGrid || Boolean(hasEmptyState)).toBe(true);
+    expect(screen.getByRole("heading", { name: "What you are looking at" })).toBeTruthy();
   });
 
   it("searches for a submitted term and saves a listing", async () => {
