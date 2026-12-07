@@ -2,4 +2,4 @@
 // The committed version is intentionally empty: the app and the prerenderer
 // both fall back to editorial copy and keyword hubs when it is empty.
 export const GENERATED_AT = null;
-export default { generatedAt: null, listings: [], categories: [] };
+export default { generatedAt: null, listings: [], categories: [], performers: [] };

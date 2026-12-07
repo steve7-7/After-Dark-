@@ -44,6 +44,13 @@ Why this matters:
   state) instead of an empty grid.
 - **The age gate is an overlay, not a blank screen.** The page renders behind a
   dismissible 18+ notice; no catalogue request is made until it is accepted.
+- **Performer pictures.** The `/pornstars/` endpoint returns only id, name,
+  url, gender, videos and photos — there is no image field. `src/performers.js`
+  therefore derives a picture from a listing thumbnail the provider ties to that
+  performer (a title match, then a row whose `pornstars` list names them), caches
+  the result in `sessionStorage`, and falls back to a colour-coded initials tile
+  when nothing resolves. `scripts/fetch-content.mjs` also stores a thumbnail per
+  performer at build time so the first paint already has images.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.

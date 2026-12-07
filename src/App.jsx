@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
-import { EDITORIAL, snapshotListings, snapshotCategories, FALLBACK_CATEGORIES } from "./content";
+import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES } from "./content";
+import { resolvePerformerImage, resolvePerformerImages, thumbOf, initialsOf, hueOf } from "./performers";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -142,12 +143,60 @@ function EditorialSections() {
   </section>;
 }
 
+// A performer card. The directory API supplies no pictures, so the image is
+// resolved separately (src/performers.js) from thumbnails tagged with the
+// performer; until then — or if nothing resolves — an initials tile is shown.
+function PerformerCard({ performer, thumb: knownThumb }) {
+  const [thumb,setThumb]=useState(knownThumb||"");
+  const [failed,setFailed]=useState(false);
+  const hue=hueOf(performer.name);
+  useEffect(()=>{
+    if(knownThumb){setThumb(knownThumb);return;}
+    if(performer.thumb){setThumb(performer.thumb);return;}
+    let active=true;
+    resolvePerformerImage(performer).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[performer.id,performer.name,knownThumb,performer.thumb]);
+  const showImage=thumb&&!failed;
+  return <a className={`performer-card ${showImage?"has-photo":"no-photo"}`} href={performer.url} target="_blank" rel="noreferrer">
+    <span className="performer-photo" style={showImage?undefined:{background:`linear-gradient(135deg,hsl(${hue} 45% 32%),hsl(${(hue+40)%360} 40% 20%))`}}>
+      {showImage
+        ? <img src={thumb} alt={`${performer.name} — thumbnail from a listing`} loading="lazy" decoding="async" onError={()=>setFailed(true)}/>
+        : <span className="performer-initials" aria-hidden="true">{initialsOf(performer.name)}</span>}
+    </span>
+    <span className="performer-body">
+      <strong>{performer.name}</strong>
+      {performer.gender&&<small className="performer-gender">{performer.gender==="male"?"Male performer":"Female performer"}</small>}
+      <small>{compact(performer.videos)} listings · {compact(performer.photos)} photos</small>
+    </span>
+    <ExternalLink size={13} className="performer-link-icon"/>
+  </a>;
+}
+
 function PerformersPage() {
   const [items,setItems]=useState([]),[page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(true),[error,setError]=useState("");
-  useEffect(()=>{let active=true;setLoading(true);getPerformers({page,perPage:36}).then(d=>{if(active){setItems(d.pornstars||[]);setTotalPages(d.total_pages||1);}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));return()=>{active=false;};},[page]);
-  return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Performers</h1><p className="subtle">Browse the public performer index returned by the API.</p></div></div>
-    {error&&<div className="error-panel">{error}</div>}
-    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><a className="performer-card" key={p.id} href={p.url} target="_blank" rel="noreferrer"><span className="performer-avatar"><Users/></span><strong>{p.name}</strong><small>{compact(p.videos)} listings · {compact(p.photos)} photos</small><ExternalLink size={13}/></a>)}</div>}
+  const [names,setNames]=useState({}),[count,setCount]=useState(0);
+  const [reload,setReload]=useState(0);
+  function loadPage(next){setPage(next);setReload(n=>n+1);}
+  useEffect(()=>{
+    let active=true;setLoading(true);setError("");
+    getPerformers({page,perPage:36}).then(d=>{
+      if(!active)return;
+      const list=d.pornstars||[];
+      setItems(list);setTotalPages(d.total_pages||1);setCount(d.total_count||0);
+      // Resolve pictures in the background, in small batches, so the grid paints first.
+      resolvePerformerImages(list).then(map=>{if(active)setNames(Object.fromEntries(map));}).catch(()=>{});
+    }).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));
+    return ()=>{active=false;};
+  },[page,reload]);
+  // Performer thumbnails captured at build time are a free, instant fallback.
+  const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p.thumb])),[]);
+  const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]||p.thumb).length;
+  return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Performers</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
+    {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>loadPage(page)}>Try again</button></div>}
+    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]||p.thumb||""}/>)}</div>}
+    {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
+    {!loading&&!error&&items.length>0&&<p className="subtle performer-note">{photoCount} of {items.length} cards on this page resolved a listing thumbnail; the rest show initials.</p>}
     <div className="pagination"><button disabled={page<=1||loading} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>setPage(p=>p+1)}>Next <ChevronRight size={17}/></button></div>
   </main>;
 }

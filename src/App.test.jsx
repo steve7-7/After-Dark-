@@ -105,6 +105,39 @@ describe("core discovery flows", () => {
     expect(screen.getByRole("heading", { name: "What you are looking at" })).toBeTruthy();
   });
 
+  it("shows a listing thumbnail on a performer card when one resolves", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers");
+    getPerformers.mockResolvedValue({
+      pornstars: [{ id: 1, name: "Ada Stone", url: "https://example.test/ada", gender: "female", videos: 12, photos: 3 }],
+      total_pages: 1,
+      total_count: 1,
+    });
+    searchVideos.mockResolvedValue({
+      videos: [{ id: "abcdefghijk", title: "Ada Stone in the studio", default_thumb: { src: "https://example.test/ada.jpg" } }],
+    });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".performer-photo img")).toBeTruthy());
+    expect(container.querySelector(".performer-photo img").getAttribute("src")).toBe("https://example.test/ada.jpg");
+    expect(screen.getByText("Female performer")).toBeTruthy();
+    expect(container.querySelector(".performer-initials")).toBeNull();
+  });
+
+  it("falls back to initials when no performer thumbnail resolves", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers");
+    getPerformers.mockResolvedValue({
+      pornstars: [{ id: 2, name: "Bea Ruiz", url: "https://example.test/bea", gender: "female", videos: 4, photos: 0 }],
+      total_pages: 1,
+      total_count: 1,
+    });
+    searchVideos.mockResolvedValue({ videos: [{ id: "zzzzzzzzzzz", title: "Unrelated clip" }] });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".performer-initials")).toBeTruthy());
+    expect(container.querySelector(".performer-initials").textContent).toBe("BR");
+    expect(container.querySelector(".performer-photo img")).toBeNull();
+  });
+
   it("searches for a submitted term and saves a listing", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     render(<App />);

@@ -81,3 +81,15 @@ export const snapshotListings = (SNAPSHOT.listings || [])
 export const snapshotCategories = (SNAPSHOT.categories || [])
   .filter((c) => c && c.slug && c.name)
   .map((c) => ({ id: c.slug, name: c.name, slug: c.slug }));
+
+// The /pornstars/ endpoint returns id, name, url, gender, videos and photos —
+// no image field of any kind. Performer pictures are therefore derived at
+// runtime from video thumbnails tagged with the performer (see
+// performers.js), and the build-time snapshot stores those thumbnails here.
+export const snapshotPerformers = (SNAPSHOT.performers || [])
+  .filter((p) => p && p.name && p.thumb)
+  .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb }));
+
+// Shown when the directory cannot be reached at all, so the page still has
+// topics to browse instead of an empty grid. No performer names are invented.
+export const PERFORMER_TOPIC_HINTS = ["Popular performers", "New performers", "Top rated", "Most videos"];
