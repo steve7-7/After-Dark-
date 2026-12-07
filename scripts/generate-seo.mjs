@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
+  isExcludedTopic, filterSafeTopics,
 } from "../src/content.js";
 import { shell } from "./lib/page-shell.mjs";
 
@@ -19,8 +20,8 @@ const DIST = path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
 const API = "https://www.eporner.com/api/v2";
 
-// Excluded from generated crawlable pages (age-ambiguous term, even though 18+ only).
-const EXCLUDE_SLUGS = new Set(["teens", "teen"]);
+// Topic moderation lives in src/content.js so the generated pages, the sitemap
+// and the in-app topic chips all apply one rule (see isExcludedTopic).
 // Offline-safe keyword hubs used when the provider category endpoint is unavailable.
 // Shared with the app (src/content.js); these are search topics, not a claim that
 // the API returned a verified category taxonomy.
@@ -80,9 +81,11 @@ async function mapConcurrent(items, limit, fn) {
 async function main() {
   console.log("SEO: fetching categories…");
   let categories;
+  let originalCategoryCount = 0;
   let providerAvailable = true;
   try {
     const catData = await api("/categories/");
+    originalCategoryCount = (catData.categories || []).length;
     // The provider does not always return a slug; derive one so the hub page and
     // the /category/<slug>/ URL still line up.
     categories = (catData.categories || [])
@@ -91,15 +94,18 @@ async function main() {
         name: c.name,
         slug: String(c.slug || c.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
       }))
-      .filter((c) => c.slug && !EXCLUDE_SLUGS.has(c.slug));
+      .filter((c) => c.slug && !isExcludedTopic(c.slug, c.name));
   } catch (err) {
     providerAvailable = false;
     categories = FALLBACK_CATEGORIES;
+    originalCategoryCount = categories.length;
     console.warn(`SEO: category API unavailable (${err.message}); using ${categories.length} offline keyword hubs.`);
   }
+  const blocked = originalCategoryCount - categories.length;
+  if (blocked > 0) console.log(`SEO: ${blocked} categories withheld by topic moderation`);
   const seenSlugs = new Set();
   categories = categories.filter((c) => (seenSlugs.has(c.slug) ? false : seenSlugs.add(c.slug)));
-  console.log(`SEO: ${categories.length} categories (excluded: ${[...EXCLUDE_SLUGS].join(", ")})`);
+  console.log(`SEO: ${categories.length} safe categories after topic moderation`);
 
   const catDir = path.join(DIST, "category");
   const watchDir = path.join(DIST, "watch");

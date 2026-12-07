@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
-import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES } from "./content";
+import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf } from "./performers";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
@@ -307,7 +307,8 @@ export default function App() {
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
-  const topicSource=categories.length?categories:(snapshotCategories.length?snapshotCategories:FALLBACK_CATEGORIES);
+  // One moderation rule for the generated pages, the sitemap and these chips.
+  const topicSource=filterSafeTopics(categories.length?categories:(snapshotCategories.length?snapshotCategories:FALLBACK_CATEGORIES));
   const suggestedCategories=topicSource.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
   const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,14);
   return <div className="app-shell">

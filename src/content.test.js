@@ -32,3 +32,45 @@ describe("topic index helpers", () => {
     expect(groupTopicsByLetter()).toEqual([]);
   });
 });
+
+describe("topic moderation", () => {
+  it("withholds the themes that put the site at risk", async () => {
+    const { isExcludedTopic } = await import("./content.js");
+    for (const slug of ["stepsister", "stepmom", "stepmommy", "students", "school",
+      "pregnant", "ai", "deepfake", "incest", "teen", "lolita", "rape", "bestiality"]) {
+      expect(isExcludedTopic(slug, slug), `${slug} must be excluded`).toBe(true);
+    }
+  });
+
+  it("keeps ordinary topics", async () => {
+    const { isExcludedTopic } = await import("./content.js");
+    for (const slug of ["amateur", "milf", "lesbians", "gay", "mature", "old-man",
+      "bbw", "asmr", "vr-porn", "comedy", "momentum", "housewives", "cosplay"]) {
+      expect(isExcludedTopic(slug, slug), `${slug} must be allowed`).toBe(false);
+    }
+  });
+
+  it("matches whole words only, so 'mom' does not block 'momentum'", async () => {
+    const { isExcludedTopic } = await import("./content.js");
+    expect(isExcludedTopic("momentum", "Momentum")).toBe(false);
+    expect(isExcludedTopic("step-mom", "Step-Mom")).toBe(true);
+    expect(isExcludedTopic("stepSister", "StepSister")).toBe(true);
+  });
+
+  it("treats the provider's quality buckets as non-topics", async () => {
+    const { isExcludedTopic } = await import("./content.js");
+    for (const slug of ["hd-1080p", "hd-sex", "hq-porn", "4k-porn", "60fps", "uncategorized"]) {
+      expect(isExcludedTopic(slug, slug)).toBe(true);
+    }
+  });
+
+  it("filters a mixed list without dropping everything", async () => {
+    const { filterSafeTopics } = await import("./content.js");
+    const out = filterSafeTopics([
+      { name: "Amateur", slug: "amateur" },
+      { name: "Stepsister", slug: "stepsister" },
+      { name: "Gay", slug: "gay" },
+    ]);
+    expect(out.map((c) => c.slug)).toEqual(["amateur", "gay"]);
+  });
+});
