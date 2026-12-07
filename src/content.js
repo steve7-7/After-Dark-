@@ -53,14 +53,46 @@ export const EDITORIAL = {
   ],
 };
 
-// Topic keywords used when the provider's category endpoint is unreachable.
-// These are search terms, not a claim about a verified category taxonomy.
-export const FALLBACK_CATEGORIES = [
-  "Amateur", "Asian", "BBW", "Big Tits", "Blonde", "Brunette", "Creampie",
-  "Ebony", "Facial", "Hardcore", "Latina", "Lesbian", "MILF", "Massage",
-  "Office", "Outdoor", "POV", "Redhead", "Squirt", "Stockings", "Vintage",
-  "Webcam",
-].map((name) => ({ id: `fallback-${name.toLowerCase().replace(/\s+/g, "-")}`, name }));
+// Topic keywords used when the provider's category endpoint is unreachable,
+// and the floor for the /category/ index. These are search terms, not a claim
+// about a verified category taxonomy. Terms that would suggest minors,
+// coercion or illegal acts are deliberately absent, and slugs are deduped.
+const TOPIC_KEYWORDS = [
+  "Amateur", "Anal", "Asian", "Ass", "BBW", "Beach", "Big Ass", "Big Cock",
+  "Big Tits", "Bisexual", "Black", "Blonde", "Blowjob", "Bondage", "Brazilian",
+  "British", "Brunette", "Bukkake", "Cam", "Cartoon", "Casting", "Celebrity",
+  "Cheating", "Chubby", "Classic", "Compilation", "Couple", "Creampie",
+  "Cumshot", "Czech", "Deep Throat", "Doctor", "Doggy Style", "Double Penetration",
+  "Ebony", "European", "Exhibitionist", "Facial", "Fat", "Feet", "Female Orgasm",
+  "Fetish", "Fisting", "French", "Gangbang", "German", "Girlfriend", "Glasses",
+  "Granny", "Group", "Gym", "Handjob", "Hardcore", "HD", "Heels", "Homemade",
+  "Huge Tits", "Indian", "Interracial", "Italian", "Japanese", "Korean", "Latina",
+  "Lesbian", "Lingerie", "Long Hair", "Massage", "Masturbation", "Mature",
+  "Medical", "Mexican", "MILF", "Missionary", "Naturals", "Nipples", "Office",
+  "Outdoor", "Panties", "Party", "Petite", "Piercing", "POV", "Public", "Redhead",
+  "Retro", "Rimjob", "Rough", "Russian", "Secretary", "Sex Toys", "Shaved",
+  "Skinny", "Small Tits", "Solo", "Spanish", "Squirt", "Stockings", "Strip",
+  "Swinging", "Tattooed", "Thai", "Threesome", "Toys", "Uniform", "Vintage",
+  "Webcam", "Wife", "Yoga",
+];
+
+const slugify = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+export const FALLBACK_CATEGORIES = [...new Set(TOPIC_KEYWORDS)]
+  .map((name) => ({ id: `fallback-${slugify(name)}`, name, slug: slugify(name) }))
+  .filter((c) => c.slug);
+
+/** Group a topic list by first letter, for the /category/ index. */
+export function groupTopicsByLetter(topics = []) {
+  const sorted = [...topics].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const groups = new Map();
+  for (const t of sorted) {
+    const letter = String(t.name)[0].toUpperCase();
+    if (!groups.has(letter)) groups.set(letter, []);
+    groups.get(letter).push(t);
+  }
+  return [...groups.entries()];
+}
 
 // Listings captured at build time by scripts/fetch-content.mjs. Rendered when
 // the live request fails, so the page never degrades into an empty grid.

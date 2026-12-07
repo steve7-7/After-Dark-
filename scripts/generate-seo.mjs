@@ -9,7 +9,7 @@
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE } from "../src/content.js";
+import { FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter } from "../src/content.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
@@ -23,7 +23,7 @@ const EXCLUDE_SLUGS = new Set(["teens", "teen"]);
 // the API returned a verified category taxonomy.
 const FALLBACK_CATEGORIES = CONTENT_FALLBACK_CATEGORIES.map((c) => ({
   id: c.id,
-  slug: String(c.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+  slug: c.slug || String(c.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
   name: c.name,
 }));
 
@@ -96,6 +96,18 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .cat-index{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .cat-index a{border:1px solid var(--line);border-radius:999px;padding:8px 14px;color:#e8dce4;font-size:13px}
 .cat-index a:hover{border-color:var(--accent);color:#fff}
+.jump-bar{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 8px}
+.jump-bar a{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:7px;padding:6px 9px;color:#e8dce4;font-size:12px;font-weight:700}
+.jump-bar a small{color:var(--muted);font-weight:400;font-size:10px}
+.jump-bar a:hover{border-color:var(--accent);color:#fff}
+.letter-group{margin-top:30px;scroll-margin-top:18px}
+.letter-heading{display:flex;align-items:baseline;gap:10px;font-size:26px;letter-spacing:-.02em;border-bottom:1px solid var(--line);padding-bottom:7px}
+.letter-heading span{font-size:11px;font-weight:400;color:var(--muted);letter-spacing:0}
+.topic-list{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin:14px 0 0;padding:0}
+.topic-list a{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.topic-list a:hover{border-color:var(--accent)}
+.topic-list strong{font-size:13px;color:#f0ecf3;font-weight:600}
+.topic-list small{color:var(--muted);font-size:10px}
 .player-frame{width:100%;aspect-ratio:16/9;background:#050507;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:14px 0}
 .player-frame iframe{width:100%;height:100%;border:0}
 .meta-row{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:10px 0 4px}
@@ -110,7 +122,7 @@ footer.site{border-top:1px solid var(--line);padding:18px 0 30px;color:var(--mut
 <body>
 <header class="site">
   <a class="brand" href="/">AFTER<span>DARK</span></a>
-  <nav class="crumbs"><a href="/">Discover</a> · <a href="/category/">All categories</a></nav>
+  <nav class="crumbs"><a href="/">Discover</a> · <a href="/category/">All topics</a></nav>
 </header>
 ${body}
 <footer class="site">
@@ -285,17 +297,57 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
     generated.push({ slug: cat.slug, name: cat.name });
   }
 
-  // 4) /category/ index hub
-  generated.sort((a, b) => a.name.localeCompare(b.name));
+  // 4) /category/ index hub — a real directory: a jump bar, letter sections,
+  //    counts, and a short description per topic so the page is more than links.
+  const groups = groupTopicsByLetter(generated);
+  const totalTopics = generated.length;
+  const counts = new Map(generated.map((g) => [g.slug, (byCategory.get(g.slug) || []).length]));
+
+  const jumpBar = groups
+    .map(([letter, items]) => `<a href="#letter-${letter}">${esc(letter)}<small>${items.length}</small></a>`)
+    .join("");
+
+  const sections = groups.map(([letter, items]) => `<section class="letter-group" id="letter-${letter}">
+  <h2 class="letter-heading">${esc(letter)}<span>${items.length} topic${items.length === 1 ? "" : "s"}</span></h2>
+  <ul class="topic-list">
+    ${items.map((g) => {
+      const count = counts.get(g.slug) || 0;
+      return `<li><a href="/category/${esc(g.slug)}/"><strong>${esc(g.name)}</strong><small>${count ? `${count} listing${count === 1 ? "" : "s"} at build time` : "topic hub"}</small></a></li>`;
+    }).join("\n    ")}
+  </ul>
+</section>`).join("\n");
+
+  const hubCopy = [
+    "AfterDark groups the catalogue into topic hubs. A hub is a saved search: it collects the listings the data provider returns for that keyword, ordered by the provider's own popularity figures, and it is rebuilt on every deployment. Browse it like a shelf rather than a curated collection — the contents rotate as new listings appear upstream.",
+    "Pick a topic below to see its most-watched listings, or use the search box on the home page for anything that is not listed. Every listing opens a detail page here with the player, running time and related topics; the underlying file always stays with the original publisher.",
+    "These are keyword matches, not a verified category taxonomy: a listing can appear under several topics, and a topic can be thin on a given day. Pages exclude keywords that would suggest minors, and every listing must involve consenting adults. If something is mislabelled, use the report page.",
+  ];
+
   const indexHtml = shell({
-    title: "All Categories — AfterDark",
-    description: "Browse every keyword-matched hub on AfterDark, A–Z. These are most-popular keyword matches from a third-party provider, not verified category feeds. 18+.",
+    title: `All Topics — ${totalTopics} Categories A–Z — AfterDark`,
+    description: `Browse all ${totalTopics} AfterDark topic hubs A–Z, from Amateur to Yoga. Each hub lists the provider's most-watched listings for that keyword. Adults only, 18+.`,
     canonical: `${BASE}/category/`,
     body: `<main class="wrap">
 <span class="eyebrow">Index</span>
-<h1>All hubs</h1>
-<p class="sub">AfterDark groups the catalogue into topic hubs. Each hub collects the provider's most-watched listings for that keyword and is rebuilt on every deployment. Topics are a starting point for browsing, not a curated selection. Adults only.</p>
-<div class="cat-index">${generated.map((g) => `<a href="/category/${esc(g.slug)}/">${esc(g.name)}</a>`).join("\n")}</div>
+<h1>All topics</h1>
+<p class="sub"><strong>${totalTopics} topic hubs</strong>, A–Z. Each one is a saved keyword search over the catalogue, rebuilt with every deployment.</p>
+<nav class="jump-bar" aria-label="Jump to letter">${jumpBar}</nav>
+<div class="notice">18+ adults only. Topics are keyword matches supplied by a third-party provider, not a curated or verified category feed. <a href="/report.html">Report content</a> · <a href="/">Search the full catalogue →</a></div>
+${hubCopy.map((p) => `<p class="sub">${esc(p)}</p>`).join("\n")}
+${sections}
+<p class="sub" style="margin-top:26px">Not seeing what you want? <a href="/">Search the catalogue</a> instead — the search covers every listing the provider returns, not just these hubs.</p>
+<script type="application/ld+json">${ld({
+  "@context": "https://schema.org",
+  "@type": "CollectionPage",
+  name: "All topics on AfterDark",
+  description: `Index of ${totalTopics} topic hubs.`,
+  url: `${BASE}/category/`,
+  hasPart: generated.map((g) => ({
+    "@type": "CollectionPage",
+    name: `${g.name} listings`,
+    url: `${BASE}/category/${g.slug}/`,
+  })),
+})}</script>
 </main>`,
   });
   await writeFile(path.join(catDir, "index.html"), indexHtml);
