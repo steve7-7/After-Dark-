@@ -83,6 +83,51 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
   </>;
 }
 
+// Persistent topic sidebar: every topic with its build-time count, plus the
+// sort doorways and the static pages. Collapsible on narrow screens so it does
+// not eat the viewport on mobile.
+function TopicSidebar({ topics, counts, current, onPick, open, setOpen }) {
+  const [term,setTerm]=useState("");
+  const shown=topics.filter(t=>String(t.name).toLowerCase().includes(term.trim().toLowerCase()));
+  return <aside className={`topic-sidebar ${open?"is-open":""}`} aria-label="Topics">
+    <button className="sidebar-toggle" onClick={()=>setOpen(v=>!v)} aria-expanded={open}>
+      <LayoutGrid size={15}/> All topics <span className="sidebar-toggle-count">{topics.length}</span>
+    </button>
+    <div className="sidebar-body">
+      <label className="sidebar-search">
+        <Search size={13}/>
+        <input value={term} onChange={e=>setTerm(e.target.value)} placeholder="Filter topics" aria-label="Filter topics"/>
+      </label>
+      <p className="sidebar-heading">Browse by topic</p>
+      <ul className="sidebar-list">
+        {shown.map(t=>{
+          const count=counts[String(t.name).toLowerCase()];
+          const active=current && String(t.name).toLowerCase()===String(current).toLowerCase();
+          return <li key={t.id||t.name}>
+            <button className={active?"is-active":""} onClick={()=>onPick(t.name)}>
+              <span>{t.name}</span>{count?<small>{formatCount(count)}</small>:null}
+            </button>
+          </li>;
+        })}
+        {shown.length===0&&<li className="sidebar-empty">No topic matches “{term}”.</li>}
+      </ul>
+      <p className="sidebar-heading">Sort by</p>
+      <ul className="sidebar-list sidebar-links">
+        {SORTS.map(([value,label])=><li key={value}>
+          <button className={value===undefined?"":""} onClick={()=>onPick(null,value)}>{label}</button>
+        </li>)}
+      </ul>
+      <p className="sidebar-heading">More</p>
+      <ul className="sidebar-list sidebar-links">
+        <li><a href="/performers">Performers</a></li>
+        <li><a href="/category/">All topics</a></li>
+        <li><a href="/category/">Topic index</a></li>
+        <li><a href="/report.html">Report content</a></li>
+      </ul>
+    </div>
+  </aside>;
+}
+
 function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, duration, setDuration, clearDuration, heading, onPage, emptyAction, fallback = [] }) {
   return <section className="catalogue" id="popular">
     <div className="section-heading catalogue-heading"><div><span className="eyebrow">THE COLLECTION</span><h2>{heading}</h2><p className="subtle">{error?"Live results unavailable":`${compact(totalCount)} listings available`}</p></div>
@@ -225,6 +270,7 @@ export default function App() {
   const [catalogueFallback,setCatalogueFallback]=useState([]);
   const [categoryTerm,setCategoryTerm]=useState("");
   const [showAllCategories,setShowAllCategories]=useState(false);
+  const [sidebarOpen,setSidebarOpen]=useState(false);
   const requestId = useRef(0);
   const [saved,setSaved]=useState(()=>{try{return JSON.parse(localStorage.getItem("afterdark-saved")||"[]");}catch{return[];}});
   const savedIds=useMemo(()=>saved.map(v=>v.id),[saved]);
@@ -333,7 +379,9 @@ export default function App() {
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
-    {route.page==="home"&&<main>
+    {route.page==="home"&&<div className="home-layout">
+      <TopicSidebar topics={suggestedCategories.length?suggestedCategories:topicSource} counts={topicCounts} current={activeQuery==="all"?"":activeQuery} open={sidebarOpen} setOpen={setSidebarOpen} onPick={(name,sortValue)=>{ if(sortValue){load({sort:sortValue,page:1});return;} browseCategory(name); }}/>
+      <main className="home-main">
       <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>{EDITORIAL.lede}</p>
         <form className="hero-search" onSubmit={submitSearch}><Search size={20}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue..." aria-label="Search catalogue"/><button type="submit"><Search size={17}/> Explore</button></form>
         <div className="hero-foot"><span><ShieldCheck size={14}/> 18+ audience</span><span><RefreshCw size={14}/> Live catalogue results</span><a href="#popular">Browse listings ↓</a></div></div>
@@ -352,7 +400,8 @@ export default function App() {
       <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback}/>
       <EditorialSections/>
       <section className="safety" id="safety" style={{marginTop:40}}><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
-    </main>}
+      </main>
+    </div>}
     <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All topics</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
   </div>;
 }

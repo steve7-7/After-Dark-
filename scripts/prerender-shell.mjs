@@ -11,7 +11,14 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES } from "../src/content.js";
+import {
+  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers,
+  FALLBACK_CATEGORIES, formatCount,
+} from "../src/content.js";
+import { SORTS } from "../src/sorts.js";
+
+// Query-param links for the prerendered sidebar (the app handles these client-side).
+const SORT_LINKS = SORTS.filter(([value]) => value !== "latest");
 import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -76,6 +83,33 @@ export function topicCardsMarkup(topics) {
     </section>`;
 }
 
+// Static twin of the app's topic sidebar: every topic with its count plus the
+// sort doorways, so the served HTML has the same navigation as the hydrated app.
+export function topicSidebarMarkup(topics) {
+  const items = topics.map((t) => {
+    const count = Number(t.count) || 0;
+    return `<li><a href="${t.slug ? `/category/${esc(t.slug)}/` : `/?q=${encodeURIComponent(t.name)}`}"><span>${esc(t.name)}</span>${count ? `<small>${formatCount(count)}</small>` : ""}</a></li>`;
+  }).join("\n        ");
+  const sorts = SORT_LINKS.map(([value, label]) =>
+    `<li><a href="/?sort=${encodeURIComponent(value)}">${esc(label)}</a></li>`).join("\n        ");
+  return `<aside class="topic-sidebar" aria-label="Topics">
+      <p class="sidebar-heading">Browse by topic</p>
+      <ul class="sidebar-list">
+        ${items}
+      </ul>
+      <p class="sidebar-heading">Sort by</p>
+      <ul class="sidebar-list sidebar-links">
+        ${sorts}
+      </ul>
+      <p class="sidebar-heading">More</p>
+      <ul class="sidebar-list sidebar-links">
+        <li><a href="/performers">Performers</a></li>
+        <li><a href="/category/">All topics</a></li>
+        <li><a href="/report.html">Report content</a></li>
+      </ul>
+    </aside>`;
+}
+
 export function topicLinksMarkup(topics) {
   return topics.map((t) => (t.slug
     ? `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
@@ -100,7 +134,8 @@ function editorialMarkup() {
 }
 
 function shellBody(listings) {
-  const topics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES.map((c) => ({ name: c.name }));
+  // Keep slugs so every sidebar and chip link points at a real hub page.
+  const topics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
   const grid = listings.length
     ? listingGridMarkup(listings)
     : topicCardsMarkup(topics);
@@ -121,7 +156,9 @@ function shellBody(listings) {
         <button type="submit">Search</button>
       </form>
     </header>
-    <main>
+    <div class="home-layout">
+    <aside class="topic-sidebar-wrap">${topicSidebarMarkup(topics)}</aside>
+    <main class="home-main">
       <section class="hero" id="discover">
         <div class="hero-content">
           <span class="hero-kicker">VIDEO DISCOVERY</span>
@@ -151,6 +188,7 @@ function shellBody(listings) {
         </div>
       </section>
     </main>
+    </div>
     <footer>
       <a class="footer-brand" href="/">AFTER<span>DARK</span></a>
       <span>Independent discovery interface · Metadata supplied by a third-party API</span>

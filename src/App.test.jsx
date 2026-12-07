@@ -179,3 +179,36 @@ describe("topic chips", () => {
     if (badge) expect(badge.textContent).toMatch(/^[\d.]+[kM]?$/);
   });
 });
+
+describe("topic sidebar", () => {
+  it("renders a sidebar with topics, counts and sort doorways", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    getCategories.mockResolvedValue({
+      categories: [{ id: 1, name: "Amateur", slug: "amateur" }, { id: 2, name: "Gay", slug: "gay" }],
+    });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".topic-sidebar")).toBeTruthy());
+    const sidebar = container.querySelector(".topic-sidebar");
+    expect(sidebar.getAttribute("aria-label")).toBe("Topics");
+    // Topics are listed as buttons (client-side search), not raw links.
+    expect(sidebar.textContent).toContain("Amateur");
+    expect(sidebar.textContent).toContain("Gay");
+    // Sort doorways and the static links are present.
+    expect(sidebar.textContent).toContain("Most popular");
+    expect(sidebar.querySelector('a[href="/performers"]')).toBeTruthy();
+    expect(sidebar.querySelector('a[href="/category/"]')).toBeTruthy();
+  });
+
+  it("has a collapsible toggle for narrow screens", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    const { container } = render(<App />);
+    const toggle = await waitFor(() => {
+      const el = container.querySelector(".sidebar-toggle");
+      if (!el) throw new Error("no toggle");
+      return el;
+    });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await userEvent.click(toggle);
+    expect(container.querySelector(".topic-sidebar").className).toContain("is-open");
+  });
+});

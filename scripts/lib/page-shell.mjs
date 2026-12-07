@@ -73,6 +73,7 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 a.pill{cursor:pointer;transition:border-color .15s ease,color .15s ease}
 a.pill:hover{border-color:var(--accent);color:#fff}
 footer.site{border-top:1px solid var(--line);padding:18px 0 30px;color:var(--muted);font-size:12px;display:flex;gap:18px;flex-wrap:wrap}
+aside.topic-sidebar-wrap{display:none}
 .perf-grid{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:14px 0 0;padding:0}
 .perf-card{display:flex;flex-direction:column;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;padding-bottom:10px}
 .perf-card:hover{border-color:var(--accent)}
