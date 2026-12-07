@@ -153,3 +153,12 @@ describe("core discovery flows", () => {
     expect(screen.getByRole("button", { name: /Remove Sample listing from saved listings/ })).toBeTruthy();
   });
 });
+
+describe("navigation", () => {
+  it("links the header to the all-topics index", () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    render(<App />);
+    const topics = screen.getAllByRole("link", { name: /Topics/ });
+    expect(topics.some((a) => a.getAttribute("href") === "/category/")).toBe(true);
+  });
+});

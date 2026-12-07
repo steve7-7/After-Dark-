@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, Play, Flame, Clock3, Star, ChevronLeft, ChevronRight,
   Menu, X, ShieldCheck, RefreshCw, ArrowLeft, Heart, Users, ExternalLink,
-  Eye, CalendarDays, Film, BookmarkCheck
+  Eye, CalendarDays, Film, BookmarkCheck, LayoutGrid
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
@@ -74,6 +74,7 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
       <nav className={mobileMenu ? "nav open" : "nav"}>
         <a href="/" onClick={() => setMobileMenu(false)}><Flame size={16}/> Discover</a>
         <a href="/performers" onClick={() => setMobileMenu(false)}><Users size={15}/> Performers</a>
+        <a href="/category/" onClick={() => setMobileMenu(false)}><LayoutGrid size={15}/> Topics</a>
         <a href="/saved" onClick={() => setMobileMenu(false)}><Heart size={15}/> Saved ({savedCount})</a>
       </nav>
       <form className="searchbar" onSubmit={submitSearch}><Search size={18}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search videos..." aria-label="Search videos"/><button type="submit">Search</button></form>
@@ -332,6 +333,6 @@ export default function App() {
       <EditorialSections/>
       <section className="safety" id="safety" style={{marginTop:40}}><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
     </main>}
-    <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All categories</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
+    <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All topics</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
   </div>;
 }

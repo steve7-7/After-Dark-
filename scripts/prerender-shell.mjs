@@ -108,8 +108,8 @@ function shellBody(listings) {
       <nav class="nav">
         <a href="/">Discover</a>
         <a href="/performers">Performers</a>
+        <a href="/category/">Topics</a>
         <a href="/saved">Saved</a>
-        <a href="/category/">All topics</a>
       </nav>
       <form class="searchbar" action="/" method="get" role="search">
         <label class="visually-hidden" for="prerender-search">Search videos</label>
