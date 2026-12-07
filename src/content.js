@@ -14,23 +14,30 @@ export const SITE = {
 // Written site copy. This is the text that a visitor (or a reviewer) sees
 // before any API request completes, so it must stand on its own.
 export const EDITORIAL = {
-  lede: "AfterDark is an independent discovery interface for an adults-only video catalogue. Search it, filter it by length or popularity, and open any listing on the provider's own page.",
+  // Benefit first: what a visitor gets, then what the site is.
+  lede: "Search millions of listings, narrow them by length or popularity, and jump straight to the source. AfterDark is an independent discovery layer over a third-party catalogue — a faster way to find what you want, updated all day.",
+  // Short welcome block, modelled on the "here is what this site is" paragraph
+  // large catalogues put near the footer. Written for this site, not copied.
+  welcome: {
+    heading: "Welcome to AfterDark",
+    body: "AfterDark is a browsing layer, not a video host. We index the titles, thumbnails, running times and view counts a third-party provider publishes through its public API, then give you better tools to move through them: search that covers the whole catalogue, sort orders that surface the popular and the newest, length filters for a quick clip or a long feature, and topic hubs that group listings by keyword. Everything you see links back to the original publisher, who owns and controls the file itself. Pick a topic, search for something specific, or start with what is popular right now — and if a listing looks wrong or broken, the report page tells you how to flag it.",
+  },
   sections: [
     {
       heading: "What AfterDark is",
-      body: "AfterDark is a browsing front end, not a video host. We do not upload, store or re-encode video files. What we publish is a catalogue built from the metadata a third-party provider exposes through its public API: the title of a listing, its thumbnail, its running time, its view count and its source URL. Every card you see links either to a detail page on this site or straight to the source listing, so the original publisher remains responsible for the file itself. If a listing is removed at the source, it stops appearing here on the next refresh.",
+      body: "AfterDark is a browsing layer, not a video host. We do not upload, store or re-encode video files. What you browse is a catalogue built from the metadata a third-party provider exposes through its public API: each listing's title, thumbnail, running time, view count and source address. Every card you tap opens either a detail page here or the source listing itself, so the original publisher stays responsible for the file. If a listing is pulled at the source, it stops appearing here on the next refresh.",
     },
     {
       heading: "How the catalogue works",
-      body: "The search box sends your term to the provider and renders whatever comes back, newest or most popular first, depending on the sort order you pick. The duration filter narrows results to short clips, mid-length scenes or long features. The category strip above the grid is a set of keyword hubs: each one is a saved search for a topic name, ranked by the provider's own popularity figures when the page was last built. Because the catalogue is generated from a live feed, page counts and result totals change between visits, and a search that returns nothing one day can be busy the next.",
+      body: "Type what you want into the search box and you will see whatever the provider returns for that term, newest or most popular first depending on the sort order you choose. Use the duration filter to narrow to short clips, mid-length scenes or long features. The topic strip is a shortlist of saved keyword searches, each ranked by the provider's own popularity figures when the page was last built. Because everything comes from a live feed, counts move between visits — a term that returns nothing today can be busy tomorrow.",
     },
     {
       heading: "Saved listings stay on your device",
-      body: "There is no account, no login and no server-side profile here. Tapping the heart on a card writes that listing's public metadata into your browser's local storage, and the Saved page reads it back. Clearing site data, switching browsers or using a private window will empty the list. Nothing about what you save is sent to us, and nothing is shared between devices.",
+      body: "There is no account, no login and no server-side profile here. Tap the heart on a card and that listing's public metadata is written into your browser's local storage; the Saved page reads it back when you return. Clear your site data, switch browsers or open a private window and your list will be empty. Nothing about what you save is sent to us, and nothing is shared between devices.",
     },
     {
       heading: "Age confirmation and reporting",
-      body: "This site is intended for adults only, and the confirmation screen you pass through is a basic notice rather than certified age verification. All listings must involve consenting adults, and we exclude topic keywords that would suggest otherwise from the pages we generate. If something is mislabelled, broken or outside those limits, the report page explains how to flag it; the provider's own removal process handles the underlying file.",
+      body: "You must be an adult to use this site. The confirmation screen you pass through is a basic notice, not certified age verification. Every listing must involve consenting adults, and topic keywords suggesting otherwise are withheld from the pages we generate. If you find something mislabelled, broken or outside those limits, the report page explains how to flag it; the provider's own removal process handles the underlying file.",
     },
   ],
   faq: [
@@ -176,7 +183,7 @@ export const snapshotListings = (SNAPSHOT.listings || [])
 
 export const snapshotCategories = (SNAPSHOT.categories || [])
   .filter((c) => c && c.slug && c.name)
-  .map((c) => ({ id: c.slug, name: c.name, slug: c.slug }));
+  .map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: Number(c.count) || 0 }));
 
 // The /pornstars/ endpoint returns id, name, url, gender, videos and photos —
 // no image field of any kind. Performer pictures are therefore derived at
@@ -195,3 +202,54 @@ export const snapshotPerformers = (SNAPSHOT.performers || [])
 // Shown when the directory cannot be reached at all, so the page still has
 // topics to browse instead of an empty grid. No performer names are invented.
 export const PERFORMER_TOPIC_HINTS = ["Popular performers", "New performers", "Top rated", "Most videos"];
+
+// ---------------------------------------------------------------------------
+// Per-topic copy
+//
+// Every hub used to carry the same two paragraphs, which is exactly what a
+// search engine reads as a templated thin page. This writes copy that changes
+// with the topic name, the number of listings and the lead listing's own
+// figures, so no two hubs read the same.
+// ---------------------------------------------------------------------------
+
+/** Compact counts in the site's own style: 2.3M, 89.0k, 842. */
+export function formatCount(n = 0) {
+  const value = Number(n) || 0;
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(value);
+}
+
+const lowerTopic = (name = "") => String(name).trim().toLowerCase();
+
+/**
+ * Build hub copy from what the page actually contains.
+ * @param {{name: string, count: number, totalViews?: number, longest?: string, leadTitle?: string, builtISO?: string}} hub
+ * @returns {{intro: string, context: string, tips: string}}
+ */
+export function topicCopy(hub = {}) {
+  const name = String(hub.name || "this topic").trim();
+  const topic = lowerTopic(name);
+  const count = Number(hub.count) || 0;
+  const built = hub.builtISO ? String(hub.builtISO).slice(0, 10) : "";
+
+  if (!count) {
+    return {
+      intro: `No listings matched “${name}” when this page was last built. Topic hubs are rebuilt on every deployment, and the provider's catalogue shifts constantly, so a quiet hub today can fill up within a week.`,
+      context: `You are not stuck waiting: the search on the home page queries the whole catalogue rather than the saved topic list, so it will find ${topic} listings even when this hub cannot.`,
+      tips: `Try a broader term, or browse a neighbouring topic from the <a href="/category/">full topic index</a>.`,
+    };
+  }
+
+  const views = Number(hub.totalViews) || 0;
+  const lead = hub.leadTitle ? `“${hub.leadTitle}”` : "";
+  const length = hub.longest ? ` The longest on this page runs ${hub.longest}.` : "";
+
+  return {
+    intro: `This hub collects ${count} ${topic} ${count === 1 ? "listing" : "listings"} — the most-watched results the provider returned for the keyword when the page was built${built ? ` on ${built}` : ""}.${length}${lead ? ` The most-viewed right now is ${lead}.` : ""}`,
+    context: views
+      ? `Between them these listings carry roughly ${formatCount(views)} views, which is a fair signal of what the ${topic} audience actually watches rather than what ranks highest in a text search. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`
+      : `Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`,
+    tips: `Popularity is measured at build time, so the order rotates as new ${topic} listings are added upstream. Want something narrower? Search for a phrase on the home page, or step back to the <a href="/category/">full topic index</a>.`,
+  };
+}

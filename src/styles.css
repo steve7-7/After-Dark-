@@ -62,3 +62,13 @@ body:has(.gate){overflow:hidden}
 .performer-note{display:block;margin:16px 0 0}
 .performer-card.no-photo .performer-link-icon{background:#09090d80}
 @media(max-width:760px){.performer-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}}
+
+/* Topic chips carry a build-time count when one is known */
+.category-chip{display:inline-flex;align-items:center;gap:8px}
+.chip-count{font-size:10px;font-weight:600;letter-spacing:.02em;color:#f4a0b7;background:#2a1c25;border:1px solid #4a2f3c;border-radius:999px;padding:2px 7px}
+.category-chip:hover .chip-count{color:#fff;border-color:#a84665}
+
+/* Welcome block: short "what this is" copy near the end of the page */
+.welcome-block{margin-top:34px;padding:22px 24px;border:1px solid #34303a;background:#17161d;border-radius:11px;max-width:820px}
+.welcome-block h3{font:600 15px 'Space Grotesk';color:#f0edf4;margin:0 0 10px}
+.welcome-block p{margin:0;color:#b3adb9;font-size:13px;line-height:1.85}

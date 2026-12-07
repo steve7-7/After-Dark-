@@ -74,3 +74,46 @@ describe("topic moderation", () => {
     expect(out.map((c) => c.slug)).toEqual(["amateur", "gay"]);
   });
 });
+
+describe("topic copy", () => {
+  it("formats counts the way the site displays them", async () => {
+    const { formatCount } = await import("./content.js");
+    expect(formatCount(2391643)).toBe("2.4M");
+    expect(formatCount(89034)).toBe("89.0k");
+    expect(formatCount(842)).toBe("842");
+    expect(formatCount(0)).toBe("0");
+  });
+
+  it("writes different copy for different topics", async () => {
+    const { topicCopy } = await import("./content.js");
+    const a = topicCopy({ name: "Amateur", count: 12, totalViews: 5000, leadTitle: "Sunset", longest: "42:19" });
+    const b = topicCopy({ name: "Yoga", count: 8, totalViews: 900, leadTitle: "Mornings", longest: "12:00" });
+    expect(a.intro).not.toBe(b.intro);
+    expect(a.intro).toContain("amateur");
+    expect(b.intro).toContain("yoga");
+    expect(a.intro).toContain("Sunset");
+  });
+
+  it("uses real figures instead of placeholders", async () => {
+    const { topicCopy } = await import("./content.js");
+    const copy = topicCopy({ name: "BBW", count: 12, totalViews: 2500000, longest: "42:19" });
+    expect(copy.intro).toContain("12");
+    expect(copy.intro).toContain("42:19");
+    expect(copy.context).toContain("2.5M");
+  });
+
+  it("gives an empty hub useful copy rather than filler", async () => {
+    const { topicCopy } = await import("./content.js");
+    const copy = topicCopy({ name: "Yoga", count: 0 });
+    expect(copy.intro).toContain("No listings matched");
+    expect(copy.context).toContain("search");
+    expect(copy.tips).toContain("/category/");
+  });
+
+  it("escapes nothing into raw HTML by accident", async () => {
+    const { topicCopy } = await import("./content.js");
+    const copy = topicCopy({ name: 'Quote"<script>', count: 3 });
+    // The generator escapes these; the copy layer must pass them through intact.
+    expect(copy.intro).toContain('<script>');
+  });
+});

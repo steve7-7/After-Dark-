@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
-import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics } from "./content";
+import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf } from "./performers";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
@@ -141,6 +141,10 @@ function EditorialSections() {
     <div className="section-heading"><div><span className="eyebrow">ABOUT THIS SITE</span><h2>What you are looking at</h2></div></div>
     {EDITORIAL.sections.map(s=><article className="content-section" key={s.heading}><h3>{s.heading}</h3><p>{s.body}</p></article>)}
     <div className="faq-block"><h3>Questions</h3>{EDITORIAL.faq.map(f=><details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}</div>
+    <section className="welcome-block" id="welcome">
+      <h3>{EDITORIAL.welcome.heading}</h3>
+      <p>{EDITORIAL.welcome.body}</p>
+    </section>
   </section>;
 }
 
@@ -312,6 +316,17 @@ export default function App() {
   const topicSource=filterSafeTopics(categories.length?categories:(snapshotCategories.length?snapshotCategories:FALLBACK_CATEGORIES));
   const suggestedCategories=topicSource.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
   const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,14);
+  // Counts come from the build-time snapshot: the live category endpoint does
+  // not publish per-topic totals.
+  const topicCounts=useMemo(()=>{
+    const counts={};
+    for(const c of snapshotCategories){
+      const key=String(c.name||"").toLowerCase();
+      if(!key||!c.count)continue;
+      counts[key]=Number(c.count)||0;
+    }
+    return counts;
+  },[]);
   return <div className="app-shell">
     <Header mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
     {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
@@ -326,7 +341,12 @@ export default function App() {
       </section>
       <section className="category-section" id="topics"><div className="section-heading"><div><span className="eyebrow">BROWSE BY TOPIC</span><h2>Popular topics</h2></div><label className="category-search"><Search size={15}/><input value={categoryTerm} onChange={e=>setCategoryTerm(e.target.value)} placeholder="Find a category" aria-label="Find a category"/></label></div>
         {categoriesError&&<div className="category-load-error" role="status">Live topic list unavailable — showing saved topic keywords. <button onClick={loadCategories}>Retry</button></div>}
-        <div className="category-row">{visibleCategories.map(cat=><button key={cat.id} className={`category-chip ${categories.length?"":"muted-chip"}`} onClick={()=>browseCategory(cat.name)}>{cat.name}</button>)}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
+        <div className="category-row">{visibleCategories.map(cat=>{
+          const count=topicCounts[String(cat.name).toLowerCase()];
+          return <button key={cat.id} className={`category-chip ${categories.length?"":"muted-chip"}`} onClick={()=>browseCategory(cat.name)} title={count?`${formatCount(count)} ${String(cat.name).toLowerCase()} listings at build time`:`Browse ${cat.name}`}>
+            {cat.name}{count?<span className="chip-count">{formatCount(count)}</span>:null}
+          </button>;
+        })}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
         {suggestedCategories.length>12&&!categoryTerm.trim()&&<button className="show-categories" onClick={()=>setShowAllCategories(v=>!v)}>{showAllCategories?"Show fewer topics":"Show all topics"}</button>}
       </section>
       <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback}/>

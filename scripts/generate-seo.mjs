@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
-  isExcludedTopic, filterSafeTopics,
+  isExcludedTopic, filterSafeTopics, topicCopy, formatCount,
 } from "../src/content.js";
 import { shell } from "./lib/page-shell.mjs";
 
@@ -107,6 +107,8 @@ async function main() {
   categories = categories.filter((c) => (seenSlugs.has(c.slug) ? false : seenSlugs.add(c.slug)));
   console.log(`SEO: ${categories.length} safe categories after topic moderation`);
 
+  // Build date, used by the hub copy and the sitemap lastmod fallback.
+  const today = new Date().toISOString().slice(0, 10);
   const catDir = path.join(DIST, "category");
   const watchDir = path.join(DIST, "watch");
   await rm(catDir, { recursive: true, force: true });
@@ -235,8 +237,22 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
       body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings</h1>
-<p class="sub">${videos.length} listings matched by the topic keyword “${esc(cat.name)}”, ordered by the provider's popularity figures when this page was last built. Each card opens a detail page on AfterDark with the player, running time and related topics; the underlying file stays with the original publisher.</p>
-<p class="sub">Topic hubs are rebuilt on every deployment, so the set rotates as new listings are added upstream. Prefer something else? <a href="/">Search the full catalogue</a> or <a href="/category/">browse every topic</a>.</p>
+${(() => {
+  const lead = [...videos].sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))[0];
+  const longest = videos.map((v) => v.length_min).filter(Boolean).filter((m) => /^\d+:\d{2}$/.test(m))
+    .sort((a, b) => Number(b.split(":")[0]) - Number(a.split(":")[0]))[0];
+  const copy = topicCopy({
+    name: cat.name,
+    count: videos.length,
+    totalViews: videos.reduce((sum, v) => sum + (Number(v.views) || 0), 0),
+    longest,
+    leadTitle: lead?.title,
+    builtISO: today,
+  });
+  return `<p class="sub">${esc(copy.intro)}</p>
+<p class="sub">${esc(copy.context)}</p>
+<p class="sub">${copy.tips}</p>`;
+})()}
 <div class="notice">18+ adults only. Third-party metadata and thumbnails; listings may be mismatched, mislabeled or low quality. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
 <script type="application/ld+json">${ld(itemList)}</script>
@@ -310,7 +326,6 @@ ${sections}
   //  * lastmod reflects real content change, not "now" on every deploy;
   //  * image entries for pages whose thumbnails are worth indexing;
   //  * changefreq/priority are ignored by Google, so they are kept minimal.
-  const today = new Date().toISOString().slice(0, 10);
   const staticPages = [
     "/", "/category/", "/performers",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",

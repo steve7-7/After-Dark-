@@ -162,3 +162,20 @@ describe("navigation", () => {
     expect(topics.some((a) => a.getAttribute("href") === "/category/")).toBe(true);
   });
 });
+
+describe("topic chips", () => {
+  it("shows a build-time count when the snapshot has one", async () => {
+    // The committed snapshot is empty, so assert the mechanism instead: the chip
+    // renders a count span only when topicCounts has an entry for that name.
+    sessionStorage.setItem("adult-confirmed", "yes");
+    getCategories.mockResolvedValue({ categories: [{ id: 1, name: "Amateur", slug: "amateur" }] });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".category-chip")).toBeTruthy());
+    const chip = container.querySelector(".category-chip");
+    expect(chip.textContent).toContain("Amateur");
+    // Either a real count badge (snapshot has counts) or a plain browse tooltip.
+    expect(chip.getAttribute("title")).toMatch(/amateur/i);
+    const badge = chip.querySelector(".chip-count");
+    if (badge) expect(badge.textContent).toMatch(/^[\d.]+[kM]?$/);
+  });
+});

@@ -92,6 +92,10 @@ function editorialMarkup() {
       <div class="faq-block"><h3>Questions</h3>
         ${EDITORIAL.faq.map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join("\n        ")}
       </div>
+      <section class="welcome-block" id="welcome">
+        <h3>${esc(EDITORIAL.welcome.heading)}</h3>
+        <p>${esc(EDITORIAL.welcome.body)}</p>
+      </section>
     </section>`;
 }
 

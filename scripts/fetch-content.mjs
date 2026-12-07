@@ -115,7 +115,10 @@ async function main() {
       .map((c) => {
         const name = String(c.name);
         const slug = String(c.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
-        return { name, slug };
+        // The categories endpoint returns a video count per category in most
+        // responses; keep whichever count field is present.
+        const count = Number(c.videos ?? c.count ?? c.total_count ?? 0) || 0;
+        return { name, slug, count };
       })
       .filter((c) => c.slug);
     console.log(`snapshot: ${categories.length} topics`);
