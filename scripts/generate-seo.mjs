@@ -9,22 +9,23 @@
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter } from "../src/content.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = path.join(ROOT, "dist");
-const BASE = "https://afterdark.hper.co.ke"; // placeholder, swap for the real domain
+const BASE = SITE.baseUrl;
 const API = "https://www.eporner.com/api/v2";
 
 // Excluded from generated crawlable pages (age-ambiguous term, even though 18+ only).
 const EXCLUDE_SLUGS = new Set(["teens", "teen"]);
-// Offline-safe keyword hubs used only when the provider category endpoint is unavailable.
-// These are search topics, not a claim that the API returned verified categories.
-const FALLBACK_CATEGORIES = [
-  { id: "fallback-popular", slug: "popular", name: "Popular" },
-  { id: "fallback-trending", slug: "trending", name: "Trending" },
-  { id: "fallback-recent", slug: "recently-added", name: "Recently Added" },
-  { id: "fallback-rated", slug: "top-rated", name: "Top Rated" },
-];
+// Offline-safe keyword hubs used when the provider category endpoint is unavailable.
+// Shared with the app (src/content.js); these are search topics, not a claim that
+// the API returned a verified category taxonomy.
+const FALLBACK_CATEGORIES = CONTENT_FALLBACK_CATEGORIES.map((c) => ({
+  id: c.id,
+  slug: c.slug || String(c.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+  name: c.name,
+}));
 
 const esc = (s = "") =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -67,8 +68,9 @@ const shell = ({ title, description, canonical, image, body }) => `<!doctype htm
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(canonical)}">
-${image ? `<meta property="og:image" content="${esc(image)}">` : ""}
+${image ? `<meta property="og:image" content="${esc(image)}">` : `<meta property="og:image" content="${BASE}/og-cover.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">`}
 <meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
 :root{color-scheme:dark;--bg:#111016;--panel:#1a1820;--line:#34303a;--text:#f4eff5;--muted:#aaa3b0;--accent:#ef4b75}
 *{box-sizing:border-box;margin:0}
@@ -81,7 +83,7 @@ nav.crumbs a{color:var(--muted);font-size:13px}
 main.wrap{padding:28px 0 56px}
 .eyebrow{font-size:11px;letter-spacing:.18em;font-weight:700;color:var(--accent);text-transform:uppercase}
 h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
-.sub{color:var(--muted);max-width:680px;margin-bottom:22px}
+.sub{color:var(--muted);max-width:680px;margin:0 0 14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;color:var(--text)}
 .card img{width:100%;aspect-ratio:16/9;object-fit:cover;background:#0c0b10;display:block}
@@ -94,6 +96,18 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .cat-index{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .cat-index a{border:1px solid var(--line);border-radius:999px;padding:8px 14px;color:#e8dce4;font-size:13px}
 .cat-index a:hover{border-color:var(--accent);color:#fff}
+.jump-bar{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 8px}
+.jump-bar a{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:7px;padding:6px 9px;color:#e8dce4;font-size:12px;font-weight:700}
+.jump-bar a small{color:var(--muted);font-weight:400;font-size:10px}
+.jump-bar a:hover{border-color:var(--accent);color:#fff}
+.letter-group{margin-top:30px;scroll-margin-top:18px}
+.letter-heading{display:flex;align-items:baseline;gap:10px;font-size:26px;letter-spacing:-.02em;border-bottom:1px solid var(--line);padding-bottom:7px}
+.letter-heading span{font-size:11px;font-weight:400;color:var(--muted);letter-spacing:0}
+.topic-list{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;margin:14px 0 0;padding:0}
+.topic-list a{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+.topic-list a:hover{border-color:var(--accent)}
+.topic-list strong{font-size:13px;color:#f0ecf3;font-weight:600}
+.topic-list small{color:var(--muted);font-size:10px}
 .player-frame{width:100%;aspect-ratio:16/9;background:#050507;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:14px 0}
 .player-frame iframe{width:100%;height:100%;border:0}
 .meta-row{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:10px 0 4px}
@@ -108,7 +122,7 @@ footer.site{border-top:1px solid var(--line);padding:18px 0 30px;color:var(--mut
 <body>
 <header class="site">
   <a class="brand" href="/">AFTER<span>DARK</span></a>
-  <nav class="crumbs"><a href="/">Discover</a> · <a href="/category/">All categories</a></nav>
+  <nav class="crumbs"><a href="/">Discover</a> · <a href="/category/">All topics</a></nav>
 </header>
 ${body}
 <footer class="site">
@@ -146,14 +160,22 @@ async function main() {
   let providerAvailable = true;
   try {
     const catData = await api("/categories/");
-    categories = (catData.categories || []).filter(
-      (c) => c.slug && !EXCLUDE_SLUGS.has(String(c.slug).toLowerCase())
-    );
+    // The provider does not always return a slug; derive one so the hub page and
+    // the /category/<slug>/ URL still line up.
+    categories = (catData.categories || [])
+      .filter((c) => c && c.name)
+      .map((c) => ({
+        name: c.name,
+        slug: String(c.slug || c.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+      }))
+      .filter((c) => c.slug && !EXCLUDE_SLUGS.has(c.slug));
   } catch (err) {
     providerAvailable = false;
     categories = FALLBACK_CATEGORIES;
     console.warn(`SEO: category API unavailable (${err.message}); using ${categories.length} offline keyword hubs and skipping live listing fetches.`);
   }
+  const seenSlugs = new Set();
+  categories = categories.filter((c) => (seenSlugs.has(c.slug) ? false : seenSlugs.add(c.slug)));
   console.log(`SEO: ${categories.length} categories (excluded: ${[...EXCLUDE_SLUGS].join(", ")})`);
 
   const catDir = path.join(DIST, "category");
@@ -225,7 +247,7 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
   <span>${esc(v.length_min || "—")}</span>
   ${uploadDate ? `<span>Added ${esc(uploadDate)}</span>` : ""}
 </div>
-<div class="notice">18+ adults only. Listing, thumbnail and player supplied by a third-party provider. Concerns? <a href="/report.html">Report content</a>.</div>
+<div class="notice">18+ adults only. Title, thumbnail and player are supplied by a third-party provider through its public API. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
 <div class="kw">${kw.slice(0, 12).map((k) => `<a rel="nofollow" href="/?q=${encodeURIComponent(k)}">${esc(k)}</a>`).join("")}</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Appears in</h2>
 <div class="meta-row">${catLinks || '<span class="pill">catalogue</span>'}</div>
@@ -246,7 +268,7 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
     const videos = byCategory.get(cat.slug) || [];
     const canonical = `${BASE}/category/${cat.slug}/`;
     const title = `${cat.name} Videos — AfterDark`;
-    const description = `Keyword-matched “${cat.name}” listings on AfterDark: the provider's most-watched results for that tag, not a verified category feed. 18+.`;
+    const description = `Browse ${cat.name} listings on AfterDark: the provider's most-watched results for that topic, refreshed at build time. Adults only, 18+.`;
     const itemList = {
       "@context": "https://schema.org",
       "@type": "ItemList",
@@ -260,9 +282,10 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
     const html = shell({
       title, description, canonical,
       body: `<main class="wrap">
-<span class="eyebrow">Keyword-matched hub</span>
+<span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings</h1>
-<p class="sub">AfterDark's data provider exposes no true category feed. This page shows the ${videos.length} most-watched listings whose titles or tags match the keyword “${esc(cat.name)}”, ranked by provider popularity at build time — not a curated or verified ${esc(cat.name)} selection.</p>
+<p class="sub">${videos.length} listings matched by the topic keyword “${esc(cat.name)}”, ordered by the provider's popularity figures when this page was last built. Each card opens a detail page on AfterDark with the player, running time and related topics; the underlying file stays with the original publisher.</p>
+<p class="sub">Topic hubs are rebuilt on every deployment, so the set rotates as new listings are added upstream. Prefer something else? <a href="/">Search the full catalogue</a> or <a href="/category/">browse every topic</a>.</p>
 <div class="notice">18+ adults only. Third-party metadata and thumbnails; listings may be mismatched, mislabeled or low quality. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
 <script type="application/ld+json">${ld(itemList)}</script>
@@ -274,17 +297,57 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
     generated.push({ slug: cat.slug, name: cat.name });
   }
 
-  // 4) /category/ index hub
-  generated.sort((a, b) => a.name.localeCompare(b.name));
+  // 4) /category/ index hub — a real directory: a jump bar, letter sections,
+  //    counts, and a short description per topic so the page is more than links.
+  const groups = groupTopicsByLetter(generated);
+  const totalTopics = generated.length;
+  const counts = new Map(generated.map((g) => [g.slug, (byCategory.get(g.slug) || []).length]));
+
+  const jumpBar = groups
+    .map(([letter, items]) => `<a href="#letter-${letter}">${esc(letter)}<small>${items.length}</small></a>`)
+    .join("");
+
+  const sections = groups.map(([letter, items]) => `<section class="letter-group" id="letter-${letter}">
+  <h2 class="letter-heading">${esc(letter)}<span>${items.length} topic${items.length === 1 ? "" : "s"}</span></h2>
+  <ul class="topic-list">
+    ${items.map((g) => {
+      const count = counts.get(g.slug) || 0;
+      return `<li><a href="/category/${esc(g.slug)}/"><strong>${esc(g.name)}</strong><small>${count ? `${count} listing${count === 1 ? "" : "s"} at build time` : "topic hub"}</small></a></li>`;
+    }).join("\n    ")}
+  </ul>
+</section>`).join("\n");
+
+  const hubCopy = [
+    "AfterDark groups the catalogue into topic hubs. A hub is a saved search: it collects the listings the data provider returns for that keyword, ordered by the provider's own popularity figures, and it is rebuilt on every deployment. Browse it like a shelf rather than a curated collection — the contents rotate as new listings appear upstream.",
+    "Pick a topic below to see its most-watched listings, or use the search box on the home page for anything that is not listed. Every listing opens a detail page here with the player, running time and related topics; the underlying file always stays with the original publisher.",
+    "These are keyword matches, not a verified category taxonomy: a listing can appear under several topics, and a topic can be thin on a given day. Pages exclude keywords that would suggest minors, and every listing must involve consenting adults. If something is mislabelled, use the report page.",
+  ];
+
   const indexHtml = shell({
-    title: "All Categories — AfterDark",
-    description: "Browse every keyword-matched hub on AfterDark, A–Z. These are most-popular keyword matches from a third-party provider, not verified category feeds. 18+.",
+    title: `All Topics — ${totalTopics} Categories A–Z — AfterDark`,
+    description: `Browse all ${totalTopics} AfterDark topic hubs A–Z, from Amateur to Yoga. Each hub lists the provider's most-watched listings for that keyword. Adults only, 18+.`,
     canonical: `${BASE}/category/`,
     body: `<main class="wrap">
 <span class="eyebrow">Index</span>
-<h1>All hubs</h1>
-<p class="sub">Every keyword-matched hub, A–Z. Keyword matches — not verified categories. Adults only.</p>
-<div class="cat-index">${generated.map((g) => `<a href="/category/${esc(g.slug)}/">${esc(g.name)}</a>`).join("\n")}</div>
+<h1>All topics</h1>
+<p class="sub"><strong>${totalTopics} topic hubs</strong>, A–Z. Each one is a saved keyword search over the catalogue, rebuilt with every deployment.</p>
+<nav class="jump-bar" aria-label="Jump to letter">${jumpBar}</nav>
+<div class="notice">18+ adults only. Topics are keyword matches supplied by a third-party provider, not a curated or verified category feed. <a href="/report.html">Report content</a> · <a href="/">Search the full catalogue →</a></div>
+${hubCopy.map((p) => `<p class="sub">${esc(p)}</p>`).join("\n")}
+${sections}
+<p class="sub" style="margin-top:26px">Not seeing what you want? <a href="/">Search the catalogue</a> instead — the search covers every listing the provider returns, not just these hubs.</p>
+<script type="application/ld+json">${ld({
+  "@context": "https://schema.org",
+  "@type": "CollectionPage",
+  name: "All topics on AfterDark",
+  description: `Index of ${totalTopics} topic hubs.`,
+  url: `${BASE}/category/`,
+  hasPart: generated.map((g) => ({
+    "@type": "CollectionPage",
+    name: `${g.name} listings`,
+    url: `${BASE}/category/${g.slug}/`,
+  })),
+})}</script>
 </main>`,
   });
   await writeFile(path.join(catDir, "index.html"), indexHtml);

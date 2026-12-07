@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "vite",
     "test": "vitest run",
-    "build": "vite build && node scripts/generate-seo.mjs && cp dist/index.html dist/404.html",
+    "build": "node scripts/fetch-content.mjs && vite build && node scripts/generate-seo.mjs && node scripts/prerender-shell.mjs",
     "seo": "node scripts/generate-seo.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "content": "node scripts/fetch-content.mjs",
+    "prerender": "node scripts/prerender-shell.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

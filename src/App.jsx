@@ -5,13 +5,10 @@ import {
   Eye, CalendarDays, Film, BookmarkCheck
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
+import { SORTS, DEFAULT_SORT } from "./sorts";
+import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES } from "./content";
+import { resolvePerformerImage, resolvePerformerImages, thumbOf, initialsOf, hueOf } from "./performers";
 
-const DEFAULT_SORT = "latest";
-const SORTS = [
-  ["latest", "Recently added"], ["most-popular", "Most popular"],
-  ["top-rated", "Top rated"], ["top-weekly", "Trending this week"],
-  ["top-monthly", "Trending this month"], ["longest", "Longest"], ["shortest", "Shortest"],
-];
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
 const SPA_PATH = /^\/watch\/[A-Za-z0-9]{11}\/?$/;
@@ -37,6 +34,9 @@ function legacyHashTarget() {
   return null;
 }
 
+// Age gate: a dismissible confirmation layer over already-rendered page content.
+// It is a notice, not certified age verification; the underlying page is never
+// replaced by a blank screen, and no catalogue request is made until accepted.
 function AgeGate({ onAccept }) {
   return <div className="gate"><div className="gate-card">
     <div className="brand-mark">AD</div><p className="eyebrow">AGE-RESTRICTED WEBSITE</p>
@@ -44,6 +44,7 @@ function AgeGate({ onAccept }) {
     <p className="gate-copy">This website is intended only for adults who are at least 18 years old, or the age of majority where they live.</p>
     <div className="gate-actions"><button className="primary-btn" onClick={onAccept}>I am 18 or older</button><button className="quiet-btn" onClick={() => window.location.href = "https://www.google.com/"}>I am under 18</button></div>
     <p className="gate-note"><ShieldCheck size={14}/> Age confirmation is a basic front-end gate, not legally sufficient age verification.</p>
+    <p className="gate-context">The catalogue behind this notice is already loaded — confirming unlocks search, saved listings and the player.</p>
   </div></div>;
 }
 
@@ -81,16 +82,20 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
   </>;
 }
 
-function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, duration, setDuration, clearDuration, heading, onPage, emptyAction }) {
+function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, duration, setDuration, clearDuration, heading, onPage, emptyAction, fallback = [] }) {
   return <section className="catalogue" id="popular">
-    <div className="section-heading catalogue-heading"><div><span className="eyebrow">THE COLLECTION</span><h2>{heading}</h2><p className="subtle">{compact(totalCount)} listings available</p></div>
+    <div className="section-heading catalogue-heading"><div><span className="eyebrow">THE COLLECTION</span><h2>{heading}</h2><p className="subtle">{error?"Live results unavailable":`${compact(totalCount)} listings available`}</p></div>
       <div className="catalogue-controls"><label className="sort-control">Sort by <select value={sort} onChange={e => setSort(e.target.value)}>{SORTS.map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label><label className="sort-control">Duration <select value={duration} onChange={e => setDuration(e.target.value)}><option value="all">Any length</option><option value="short">Under 10 min</option><option value="medium">10–30 min</option><option value="long">Over 30 min</option></select></label>{duration!=="all"&&<button className="clear-filter" onClick={clearDuration}>Clear duration</button>}</div>
     </div>
     {error && <div className="error-panel"><p>{error}</p><button onClick={retry}>Try again</button></div>}
+    {!loading && error && fallback.length > 0 && <>
+      <p className="subtle fallback-note">Live results are unavailable, so the listings below are a snapshot of the catalogue saved when this site was last built. They still open in full.</p>
+      <div className="video-grid">{fallback.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>
+    </>}
     {loading && <div className="loading-grid">{Array.from({length:8}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
     {!loading && !error && videos.length > 0 && <div className="video-grid">{videos.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>}
-    {!loading && !error && videos.length === 0 && <div className="empty-state"><Search size={28}/><h3>No listings found</h3><p>Try another search phrase or browse the catalogue.</p><button className="primary-btn" onClick={emptyAction}>Show all listings</button></div>}
-    <div className="pagination"><button disabled={page<=1 || loading} onClick={()=>onPage(page-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {Math.max(totalPages,1)}</span><button disabled={page>=totalPages || loading} onClick={()=>onPage(page+1)}>Next <ChevronRight size={17}/></button></div>
+    {!loading && (error ? fallback.length === 0 : videos.length === 0) && <div className="empty-state"><Search size={28}/><h3>{error ? "Catalogue unavailable" : "No listings found"}</h3><p>{error ? "Live results could not be loaded. Use the topic links above, or try again in a moment." : "Try another search phrase or browse the catalogue."}</p>{!error && <button className="primary-btn" onClick={emptyAction}>Show all listings</button>}</div>}
+    {!error && <div className="pagination"><button disabled={page<=1 || loading} onClick={()=>onPage(page-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {Math.max(totalPages,1)}</span><button disabled={page>=totalPages || loading} onClick={()=>onPage(page+1)}>Next <ChevronRight size={17}/></button></div>}
   </section>;
 }
 
@@ -128,12 +133,70 @@ function VideoDetail({ id, savedIds, toggleSave }) {
   </main>;
 }
 
+// Standalone written content that stays on the page after hydration, so the
+// site's own copy does not disappear when React replaces the prerendered HTML.
+function EditorialSections() {
+  return <section className="content-sections" id="about-afterdark">
+    <div className="section-heading"><div><span className="eyebrow">ABOUT THIS SITE</span><h2>What you are looking at</h2></div></div>
+    {EDITORIAL.sections.map(s=><article className="content-section" key={s.heading}><h3>{s.heading}</h3><p>{s.body}</p></article>)}
+    <div className="faq-block"><h3>Questions</h3>{EDITORIAL.faq.map(f=><details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}</div>
+  </section>;
+}
+
+// A performer card. The directory API supplies no pictures, so the image is
+// resolved separately (src/performers.js) from thumbnails tagged with the
+// performer; until then — or if nothing resolves — an initials tile is shown.
+function PerformerCard({ performer, thumb: knownThumb }) {
+  const [thumb,setThumb]=useState(knownThumb||"");
+  const [failed,setFailed]=useState(false);
+  const hue=hueOf(performer.name);
+  useEffect(()=>{
+    if(knownThumb){setThumb(knownThumb);return;}
+    if(performer.thumb){setThumb(performer.thumb);return;}
+    let active=true;
+    resolvePerformerImage(performer).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
+    return ()=>{active=false;};
+  },[performer.id,performer.name,knownThumb,performer.thumb]);
+  const showImage=thumb&&!failed;
+  return <a className={`performer-card ${showImage?"has-photo":"no-photo"}`} href={performer.url} target="_blank" rel="noreferrer">
+    <span className="performer-photo" style={showImage?undefined:{background:`linear-gradient(135deg,hsl(${hue} 45% 32%),hsl(${(hue+40)%360} 40% 20%))`}}>
+      {showImage
+        ? <img src={thumb} alt={`${performer.name} — thumbnail from a listing`} loading="lazy" decoding="async" onError={()=>setFailed(true)}/>
+        : <span className="performer-initials" aria-hidden="true">{initialsOf(performer.name)}</span>}
+    </span>
+    <span className="performer-body">
+      <strong>{performer.name}</strong>
+      {performer.gender&&<small className="performer-gender">{performer.gender==="male"?"Male performer":"Female performer"}</small>}
+      <small>{compact(performer.videos)} listings · {compact(performer.photos)} photos</small>
+    </span>
+    <ExternalLink size={13} className="performer-link-icon"/>
+  </a>;
+}
+
 function PerformersPage() {
   const [items,setItems]=useState([]),[page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(true),[error,setError]=useState("");
-  useEffect(()=>{let active=true;setLoading(true);getPerformers({page,perPage:36}).then(d=>{if(active){setItems(d.pornstars||[]);setTotalPages(d.total_pages||1);}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));return()=>{active=false;};},[page]);
-  return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Performers</h1><p className="subtle">Browse the public performer index returned by the API.</p></div></div>
-    {error&&<div className="error-panel">{error}</div>}
-    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><a className="performer-card" key={p.id} href={p.url} target="_blank" rel="noreferrer"><span className="performer-avatar"><Users/></span><strong>{p.name}</strong><small>{compact(p.videos)} listings · {compact(p.photos)} photos</small><ExternalLink size={13}/></a>)}</div>}
+  const [names,setNames]=useState({}),[count,setCount]=useState(0);
+  const [reload,setReload]=useState(0);
+  function loadPage(next){setPage(next);setReload(n=>n+1);}
+  useEffect(()=>{
+    let active=true;setLoading(true);setError("");
+    getPerformers({page,perPage:36}).then(d=>{
+      if(!active)return;
+      const list=d.pornstars||[];
+      setItems(list);setTotalPages(d.total_pages||1);setCount(d.total_count||0);
+      // Resolve pictures in the background, in small batches, so the grid paints first.
+      resolvePerformerImages(list).then(map=>{if(active)setNames(Object.fromEntries(map));}).catch(()=>{});
+    }).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));
+    return ()=>{active=false;};
+  },[page,reload]);
+  // Performer thumbnails captured at build time are a free, instant fallback.
+  const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p.thumb])),[]);
+  const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]||p.thumb).length;
+  return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Performers</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
+    {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>loadPage(page)}>Try again</button></div>}
+    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]||p.thumb||""}/>)}</div>}
+    {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
+    {!loading&&!error&&items.length>0&&<p className="subtle performer-note">{photoCount} of {items.length} cards on this page resolved a listing thumbnail; the rest show initials.</p>}
     <div className="pagination"><button disabled={page<=1||loading} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>setPage(p=>p+1)}>Next <ChevronRight size={17}/></button></div>
   </main>;
 }
@@ -151,6 +214,7 @@ export default function App() {
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
   const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(0);
   const [loading,setLoading]=useState(false),[error,setError]=useState(""),[mobileMenu,setMobileMenu]=useState(false);
+  const [catalogueFallback,setCatalogueFallback]=useState([]);
   const [categoryTerm,setCategoryTerm]=useState("");
   const [showAllCategories,setShowAllCategories]=useState(false);
   const requestId = useRef(0);
@@ -228,10 +292,10 @@ export default function App() {
       if(id!==requestId.current)return;
       const seenIds=new Set();
       const uniqueVideos=(Array.isArray(d.videos)?d.videos:[]).filter(v=>{if(!v?.id||seenIds.has(v.id))return false;seenIds.add(v.id);return true;});
-      setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);
+      setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);setCatalogueFallback([]);
     } catch(e) {
       if(id!==requestId.current)return;
-      setError(e.message||"Could not load listings.");setVideos([]);
+      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(snapshotListings);
     } finally { if(id===requestId.current)setLoading(false); }
   }
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
@@ -240,27 +304,29 @@ export default function App() {
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
-  const suggestedCategories=categories.length?categories.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase())):[{id:"suggest-trending",name:"Trending"},{id:"suggest-popular",name:"Popular"},{id:"suggest-new",name:"New releases"},{id:"suggest-rated",name:"Top rated"}].filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
-  const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,12);
-  if(!ageOk)return <AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>;
+  const topicSource=categories.length?categories:(snapshotCategories.length?snapshotCategories:FALLBACK_CATEGORIES);
+  const suggestedCategories=topicSource.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
+  const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,14);
   return <div className="app-shell">
     <Header mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
+    {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="home"&&<main>
-      <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>Explore a searchable catalogue with popular, newly added and highly rated listings.</p>
+      <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>{EDITORIAL.lede}</p>
         <form className="hero-search" onSubmit={submitSearch}><Search size={20}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue..." aria-label="Search catalogue"/><button type="submit"><Search size={17}/> Explore</button></form>
         <div className="hero-foot"><span><ShieldCheck size={14}/> 18+ audience</span><span><RefreshCw size={14}/> Live catalogue results</span><a href="#popular">Browse listings ↓</a></div></div>
         <div className="hero-art" aria-hidden="true"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-core"><Play fill="currentColor" size={42}/></div><div className="art-tag tag-one">DISCOVER</div><div className="art-tag tag-two">EXPLORE</div></div>
       </section>
-      <section className="category-section"><div className="section-heading"><div><span className="eyebrow">BROWSE BY TOPIC</span><h2>Popular categories</h2></div><label className="category-search"><Search size={15}/><input value={categoryTerm} onChange={e=>setCategoryTerm(e.target.value)} placeholder="Find a category" aria-label="Find a category"/></label></div>
-        {categoriesError&&<div className="category-load-error" role="status">{categoriesError} <button onClick={loadCategories}>Retry</button> · Showing suggested searches instead.</div>}
+      <section className="category-section" id="topics"><div className="section-heading"><div><span className="eyebrow">BROWSE BY TOPIC</span><h2>Popular topics</h2></div><label className="category-search"><Search size={15}/><input value={categoryTerm} onChange={e=>setCategoryTerm(e.target.value)} placeholder="Find a category" aria-label="Find a category"/></label></div>
+        {categoriesError&&<div className="category-load-error" role="status">Live topic list unavailable — showing saved topic keywords. <button onClick={loadCategories}>Retry</button></div>}
         <div className="category-row">{visibleCategories.map(cat=><button key={cat.id} className={`category-chip ${categories.length?"":"muted-chip"}`} onClick={()=>browseCategory(cat.name)}>{cat.name}</button>)}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
         {suggestedCategories.length>12&&!categoryTerm.trim()&&<button className="show-categories" onClick={()=>setShowAllCategories(v=>!v)}>{showAllCategories?"Show fewer topics":"Show all topics"}</button>}
       </section>
-      <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}}/>
-      <section className="safety" id="safety"><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
+      <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback}/>
+      <EditorialSections/>
+      <section className="safety" id="safety" style={{marginTop:40}}><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
     </main>}
     <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All categories</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
   </div>;

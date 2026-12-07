@@ -16,11 +16,49 @@ Responsive React + Vite front end using the supplied Eporner API v2 OpenAPI desc
 npm install
 npm run dev
 ```
-Build and preview:
+
+## Build pipeline
+
+The site is served as static HTML on GitHub Pages, so the build writes real
+markup rather than an empty JavaScript shell:
+
 ```bash
 npm run build
+# 1. scripts/fetch-content.mjs   -> src/snapshot.js (listings + topics, best effort)
+# 2. vite build                  -> dist/ assets and the app shell
+# 3. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
+# 4. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
 npm run preview
 ```
+
+Why this matters:
+
+- **The homepage HTML contains content.** `scripts/prerender-shell.mjs` writes the
+  header, hero, topic links, a listing grid (or topic cards) and the written copy
+  in `src/content.js` straight into `dist/index.html`. Anything that fetches the
+  page without running JavaScript — crawlers, ad-network reviewers, link
+  previews — sees a complete page. React mounts over the same node and keeps the
+  text mounted (`EditorialSections`), so nothing disappears after hydration.
+- **The catalogue degrades gracefully.** If the live API request fails, the app
+  renders the build-time snapshot from `src/snapshot.js` (or an explanatory empty
+  state) instead of an empty grid.
+- **The age gate is an overlay, not a blank screen.** The page renders behind a
+  dismissible 18+ notice; no catalogue request is made until it is accepted.
+- **Performer pictures.** The `/pornstars/` endpoint returns only id, name,
+  url, gender, videos and photos — there is no image field. `src/performers.js`
+  therefore derives a picture from a listing thumbnail the provider ties to that
+  performer (a title match, then a row whose `pornstars` list names them), caches
+  the result in `sessionStorage`, and falls back to a colour-coded initials tile
+  when nothing resolves. `scripts/fetch-content.mjs` also stores a thumbnail per
+  performer at build time so the first paint already has images.
+- **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
+  (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
+  generator imports the constant rather than duplicating it.
+
+Every build re-fetches the snapshot, and the deploy workflow also runs nightly
+(`schedule` in `.github/workflows/deploy.yml`) so topic hubs stay current. If the
+provider API is unreachable the build still succeeds using the committed
+snapshot and the keyword hubs in `src/content.js`.
 
 ## API methods used
 - `GET /video/search/`

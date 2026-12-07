@@ -2,7 +2,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
-  workflow_dispatch:        # lets you trigger a rebuild manually (e.g. nightly via cron later)
+  workflow_dispatch:        # lets you trigger a rebuild manually
+  schedule:
+    - cron: "0 4 * * *"     # nightly rebuild so the content snapshot and topic hubs stay fresh
 permissions:
   contents: read
   pages: write
