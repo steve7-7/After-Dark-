@@ -97,6 +97,12 @@ export function topicSidebarMarkup(topics) {
       <ul class="sidebar-list">
         ${items}
       </ul>
+      <p class="sidebar-heading">Production</p>
+      <ul class="sidebar-list sidebar-links">
+        <li><a href="/">All</a></li>
+        <li><a href="/?production=professional">Professional</a></li>
+        <li><a href="/?production=homemade">Homemade</a></li>
+      </ul>
       <p class="sidebar-heading">Sort by</p>
       <ul class="sidebar-list sidebar-links">
         ${sorts}

@@ -98,3 +98,7 @@ body:has(.gate){overflow:hidden}
   .sidebar-body{display:none;padding-top:12px}
   .topic-sidebar.is-open .sidebar-body{display:block}
 }
+
+/* Production filter */
+.sort-control select{padding-right:26px}
+.filter-note{margin:0 0 14px;padding:10px 13px;border:1px dashed #3a3541;border-radius:8px;font-size:11px;line-height:1.6}

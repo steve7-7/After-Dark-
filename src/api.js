@@ -29,10 +29,12 @@ async function get(path, params = {}) {
   return data;
 }
 
-export function searchVideos({ query = "all", page = 1, perPage = 24, order = "latest", minLength, maxLength, fields, thumbsize = "medium" } = {}) {
+export function searchVideos({ query = "all", page = 1, perPage = 24, order = "latest", minLength, maxLength, fields = "categories", thumbsize = "medium" } = {}) {
   return get("/video/search/", {
     query: query.trim() || "all", page, per_page: perPage, order,
-    thumbs: "default", thumbsize, min_length: minLength, max_length: maxLength, fields,
+    thumbs: "default", thumbsize, min_length: minLength, max_length: maxLength,
+    // categories power the Professional/Homemade filter; callers can override.
+    fields,
   });
 }
 

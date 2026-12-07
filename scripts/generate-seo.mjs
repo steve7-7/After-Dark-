@@ -382,6 +382,8 @@ Disallow: /performers?page=
 Disallow: /*?q=
 Disallow: /*&sort=
 Disallow: /*&duration=
+Disallow: /*?production=
+Disallow: /*&production=
 
 Sitemap: ${BASE}/sitemap.xml
 `);

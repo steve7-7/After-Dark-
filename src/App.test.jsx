@@ -212,3 +212,49 @@ describe("topic sidebar", () => {
     expect(container.querySelector(".topic-sidebar").className).toContain("is-open");
   });
 });
+
+describe("production filter", () => {
+  const homeRow = { ...sampleVideo, id: "home0000001", title: "Homemade row", categories: [{ slug: "homemade" }] };
+  const proRow = { ...sampleVideo, id: "prof0000001", title: "Professional row", categories: [{ slug: "pornstar" }] };
+  const plainRow = { ...sampleVideo, id: "plain000001", title: "Unclassified row", categories: [{ slug: "asian" }] };
+
+  it("filters the page to Homemade and reports what it hid", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [homeRow, proRow, plainRow], total_pages: 1, total_count: 3 });
+    const { container } = render(<App />);
+    await screen.findByText("Homemade row");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "homemade");
+    await waitFor(() => expect(screen.queryByText("Professional row")).toBeNull());
+    expect(screen.getByText("Homemade row")).toBeTruthy();
+    expect(screen.queryByText("Unclassified row")).toBeNull();
+    expect(container.querySelector(".filter-note").textContent).toMatch(/2 listings on this page were hidden/);
+  });
+
+  it("shows everything again on 'all'", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [homeRow, proRow, plainRow], total_pages: 1, total_count: 3 });
+    render(<App />);
+    await screen.findByText("Homemade row");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "professional");
+    await waitFor(() => expect(screen.queryByText("Homemade row")).toBeNull());
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "all");
+    await screen.findByText("Homemade row");
+    expect(screen.getByText("Unclassified row")).toBeTruthy();
+  });
+
+  it("serialises the choice in the URL", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [homeRow, proRow], total_pages: 1, total_count: 2 });
+    render(<App />);
+    await screen.findByText("Homemade row");
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: /Production/ }), "homemade");
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("production")).toBe("homemade"));
+  });
+
+  it("asks the API for categories so classification is possible", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    render(<App />);
+    await screen.findByText("Sample listing");
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ fields: "categories" }));
+  });
+});

@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
+import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf } from "./performers";
 
@@ -86,7 +87,7 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
 // Persistent topic sidebar: every topic with its build-time count, plus the
 // sort doorways and the static pages. Collapsible on narrow screens so it does
 // not eat the viewport on mobile.
-function TopicSidebar({ topics, counts, current, onPick, open, setOpen }) {
+function TopicSidebar({ topics, counts, current, onPick, open, setOpen, production, onProduction }) {
   const [term,setTerm]=useState("");
   const shown=topics.filter(t=>String(t.name).toLowerCase().includes(term.trim().toLowerCase()));
   return <aside className={`topic-sidebar ${open?"is-open":""}`} aria-label="Topics">
@@ -111,6 +112,12 @@ function TopicSidebar({ topics, counts, current, onPick, open, setOpen }) {
         })}
         {shown.length===0&&<li className="sidebar-empty">No topic matches “{term}”.</li>}
       </ul>
+      <p className="sidebar-heading">Production</p>
+      <ul className="sidebar-list sidebar-links">
+        {PRODUCTION_OPTIONS.map(o=><li key={o.value}>
+          <button className={production===o.value?"is-active":""} onClick={()=>onProduction(o.value)} title={o.hint}>{o.label}</button>
+        </li>)}
+      </ul>
       <p className="sidebar-heading">Sort by</p>
       <ul className="sidebar-list sidebar-links">
         {SORTS.map(([value,label])=><li key={value}>
@@ -128,10 +135,12 @@ function TopicSidebar({ topics, counts, current, onPick, open, setOpen }) {
   </aside>;
 }
 
-function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, duration, setDuration, clearDuration, heading, onPage, emptyAction, fallback = [] }) {
+function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, totalPages, totalCount, sort, setSort, duration, setDuration, clearDuration, heading, onPage, emptyAction, fallback = [], production, setProduction, hiddenByProduction = 0 }) {
   return <section className="catalogue" id="popular">
     <div className="section-heading catalogue-heading"><div><span className="eyebrow">THE COLLECTION</span><h2>{heading}</h2><p className="subtle">{error?"Live results unavailable":`${compact(totalCount)} listings available`}</p></div>
-      <div className="catalogue-controls"><label className="sort-control">Sort by <select value={sort} onChange={e => setSort(e.target.value)}>{SORTS.map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label><label className="sort-control">Duration <select value={duration} onChange={e => setDuration(e.target.value)}><option value="all">Any length</option><option value="short">Under 10 min</option><option value="medium">10–30 min</option><option value="long">Over 30 min</option></select></label>{duration!=="all"&&<button className="clear-filter" onClick={clearDuration}>Clear duration</button>}</div>
+      <div className="catalogue-controls"><label className="sort-control">Sort by <select value={sort} onChange={e => setSort(e.target.value)}>{SORTS.map(([v,label]) => <option value={v} key={v}>{label}</option>)}</select></label><label className="sort-control">Duration <select value={duration} onChange={e => setDuration(e.target.value)}><option value="all">Any length</option><option value="short">Under 10 min</option><option value="medium">10–30 min</option><option value="long">Over 30 min</option></select></label>
+        <label className="sort-control">Production <select value={production} onChange={e => setProduction(e.target.value)} title="Classified from the provider's category tags">{PRODUCTION_OPTIONS.map(o=><option value={o.value} key={o.value}>{o.label}</option>)}</select></label>
+        {duration!=="all"&&<button className="clear-filter" onClick={clearDuration}>Clear duration</button>}</div>
     </div>
     {error && <div className="error-panel"><p>{error}</p><button onClick={retry}>Try again</button></div>}
     {!loading && error && fallback.length > 0 && <>
@@ -141,6 +150,7 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
     {loading && <div className="loading-grid">{Array.from({length:8}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
     {!loading && !error && videos.length > 0 && <div className="video-grid">{videos.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>}
     {!loading && (error ? fallback.length === 0 : videos.length === 0) && <div className="empty-state"><Search size={28}/><h3>{error ? "Catalogue unavailable" : "No listings found"}</h3><p>{error ? "Live results could not be loaded. Use the topic links above, or try again in a moment." : "Try another search phrase or browse the catalogue."}</p>{!error && <button className="primary-btn" onClick={emptyAction}>Show all listings</button>}</div>}
+    {!loading && !error && production!==PRODUCTION.ALL && hiddenByProduction>0 && <p className="subtle filter-note">Production is classified from the provider's category tags, not a native filter, so {hiddenByProduction} listing{hiddenByProduction===1?"":"s"} on this page {hiddenByProduction===1?"was":"were"} hidden as unclassified or from the other group. Change the page for more.</p>}
     {!error && <div className="pagination"><button disabled={page<=1 || loading} onClick={()=>onPage(page-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {Math.max(totalPages,1)}</span><button disabled={page>=totalPages || loading} onClick={()=>onPage(page+1)}>Next <ChevronRight size={17}/></button></div>}
   </section>;
 }
@@ -266,6 +276,8 @@ export default function App() {
   const [videos,setVideos]=useState([]),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
   const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(0);
+  const [production,setProduction]=useState(PRODUCTION.ALL);
+  const [hiddenByProduction,setHiddenByProduction]=useState(0);
   const [loading,setLoading]=useState(false),[error,setError]=useState(""),[mobileMenu,setMobileMenu]=useState(false);
   const [catalogueFallback,setCatalogueFallback]=useState([]);
   const [categoryTerm,setCategoryTerm]=useState("");
@@ -316,8 +328,9 @@ export default function App() {
         const nextPage = Math.max(1, Number(params.get("page")) || 1);
         const nextSort = SORTS.some(([value]) => value === params.get("sort")) ? params.get("sort") : DEFAULT_SORT;
         const nextDuration = ["all", "short", "medium", "long"].includes(params.get("duration")) ? (params.get("duration") || "all") : "all";
-        setQuery(term); setDuration(nextDuration);
-        load({ query: term || "all", page: nextPage, sort: nextSort, duration: nextDuration, syncUrl: false });
+        const nextProduction = ["all", "professional", "homemade"].includes(params.get("production")) ? (params.get("production") || PRODUCTION.ALL) : PRODUCTION.ALL;
+        setQuery(term); setDuration(nextDuration); setProduction(nextProduction);
+        load({ query: term || "all", page: nextPage, sort: nextSort, duration: nextDuration, production: nextProduction, syncUrl: false });
       }
     };
     document.addEventListener("click", onClick);
@@ -327,6 +340,7 @@ export default function App() {
   useEffect(()=>{localStorage.setItem("afterdark-saved",JSON.stringify(saved));},[saved]);
   async function load(next={}) {
     const q=next.query??activeQuery,p=next.page??page,s=next.sort??sort,durationValue=next.duration??duration;
+    const productionValue=next.production??production;
     const id=++requestId.current;
     setLoading(true);setError("");
     if (next.syncUrl !== false && window.location.pathname === "/") {
@@ -335,6 +349,7 @@ export default function App() {
       if (p > 1) params.set("page", String(p));
       if (s !== DEFAULT_SORT) params.set("sort", s);
       if (durationValue !== "all") params.set("duration", durationValue);
+      if (productionValue !== PRODUCTION.ALL) params.set("production", productionValue);
       const search = params.toString();
       const nextUrl = `/${search ? `?${search}` : ""}`;
       if (next.pushHistory) window.history.pushState({}, "", nextUrl);
@@ -342,11 +357,16 @@ export default function App() {
     }
     try {
       const lengthBounds = durationValue === "short" ? { maxLength: 10 } : durationValue === "medium" ? { minLength: 10, maxLength: 30 } : durationValue === "long" ? { minLength: 30 } : {};
-      const d=await searchVideos({query:q,page:p,order:s,perPage:24,...lengthBounds});
+      // fields=categories is required: production classification reads those tags.
+      const d=await searchVideos({query:q,page:p,order:s,perPage:24,fields:"categories",...lengthBounds});
       if(id!==requestId.current)return;
       const seenIds=new Set();
-      const uniqueVideos=(Array.isArray(d.videos)?d.videos:[]).filter(v=>{if(!v?.id||seenIds.has(v.id))return false;seenIds.add(v.id);return true;});
-      setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);setCatalogueFallback([]);
+      const all=(Array.isArray(d.videos)?d.videos:[]).filter(v=>{if(!v?.id||seenIds.has(v.id))return false;seenIds.add(v.id);return true;});
+      // Production is derived from category tags, not a provider parameter, so
+      // it filters the page we already have rather than narrowing the query.
+      const uniqueVideos=all.filter(v=>matchesProduction(v,productionValue));
+      setHiddenByProduction(productionValue===PRODUCTION.ALL?0:all.length-uniqueVideos.length);
+      setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);setProduction(productionValue);setCatalogueFallback([]);
     } catch(e) {
       if(id!==requestId.current)return;
       setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(snapshotListings);
@@ -354,7 +374,7 @@ export default function App() {
   }
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
   function browseCategory(term){const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}setQuery(term);load({query:term,page:1,pushHistory:alreadyHome});window.scrollTo({top:520,behavior:"smooth"});}
-  useEffect(()=>{if(!ageOk)return;const params=new URLSearchParams(window.location.search);const term=(params.get("q")||"").trim();const initial=term||"all";const initialPage=Math.max(1,Number(params.get("page"))||1);const initialSort=SORTS.some(([v])=>v===params.get("sort"))?params.get("sort"):DEFAULT_SORT;const initialDuration=["all","short","medium","long"].includes(params.get("duration"))?(params.get("duration")||"all"):"all";setQuery(term);setDuration(initialDuration);load({query:initial,page:initialPage,sort:initialSort,duration:initialDuration});loadCategories();},[ageOk]);
+  useEffect(()=>{if(!ageOk)return;const params=new URLSearchParams(window.location.search);const term=(params.get("q")||"").trim();const initial=term||"all";const initialPage=Math.max(1,Number(params.get("page"))||1);const initialSort=SORTS.some(([v])=>v===params.get("sort"))?params.get("sort"):DEFAULT_SORT;const initialDuration=["all","short","medium","long"].includes(params.get("duration"))?(params.get("duration")||"all"):"all";const initialProduction=["all","professional","homemade"].includes(params.get("production"))?(params.get("production")||PRODUCTION.ALL):PRODUCTION.ALL;setQuery(term);setDuration(initialDuration);setProduction(initialProduction);load({query:initial,page:initialPage,sort:initialSort,duration:initialDuration,production:initialProduction});loadCategories();},[ageOk]);
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
@@ -380,7 +400,7 @@ export default function App() {
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="home"&&<div className="home-layout">
-      <TopicSidebar topics={suggestedCategories.length?suggestedCategories:topicSource} counts={topicCounts} current={activeQuery==="all"?"":activeQuery} open={sidebarOpen} setOpen={setSidebarOpen} onPick={(name,sortValue)=>{ if(sortValue){load({sort:sortValue,page:1});return;} browseCategory(name); }}/>
+      <TopicSidebar topics={suggestedCategories.length?suggestedCategories:topicSource} counts={topicCounts} current={activeQuery==="all"?"":activeQuery} open={sidebarOpen} setOpen={setSidebarOpen} onPick={(name,sortValue)=>{ if(sortValue){load({sort:sortValue,page:1});return;} browseCategory(name); }} production={production} onProduction={v=>load({production:v,page:1})}/>
       <main className="home-main">
       <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>{EDITORIAL.lede}</p>
         <form className="hero-search" onSubmit={submitSearch}><Search size={20}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue..." aria-label="Search catalogue"/><button type="submit"><Search size={17}/> Explore</button></form>
@@ -397,7 +417,7 @@ export default function App() {
         })}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
         {suggestedCategories.length>12&&!categoryTerm.trim()&&<button className="show-categories" onClick={()=>setShowAllCategories(v=>!v)}>{showAllCategories?"Show fewer topics":"Show all topics"}</button>}
       </section>
-      <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback}/>
+      <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback} production={production} setProduction={p=>load({production:p,page:1})} hiddenByProduction={hiddenByProduction}/>
       <EditorialSections/>
       <section className="safety" id="safety" style={{marginTop:40}}><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
       </main>
