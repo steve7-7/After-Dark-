@@ -67,6 +67,13 @@ body:has(.gate){overflow:hidden}
 .performer-card.no-photo .performer-link-icon{background:#09090d80}
 @media(max-width:760px){.performer-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}}
 
+/* Keep the topic expansion control beside its heading so mobile users can collapse a long list without scrolling to its end. */
+.category-title{min-width:0}
+.category-title-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.category-title-row h1{font:600 23px 'Space Grotesk';letter-spacing:-.03em;margin:7px 0 0}
+.category-title-row .show-categories{margin-top:7px;min-height:32px}
+@media(max-width:760px){.category-section .section-heading{flex-direction:column;align-items:stretch;gap:14px}.category-title-row h1{font-size:20px}.category-title-row{gap:8px}.category-title-row .show-categories{padding:7px 9px;font-size:10px}}
+
 /* Topic chips carry a build-time count when one is known */
 .category-chip{display:inline-flex;align-items:center;gap:8px}
 .chip-count{font-size:10px;font-weight:600;letter-spacing:.02em;color:#f4a0b7;background:#2a1c25;border:1px solid #4a2f3c;border-radius:999px;padding:2px 7px}
@@ -182,6 +189,43 @@ body:has(.gate){overflow:hidden}
 .related-browse-link{font-size:11px;font-weight:600;color:#f4a0b7;border:1px solid #4a2f3c;border-radius:7px;padding:9px 13px;white-space:nowrap}
 .related-browse-link:hover{background:#2a1c25;color:#fff}
 .related-section .video-grid.dense{margin-top:4px}
+
+/* Listing cards and watch page: a compact, publisher-style catalogue treatment. */
+.video-card{overflow:hidden;border:1px solid #292832;border-radius:10px;background:linear-gradient(180deg,#191820,#15141a);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.video-card:hover{transform:translateY(-2px);border-color:#4b3b45;box-shadow:0 12px 28px -20px #000}
+.video-card .thumb-wrap{border:0;border-radius:9px 9px 0 0}
+.video-card .video-info{padding:11px 11px 13px}
+.video-card .video-info h3{min-height:2.9em;margin-bottom:10px;font-size:12px;line-height:1.45}
+.video-card .video-meta{gap:12px;font-variant-numeric:tabular-nums}
+.video-card .duration{background:#08080ce8;border:1px solid #ffffff24}
+.video-card .save-btn{z-index:2;opacity:0;backdrop-filter:blur(8px)}
+.video-card:hover .save-btn,.video-card:focus-within .save-btn,.video-card .save-btn.is-saved{opacity:1}
+@media(hover:none){.video-card .save-btn{opacity:1}}
+
+.detail-page{max-width:1440px}
+.detail-layout{grid-template-columns:minmax(0,1fr) 290px;gap:22px}
+.player-column{min-width:0}
+.player-frame{border-color:#302e38;border-radius:10px;box-shadow:0 18px 48px -32px #000}
+.player-column h1{margin:18px 0 12px;font-size:clamp(21px,2.5vw,29px);letter-spacing:-.025em}
+.detail-actions{gap:16px;padding:12px 14px;border:1px solid #2e2b35;border-radius:9px;background:#17161d;font-variant-numeric:tabular-nums}
+.detail-actions button{transition:background .15s,border-color .15s,color .15s}
+.detail-actions button:hover{background:#2a2029;border-color:#9b4b65;color:#fff}
+.detail-panel{margin-top:12px;padding:17px 18px;border:1px solid #2e2b35;border-radius:9px;background:#15141a}
+.detail-panel h3{margin-bottom:11px}
+.detail-panel p{margin:9px 0}
+.detail-sidebar{position:sticky;top:18px;align-self:start}
+.side-note{background:linear-gradient(155deg,#1b1a21,#15141a);border-color:#302d38}
+.external-link{background:#17161d;transition:border-color .15s,color .15s}
+.external-link:hover{border-color:#8e465d;color:#fff}
+@media(max-width:900px){.detail-layout{grid-template-columns:1fr}.detail-sidebar{position:static}}
+@media(max-width:760px){
+  .video-card .video-info{padding:9px 9px 11px}
+  .video-card .video-info h3{font-size:11px;min-height:3em}
+  .detail-page{padding-top:20px}
+  .detail-actions{gap:10px;padding:10px;}
+  .detail-actions button{margin-left:auto;padding:9px 10px}
+  .detail-panel{padding:15px}
+}
 
 /* Static twin: the arrow is a glyph there, an icon in the app — same box. */
 .sidebar-jump{font-size:12px;line-height:1;font-weight:700}

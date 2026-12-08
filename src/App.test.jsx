@@ -35,7 +35,7 @@ describe("core discovery flows", () => {
     // Scope to the catalogue grid: the page also carries editorial content blocks.
     const gridCards = () => container.querySelectorAll(".video-grid article");
     await waitFor(() => expect(gridCards()).toHaveLength(1));
-    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ order: "latest", page: 1 }));
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ order: "latest", page: 1, perPage: 48 }));
   });
 
   it("shows a dense grid of related listings from the current video's category", async () => {
@@ -107,7 +107,7 @@ describe("core discovery flows", () => {
     await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({
       query: "archive", page: 2, order: "latest", minLength: 30,
     })));
-    expect(screen.getByRole("textbox", { name: "Search catalogue" }).value).toBe("archive");
+    expect(screen.getByRole("textbox", { name: "Search videos" }).value).toBe("archive");
     expect(screen.getByRole("combobox", { name: /Duration/ }).value).toBe("long");
   });
 
@@ -170,10 +170,10 @@ describe("core discovery flows", () => {
     render(<App />);
     await screen.findByText("Sample listing");
     const user = userEvent.setup();
-    const searchInput = screen.getByRole("textbox", { name: "Search catalogue" });
+    const searchInput = screen.getByRole("textbox", { name: "Search videos" });
     await user.clear(searchInput);
     await user.type(searchInput, "moonlight");
-    await user.click(screen.getByRole("button", { name: "Explore" }));
+    await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "moonlight", page: 1 })));
     expect(new URLSearchParams(window.location.search).get("q")).toBe("moonlight");
     await user.click(screen.getByRole("button", { name: /Save Sample listing/ }));
@@ -204,6 +204,21 @@ describe("topic chips", () => {
     expect(chip.getAttribute("title")).toMatch(/amateur/i);
     const badge = chip.querySelector(".chip-count");
     if (badge) expect(badge.textContent).toMatch(/^[\d.]+[kM]?$/);
+  });
+  it("keeps the collapse control beside the topic heading when all topics are expanded", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    getCategories.mockResolvedValue({ categories: Array.from({ length: 15 }, (_, i) => ({ id: i + 1, name: `Topic ${i + 1}`, slug: `topic-${i + 1}` })) });
+    const { container } = render(<App />);
+    const toggle = await screen.findByRole("button", { name: "Show all topics" });
+    const topicList = container.querySelector("#popular-topic-list");
+    expect(topicList.querySelectorAll(".category-chip")).toHaveLength(14);
+    expect(toggle.closest(".section-heading")).toBeTruthy();
+    await userEvent.click(toggle);
+    expect(topicList.querySelectorAll(".category-chip")).toHaveLength(15);
+    const closeToggle = screen.getByRole("button", { name: "Show fewer topics" });
+    expect(closeToggle.getAttribute("aria-expanded")).toBe("true");
+    await userEvent.click(closeToggle);
+    expect(topicList.querySelectorAll(".category-chip")).toHaveLength(14);
   });
 });
 
