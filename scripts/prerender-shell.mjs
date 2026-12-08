@@ -188,22 +188,10 @@ function shellBody(listings) {
     <div class="home-layout">
     <aside class="topic-sidebar-wrap">${topicSidebarMarkup(topics)}</aside>
     <main class="home-main">
-      <section class="hero" id="discover">
-        <div class="hero-content">
-          <span class="hero-kicker">VIDEO DISCOVERY</span>
-          <h1>Find what you're<br/><em>looking for.</em></h1>
-          <p>${esc(EDITORIAL.lede)}</p>
-          <ul class="hero-foot">
-            <li>Adults-only catalogue</li>
-            <li>Live search results</li>
-            <li>Saved links stay on your device</li>
-          </ul>
-        </div>
-      </section>
       <section class="prerender-block category-section" id="topics">
         <div class="section-heading"><div>
           <p class="eyebrow">BROWSE BY TOPIC</p>
-          <h2>Popular topics</h2>
+          <h1>Popular topics</h1>
         </div></div>
         <div class="category-row">
         ${topicLinksMarkup(topics)}

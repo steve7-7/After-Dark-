@@ -198,7 +198,7 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
       <p className="subtle fallback-note">Live results are unavailable, so the listings below are a snapshot of the catalogue saved when this site was last built. They still open in full.</p>
       <div className="video-grid">{fallback.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>
     </>}
-    {loading && <div className="loading-grid">{Array.from({length:8}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
+    {loading && <div className="loading-grid">{Array.from({length:24}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
     {!loading && !error && videos.length > 0 && <div className="video-grid">{videos.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>}
     {!loading && (error ? fallback.length === 0 : videos.length === 0) && <div className="empty-state"><Search size={28}/><h3>{error ? "Catalogue unavailable" : "No listings found"}</h3><p>{error ? "Live results could not be loaded. Use the topic links above, or try again in a moment." : "Try another search phrase or browse the catalogue."}</p>{!error && <button className="primary-btn" onClick={emptyAction}>Show all listings</button>}</div>}
     {!loading && !error && production!==PRODUCTION.ALL && hiddenByProduction>0 && <p className="subtle filter-note">Production is classified from the provider's category tags, not a native filter, so {hiddenByProduction} listing{hiddenByProduction===1?"":"s"} on this page {hiddenByProduction===1?"was":"were"} hidden as unclassified or from the other group. Change the page for more.</p>}
@@ -390,8 +390,9 @@ function PerformersPage() {
 }
 
 // Dense catalogue browser. The search endpoint holds millions of listings but
-// the homepage shows 24; this page pulls 60 at a time and appends, so browsing
+// the homepage shows 48; this page pulls 60 at a time and appends, so browsing
 // does not mean paging one screen at a time.
+const HOME_PAGE_SIZE = 48;
 const BROWSE_PAGE_SIZE = 60;
 const BROWSE_ORDERS = SORTS;
 
@@ -583,7 +584,7 @@ export default function App() {
     try {
       const lengthBounds = durationValue === "short" ? { maxLength: 10 } : durationValue === "medium" ? { minLength: 10, maxLength: 30 } : durationValue === "long" ? { minLength: 30 } : {};
       // fields=categories is required: production classification reads those tags.
-      const d=await searchVideos({query:q,page:p,order:s,perPage:24,fields:"categories",...lengthBounds});
+      const d=await searchVideos({query:q,page:p,order:s,perPage:HOME_PAGE_SIZE,fields:"categories",...lengthBounds});
       if(id!==requestId.current)return;
       const seenIds=new Set();
       const all=(Array.isArray(d.videos)?d.videos:[]).filter(v=>{if(!v?.id||seenIds.has(v.id))return false;seenIds.add(v.id);return true;});
@@ -628,20 +629,14 @@ export default function App() {
     {route.page==="home"&&<div className="home-layout">
       <TopicSidebar topics={suggestedCategories.length?suggestedCategories:topicSource} counts={topicCounts} current={activeQuery==="all"?"":activeQuery} open={sidebarOpen} setOpen={setSidebarOpen} onPick={(name,sortValue)=>{ if(sortValue){load({sort:sortValue,page:1});return;} browseCategory(name); }} production={production} onProduction={v=>load({production:v,page:1})} sort={sort} onSort={v=>load({sort:v,page:1})}/>
       <main className="home-main">
-      <section className="hero" id="discover"><div className="hero-content"><span className="hero-kicker"><span className="live-dot"/> VIDEO DISCOVERY</span><h1>Find what you're<br/><em>looking for.</em></h1><p>{EDITORIAL.lede}</p>
-        <form className="hero-search" onSubmit={submitSearch}><Search size={20}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue..." aria-label="Search catalogue"/><button type="submit"><Search size={17}/> Explore</button></form>
-        <div className="hero-foot"><span><ShieldCheck size={14}/> 18+ audience</span><span><RefreshCw size={14}/> Live catalogue results</span><a href="/browse">Open the full catalogue →</a></div></div>
-        <div className="hero-art" aria-hidden="true"><div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/><div className="art-core"><Play fill="currentColor" size={42}/></div><div className="art-tag tag-one">DISCOVER</div><div className="art-tag tag-two">EXPLORE</div></div>
-      </section>
-      <section className="category-section" id="topics"><div className="section-heading"><div><span className="eyebrow">BROWSE BY TOPIC</span><h2>Popular topics</h2></div><label className="category-search"><Search size={15}/><input value={categoryTerm} onChange={e=>setCategoryTerm(e.target.value)} placeholder="Find a category" aria-label="Find a category"/></label></div>
+      <section className="category-section" id="topics"><div className="section-heading"><div className="category-title"><span className="eyebrow">BROWSE BY TOPIC</span><div className="category-title-row"><h1>Popular topics</h1>{suggestedCategories.length>12&&!categoryTerm.trim()&&<button className="show-categories" aria-controls="popular-topic-list" aria-expanded={showAllCategories} onClick={()=>setShowAllCategories(v=>!v)}>{showAllCategories?"Show fewer topics":"Show all topics"}</button>}</div></div><label className="category-search"><Search size={15}/><input value={categoryTerm} onChange={e=>setCategoryTerm(e.target.value)} placeholder="Find a category" aria-label="Find a category"/></label></div>
         {categoriesError&&<div className="category-load-error" role="status">Live topic list unavailable — showing saved topic keywords. <button onClick={loadCategories}>Retry</button></div>}
-        <div className="category-row">{visibleCategories.map(cat=>{
+        <div className="category-row" id="popular-topic-list">{visibleCategories.map(cat=>{
           const count=topicCounts[String(cat.name).toLowerCase()];
           return <button key={cat.id} className={`category-chip ${categories.length?"":"muted-chip"}`} onClick={()=>browseCategory(cat.name)} title={count?`${formatCount(count)} ${String(cat.name).toLowerCase()} listings at build time`:`Browse ${cat.name}`}>
             {cat.name}{count?<span className="chip-count">{formatCount(count)}</span>:null}
           </button>;
         })}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
-        {suggestedCategories.length>12&&!categoryTerm.trim()&&<button className="show-categories" onClick={()=>setShowAllCategories(v=>!v)}>{showAllCategories?"Show fewer topics":"Show all topics"}</button>}
       </section>
       {!loading&&videos.length>0&&<section className="browse-teaser" aria-labelledby="teaser-title">
         <div className="teaser-copy">
