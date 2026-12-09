@@ -339,3 +339,28 @@ a.performer-link-icon:hover{background:#f16a8b;color:#1a1014}
 .topic-more{margin-top:26px}
 .topic-more h2{font-size:14px}
 @media(max-width:760px){.topic-page{padding:20px 0 40px}.topic-about{padding:16px 18px}}
+
+/* Chips, topic cards and sidebar rows -------------------------------------
+   Chips and topic cards carry a dark-pink fill with white type so they read as
+   one system of controls against the near-black page; sidebar rows are lifted to
+   white so the whole navigation is legible at a glance. */
+.category-chip{background:#8e2a4c;border-color:#a63a5c;color:#fff}
+.category-chip:hover{background:#a1365a;border-color:#c4517a;color:#fff}
+.category-chip.is-active{background:#b03a63;border-color:#d76a92;color:#fff}
+.muted-chip{opacity:.78}
+.category-chip span{color:#fff;margin-left:9px}
+.chip-count{background:#ffffff1f;border-color:#ffffff3d;color:#fff;font-weight:700}
+.category-chip:hover .chip-count{background:#ffffff2e;border-color:#ffffff66;color:#fff}
+.category-chip:focus-visible{outline-color:#fff}
+
+.topic-card{background:#8e2a4c;border-color:#a63a5c}
+.topic-card:hover{background:#a1365a;border-color:#c4517a}
+.topic-card h3{color:#fff}
+.topic-card p{color:#f6dde5}
+.topic-card-cta{color:#fff}
+
+.sidebar-list button,.sidebar-list a{color:#fff}
+.sidebar-list :is(button,a).is-active{color:#fff}
+.sidebar-links button,.sidebar-links a{color:#fff}
+.sidebar-list small{background:#2b2533;color:#efe8f1}
+.sidebar-list :is(button,a):hover small{background:#3a3345;color:#fff}

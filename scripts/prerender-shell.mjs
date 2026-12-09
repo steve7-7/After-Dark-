@@ -140,9 +140,11 @@ export function topicSidebarMarkup(topics) {
 }
 
 export function topicLinksMarkup(topics) {
+  // Carry the same class the app renders: the prerendered row and the hydrated
+  // one are the same control, so they must be the same chip.
   return topics.map((t) => (t.slug
-    ? `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
-    : `<a href="/?q=${encodeURIComponent(t.name)}">${esc(t.name)}</a>`)).join("\n        ");
+    ? `<a class="category-chip" href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
+    : `<a class="category-chip" href="/?q=${encodeURIComponent(t.name)}">${esc(t.name)}</a>`)).join("\n        ");
 }
 
 function editorialMarkup() {
