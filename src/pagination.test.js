@@ -159,3 +159,40 @@ describe("listing-request budget", () => {
     expect(stdout).toContain("request budget of 9 reached");
   });
 });
+
+describe("request budget configuration", () => {
+  const runWith = async (value) => {
+    const dist = await mkdtemp(path.join(tmpdir(), "afterdark-budget-"));
+    return run("node", ["scripts/generate-seo.mjs"], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        AFTERDARK_API: `http://127.0.0.1:${port}`,
+        AFTERDARK_DIST: dist,
+        AFTERDARK_MAX_REQUESTS: value,
+        FIXTURE_CATS: "3",
+      },
+    });
+  };
+
+  it("falls back to the default instead of running unbounded when the value is malformed", async () => {
+    const { stdout, stderr } = await runWith("abc");
+    // NaN would make every cap comparison false, so the build would never stop.
+    expect(stderr).toContain('AFTERDARK_MAX_REQUESTS="abc" is not a positive number');
+    expect(stdout).toMatch(/SEO: \d+ listing requests/);
+    expect(stdout).not.toMatch(/budget of NaN/);
+  });
+
+  it("refuses zero and negative values the same way", async () => {
+    for (const value of ["0", "-5"]) {
+      const { stderr } = await runWith(value);
+      expect(stderr).toContain("is not a positive number");
+    }
+  });
+
+  it("honours an explicit budget", async () => {
+    const { stdout } = await runWith("3");
+    // Three hubs, three requests: phase 1 exactly, then a reported stop.
+    expect(stdout).toContain("request budget of 3 reached");
+  });
+});

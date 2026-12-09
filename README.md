@@ -83,6 +83,13 @@ Why this matters:
   ranked order — so the head of the list gets a real archive and the tail stays
   an honest single page. `AFTERDARK_REQUIRE_SNAPSHOT=1` fails a build that would
   ship empty hubs (the default only warns).
+
+  `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only. It is
+  deliberately not raised to cover everything the build does: `fetch-content.mjs`
+  makes about 21 of its own calls that the cap does not govern, so the real
+  per-deploy figure is budget + ~21. A malformed value falls back to the default
+  with a warning rather than turning into `NaN`, which would disable the cap
+  entirely.
 - **Indexable pages beyond the homepage.** `/performers` is prerendered with
   directory copy and a performer grid (thumbnails where resolved, initials
   tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the

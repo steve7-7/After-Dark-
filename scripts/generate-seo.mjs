@@ -24,17 +24,37 @@ const BASE = SITE.baseUrl;
 const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
 
 // Hub pagination. Page 1 keeps /category/<slug>/ so existing links and the
-// canonical stay put; extra pages are real static documents. Two provider
-// slices (48 listings) feed up to HUB_MAX_PAGES; beyond that the catalogue
-// browser at /browse/<slug>/ is the honest route to the rest.
+// canonical stay put; extra pages are real static documents. Beyond the baked
+// depth the catalogue browser at /browse/<slug>/ is the honest route to the rest.
 const HUB_PAGE_SIZE = 24;
-// Depth is now bounded by a request budget rather than a fixed page count: the
-// provider asks for gentle, sequential use, so a deploy may spend only so many
-// listing requests. Hubs are filled in rounds — every hub gets page 1 before
-// any hub gets page 2 — so a budget cut-off degrades evenly instead of starving
-// the hubs at the end of the list.
-const HUB_MAX_PAGES = 10;
-const HUB_MAX_REQUESTS = Number(process.env.AFTERDARK_MAX_REQUESTS || 400);
+// Depth is bounded by two things: the tier a topic earned (src/content.js) and a
+// build-wide request budget, because the provider asks for gentle, sequential
+// use. Phase 1 gives every topic its first page; phase 2 deepens in ranked
+// order, so a cut-off costs the tail an extra page rather than leaving the head
+// shallow.
+// No page-count ceiling is applied here: the depth a hub may reach is decided by
+// rankTopicsForDepth in src/content.js, and the request budget below is what
+// bounds the whole run.
+//
+// On the default: with 108 hubs, the first round (page 1 everywhere) costs 108
+// and the tier plan asks for about 104 more, so 400 left roughly 190 requests
+// unused. 220 covers the tier plan with headroom while asking the provider for
+// far less. A malformed value must not silently disable the cap: Number("abc")
+// is NaN, every `spent >= NaN` comparison is false, and the build would run
+// unbounded — so a bad value falls back to the default and says so.
+const HUB_MAX_REQUESTS_DEFAULT = 220;
+function readRequestBudget() {
+  const raw = process.env.AFTERDARK_MAX_REQUESTS;
+  if (raw === undefined || raw === "") return HUB_MAX_REQUESTS_DEFAULT;
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 1) {
+    console.warn(`SEO: AFTERDARK_MAX_REQUESTS="${raw}" is not a positive number; using ${HUB_MAX_REQUESTS_DEFAULT}.`);
+    process.exitCode = process.exitCode || 0;
+    return HUB_MAX_REQUESTS_DEFAULT;
+  }
+  return Math.floor(value);
+}
+const HUB_MAX_REQUESTS = readRequestBudget();
 
 // Topic moderation lives in src/content.js so the generated pages, the sitemap
 // and the in-app topic chips all apply one rule (see isExcludedTopic).
