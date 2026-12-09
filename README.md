@@ -75,6 +75,13 @@ Why this matters:
   the app (`src/TopicPage.jsx`). Homepage chips and sidebar rows are real links
   to it, so a topic can be opened in a new tab, shared and crawled. Only
   `/category/` (the A-Z index) stays static-only.
+- **Editorial collections are planned, not built.** A collection is a curated
+  union of provider keywords ("Latina" = latina + latin + spanish) — the one topic
+  a keyword list cannot express. The design, the editorial decisions it needs from
+  the site owner, the moderation rules and the definition of done live in
+  `docs/topic-collections.md`; `src/collections.test.js` is the executable contract
+  and skips until `src/collections.js` exists (set `AFTERDARK_REQUIRE_COLLECTIONS=1`
+  on the PR that builds it).
 - **Request budget is spent where it pays.** Rather than giving all 108 hubs the
   same shallow slice, `rankTopicsForDepth` in `src/content.js` orders topics by
   reported count, then by snapshot mentions, then by name, and assigns a depth:
