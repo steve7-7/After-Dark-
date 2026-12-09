@@ -5,9 +5,13 @@ Responsive React + Vite front end using the supplied Eporner API v2 OpenAPI desc
 ## Features
 - 18+ confirmation interstitial (basic front-end notice only; not legally sufficient age assurance)
 - Searchable catalogue, sorting, category browse and pagination
+- Topic pages at `/category/<slug>/`: the same URL is a real static document for
+  crawlers and the app route for readers, with live paging
 - Listing detail route (`#/video/{11-character-id}`) using `GET /video/id/`
 - Embedded player using the API's `embed` URL
 - Performer directory using `GET /pornstars/`
+- Performer profiles at `/performers/<name>/`: the performer's videos play in the
+  in-app watch page and their pictures open in a gallery without leaving the site
 - Save/unsave listings with browser-local storage
 - Responsive dark layout, loading and error states
 
@@ -39,11 +43,26 @@ Why this matters:
   page without running JavaScript — crawlers, ad-network reviewers, link
   previews — sees a complete page. React mounts over the same node and keeps the
   text mounted (`EditorialSections`), so nothing disappears after hydration.
+- **Photo galleries are built from listings.** The API publishes no performer
+  photo albums, so `src/photos.js` assembles a gallery from what it does publish:
+  each listing's `default_thumb`, plus the frames sampled from the lead listings
+  by `GET /video/id/` (`thumbs`). Images are display-only — loaded from the
+  publisher's own CDN, never copied, proxied or rehosted — and deduplicated by
+  URL, so the same thumbnail used for a card is not repeated per listing.
 - **The catalogue degrades gracefully.** If the live API request fails, the app
   renders the build-time snapshot from `src/snapshot.js` (or an explanatory empty
   state) instead of an empty grid.
 - **The age gate is an overlay, not a blank screen.** The page renders behind a
   dismissible 18+ notice; no catalogue request is made until it is accepted.
+- **Performer profiles.** `/performers/<slug>/` (slug = the normalised name) is
+  the one place a visitor can see a performer's listings *and* pictures without
+  leaving the site. A listing is shown only when the provider ties it to that
+  performer — an exact name in the row's `pornstars` list, or the name in the
+  title (`matchesPerformer` in `src/performer-profile.js`) — so a page can be
+  shorter than the search total, and it never shows someone else's listings to
+  fill a grid. Directory counts (listings, photo sets, stated gender) come from
+  `/pornstars/`, read from the cached record when a card was clicked, otherwise
+  by walking the directory's most-popular pages for an exact name match.
 - **Performer pictures.** The `/pornstars/` endpoint returns only id, name,
   url, gender, videos and photos — there is no image field. `src/performers.js`
   therefore derives a picture from a listing thumbnail the provider ties to that
@@ -51,14 +70,47 @@ Why this matters:
   the result in `sessionStorage`, and falls back to a colour-coded initials tile
   when nothing resolves. `scripts/fetch-content.mjs` also stores a thumbnail per
   performer at build time so the first paint already has images.
+- **A topic is a destination, not a query.** `/category/<slug>/` is generated at
+  build time as a self-canonical document (`generate-seo.mjs`) *and* served by
+  the app (`src/TopicPage.jsx`). Homepage chips and sidebar rows are real links
+  to it, so a topic can be opened in a new tab, shared and crawled. Only
+  `/category/` (the A-Z index) stays static-only.
+- **Editorial collections are planned, not built.** A collection is a curated
+  union of provider keywords ("Latina" = latina + latin + spanish) — the one topic
+  a keyword list cannot express. The design, the editorial decisions it needs from
+  the site owner, the moderation rules and the definition of done live in
+  `docs/topic-collections.md`; `src/collections.test.js` is the executable contract
+  and skips until `src/collections.js` exists (set `AFTERDARK_REQUIRE_COLLECTIONS=1`
+  on the PR that builds it).
+- **Request budget is spent where it pays.** Rather than giving all 108 hubs the
+  same shallow slice, `rankTopicsForDepth` in `src/content.js` orders topics by
+  reported count, then by snapshot mentions, then by name, and assigns a depth:
+  the top 8 get 8 pages, the next 16 get 4, the rest 1. `generate-seo.mjs` then
+  fetches every hub's page 1 first, and spends what is left deepening hubs in
+  ranked order — so the head of the list gets a real archive and the tail stays
+  an honest single page. `AFTERDARK_REQUIRE_SNAPSHOT=1` fails a build that would
+  ship empty hubs (the default only warns).
+
+  `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only. It is
+  deliberately not raised to cover everything the build does: `fetch-content.mjs`
+  makes about 21 of its own calls that the cap does not govern, so the real
+  per-deploy figure is budget + ~21. A malformed value falls back to the default
+  with a warning rather than turning into `NaN`, which would disable the cap
+  entirely.
 - **Indexable pages beyond the homepage.** `/performers` is prerendered with
   directory copy and a performer grid (thumbnails where resolved, initials
   tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
-  sitemap alongside every `/category/<slug>/` and `/watch/<id>/` URL. Pass
+  sitemap alongside every `/category/<slug>/`, `/performers/<slug>/` and
+  `/watch/<id>/` URL. Pass
   `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
+
+A committed starter snapshot matters more than any single setting: the build
+fails soft, so a snapshot-less build ships 108 correctly-labelled empty hubs.
+Run `npm run content` once with the provider reachable and commit the result — or
+have CI fail on an empty one with `AFTERDARK_REQUIRE_SNAPSHOT=1`.
 
 Every build re-fetches the snapshot, and the deploy workflow also runs nightly
 (`schedule` in `.github/workflows/deploy.yml`) so topic hubs stay current. If the
@@ -72,6 +124,11 @@ pages and category hubs, which are built from the snapshot rather than skipped.
 - `GET /video/id/`
 - `GET /pornstars/`
 
+Nothing new is called for profiles: they use `GET /pornstars/` (directory record),
+`GET /video/search/` (listings for the name) and `GET /video/id/` (sampled frames
+for the gallery), all through `src/api.js` with the same validation as the rest of
+the app. The prototype proxy in `api/catalogue.js` needs no new action.
+
 The API documentation states that requests are keyless GET requests. Browser calls may still fail if the provider's CORS policy blocks your domain. If that happens, route requests through a server-side proxy such as a Vercel Function; do not expose private server credentials in browser code.
 
 ## Before public launch
@@ -79,3 +136,4 @@ The API documentation states that requests are keyless GET requests. Browser cal
 - Review the provider's API terms, content licensing, privacy obligations, takedown/reporting process, hosting policies and payment-provider rules.
 - Only link to lawful content involving consenting adults. Never host, link to, or promote underage, non-consensual, exploitative or otherwise illegal material.
 - The saved-listings feature stores metadata in the current browser's local storage; it is not a cross-device account feature.
+- Profiles show only metadata the provider publishes (name, stated gender, counts, listings, listing thumbnails). They carry no biographies or personal details, and the single hand-off to the source page is labelled as an exit.

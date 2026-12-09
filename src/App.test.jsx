@@ -165,6 +165,73 @@ describe("core discovery flows", () => {
     expect(container.querySelector(".performer-photo img")).toBeNull();
   });
 
+  it("opens a performer profile with videos and photos, without leaving the site", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers/ada-stone/");
+    getPerformers.mockResolvedValue({
+      pornstars: [{ id: 9, name: "Ada Stone", gender: "female", videos: 12, photos: 3, url: "https://example.test/ada" }],
+      total_pages: 1, total_count: 1,
+    });
+    searchVideos.mockImplementation(async ({ query }) => query === "Ada Stone"
+      ? {
+        videos: [
+          { ...sampleVideo, id: "adaaaaaaaac", title: "Ada Stone feature", views: 500, pornstars: [{ name: "Ada Stone" }] },
+          { ...sampleVideo, id: "beebbbbbbbb", title: "Someone else entirely", views: 9000 },
+        ],
+        total_pages: 1, total_count: 2,
+      }
+      : { videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+
+    // The profile identifies the performer and counts the matched listings only.
+    await screen.findByRole("heading", { level: 1, name: "Ada Stone" });
+    await waitFor(() => expect(container.querySelectorAll("#profile-videos .video-grid article")).toHaveLength(1));
+    expect(screen.getAllByText(/12 listings/).length).toBeGreaterThan(0);
+
+    // Every listing links to the in-app watch page, never to the source.
+    const card = container.querySelector("#profile-videos .video-grid article a.video-open");
+    expect(card.getAttribute("href")).toBe("/watch/adaaaaaaaac/");
+
+    // Photos tab: one thumbnail per matched listing, opened in a lightbox.
+    const photosTab = screen.getByRole("button", { name: /^Photos/ });
+    await userEvent.click(photosTab);
+    const tiles = await waitFor(() => {
+      const found = container.querySelectorAll("#profile-photos .gallery-item");
+      expect(found.length).toBeGreaterThan(0);
+      return found;
+    });
+    expect(tiles[0].querySelector("img").getAttribute("src")).toBe(sampleVideo.default_thumb.src);
+    await userEvent.click(container.querySelector("#profile-photos .gallery-item"));
+    expect(await screen.findByRole("dialog", { name: "Photo gallery" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Close gallery" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // The one exit is explicit and labelled.
+    const exit = [...container.querySelectorAll('a[target="_blank"]')].find((a) => a.getAttribute("href") === "https://example.test/ada");
+    expect(exit.textContent).toContain("Source page");
+  });
+
+  it("links performer cards and watch-page performer tags to the in-site profile", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers");
+    getPerformers.mockResolvedValue({
+      pornstars: [{ id: 1, name: "Ada Stone", url: "https://example.test/ada", gender: "female", videos: 12, photos: 3 }],
+      total_pages: 1, total_count: 1,
+    });
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    const link = await waitFor(() => {
+      const found = container.querySelector(".performer-card a.performer-open");
+      expect(found).toBeTruthy();
+      return found;
+    });
+    expect(link.getAttribute("href")).toBe("/performers/ada-stone/");
+    // The source page is a separate, labelled exit.
+    const exit = container.querySelector(".performer-card a.performer-link-icon");
+    expect(exit.getAttribute("href")).toBe("https://example.test/ada");
+    expect(exit.getAttribute("target")).toBe("_blank");
+  });
+
   it("searches for a submitted term and saves a listing", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     render(<App />);

@@ -47,11 +47,11 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .card h2{font-size:13px;font-weight:600;line-height:1.4;height:2.8em;overflow:hidden}
 .card small{color:var(--muted);font-size:11px;display:block;margin-top:6px}
 .card:hover{border-color:#4a4050}
-.pill{display:inline-block;font-size:10px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--muted)}
+.pill{display:inline-block;font-size:10px;border:1px solid #a63a5c;background:#8e2a4c;border-radius:999px;padding:2px 8px;color:#fff}
 .notice{border:1px solid #513044;background:#241b23;color:#f3c6d2;border-radius:10px;padding:12px 14px;font-size:12px;margin:18px 0}
 .cat-index{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
-.cat-index a{border:1px solid var(--line);border-radius:999px;padding:8px 14px;color:#e8dce4;font-size:13px}
-.cat-index a:hover{border-color:var(--accent);color:#fff}
+.cat-index a{border:1px solid #a63a5c;background:#8e2a4c;border-radius:999px;padding:8px 14px;color:#fff;font-size:13px}
+.cat-index a:hover{background:#a1365a;border-color:#c4517a;color:#fff}
 .jump-bar{display:flex;flex-wrap:wrap;gap:6px;margin:20px 0 8px}
 .jump-bar a{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);border-radius:7px;padding:6px 9px;color:#e8dce4;font-size:12px;font-weight:700}
 .jump-bar a small{color:var(--muted);font-weight:400;font-size:10px}
@@ -71,7 +71,7 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .kw a{display:inline-block;padding:6px 9px;background:#211e27;border:1px solid var(--line);border-radius:6px;color:#c9c3ce;font-size:11px}
 .kw a:hover{border-color:var(--accent);color:#fff}
 a.pill{cursor:pointer;transition:border-color .15s ease,color .15s ease}
-a.pill:hover{border-color:var(--accent);color:#fff}
+a.pill:hover{background:#a1365a;border-color:#c4517a;color:#fff}
 footer.site{border-top:1px solid var(--line);padding:18px 0 30px;color:var(--muted);font-size:12px;display:flex;gap:18px;flex-wrap:wrap}
 aside.topic-sidebar-wrap{display:none}
 .perf-grid{list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:14px 0 0;padding:0}

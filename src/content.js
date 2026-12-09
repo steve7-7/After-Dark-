@@ -151,6 +151,63 @@ export const FALLBACK_CATEGORIES = [...new Set(TOPIC_KEYWORDS)]
   .map((name) => ({ id: `fallback-${slugify(name)}`, name, slug: slugify(name) }))
   .filter((c) => c.slug);
 
+// Topic depth.
+//
+// A deploy may spend only so many listing requests, and 108 hubs sharing them
+// equally is why every hub stayed one page deep. Depth is now bought where it
+// pays: a small head of topics gets a real archive, the long tail stays one
+// honest page. The tier is derived from a build-time signal rather than a hand
+// list — an explicit list of favourites would go stale, and inventing a ranking
+// nobody measured would be worse than a simple rule.
+//
+// Order of signals:
+//   1. the category's own listing count, when the provider reports one;
+//   2. failing that, how many snapshot listings actually mention the topic;
+//   3. failing both, alphabetical position (deterministic, so a build with no
+//      data still produces the same handful of head topics every time).
+
+const TIER_PAGES = [
+  [8, 8], // head: eight pages for the eight most substantial topics
+  [24, 4], // strong: four pages for the next sixteen
+  [Infinity, 1], // tail: one page, which is still a real page
+];
+
+/** Pages of listings a hub may earn: 8 for the head, 4 for strong, 1 for the tail. */
+export function hubDepthTier(rank = 0) {
+  const index = Math.max(0, Number(rank) - 1) || 0;
+  return TIER_PAGES.find(([limit]) => index < limit)[1];
+}
+
+/**
+ * Rank topics for depth: reported count first, then snapshot mentions, then name.
+ * Returns a new array with `rank` (1-based) and `depthPages` attached.
+ */
+export function rankTopicsForDepth(topics = [], snapshot = []) {
+  const mentions = new Map();
+  for (const v of snapshot) {
+    const haystack = `${v?.keywords || ""} ${v?.title || ""}`.toLowerCase();
+    for (const t of topics) {
+      const key = String(t?.name || "").toLowerCase();
+      if (!key) continue;
+      if (haystack.includes(key)) mentions.set(key, (mentions.get(key) || 0) + 1);
+    }
+  }
+  const scored = topics.map((t) => {
+    const key = String(t.name || "").toLowerCase();
+    return { topic: t, score: Number(t.count) || 0, mentions: mentions.get(key) || 0 };
+  });
+  scored.sort((a, b) =>
+    (b.score - a.score)
+    || (b.mentions - a.mentions)
+    || String(a.topic.name).localeCompare(String(b.topic.name)));
+
+  return scored.map(({ topic }, i) => ({
+    ...topic,
+    rank: i + 1,
+    depthPages: hubDepthTier(i + 1),
+  }));
+}
+
 /** Group a topic list by first letter, for the /category/ index. */
 export function groupTopicsByLetter(topics = []) {
   const sorted = [...topics].sort((a, b) => String(a.name).localeCompare(String(b.name)));
@@ -198,6 +255,36 @@ export const snapshotPerformers = (SNAPSHOT.performers || [])
   .filter((p) => p && p.name)
   .filter((p) => (p.thumb ? true : !p.checkedAt || Date.now() - p.checkedAt < PERFORMER_MISS_TTL))
   .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 }));
+
+// Performer profiles baked at build time (scripts/fetch-content.mjs). Each one
+// ships a handful of matched listings and their topics, so a profile renders
+// with real content before any live request and keeps working if the API does
+// not answer. Only the top of the directory is baked; every other profile is
+// assembled live from the same matching rules.
+export const snapshotProfiles = (SNAPSHOT.performerProfiles || [])
+  .filter((p) => p && p.name && Array.isArray(p.listings))
+  .map((p) => ({
+    id: p.id ?? null,
+    name: String(p.name),
+    slug: String(p.slug || String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")),
+    gender: p.gender || "",
+    videos: Number(p.videos) || 0,
+    photos: Number(p.photos) || 0,
+    url: p.url || "",
+    topics: Array.isArray(p.topics) ? p.topics.filter((t) => t && t.name) : [],
+    listings: p.listings
+      .filter((v) => v && typeof v.id === "string" && /^[A-Za-z0-9]{11}$/.test(v.id))
+      .map((v) => ({
+        id: v.id,
+        title: v.title || "Untitled listing",
+        views: Number(v.views) || 0,
+        rate: v.rate || "",
+        length_min: v.length_min || "",
+        added: v.added || "",
+        default_thumb: v.thumb ? { src: v.thumb } : undefined,
+      })),
+  }))
+  .filter((p) => p.listings.length > 0);
 
 // Shown when the directory cannot be reached at all, so the page still has
 // topics to browse instead of an empty grid. No performer names are invented.

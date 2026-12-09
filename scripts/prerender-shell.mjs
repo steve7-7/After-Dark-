@@ -12,7 +12,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers,
+  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, snapshotProfiles,
   FALLBACK_CATEGORIES, formatCount,
 } from "../src/content.js";
 import { SORTS } from "../src/sorts.js";
@@ -22,7 +22,8 @@ const SORT_LINKS = SORTS.filter(([value]) => value !== "latest");
 import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DIST = path.join(ROOT, "dist");
+// Overridable so the prerenderer can be exercised against a fixture build.
+const DIST = process.env.AFTERDARK_DIST || path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
 
 const esc = (s = "") =>
@@ -139,9 +140,11 @@ export function topicSidebarMarkup(topics) {
 }
 
 export function topicLinksMarkup(topics) {
+  // Carry the same class the app renders: the prerendered row and the hydrated
+  // one are the same control, so they must be the same chip.
   return topics.map((t) => (t.slug
-    ? `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
-    : `<a href="/?q=${encodeURIComponent(t.name)}">${esc(t.name)}</a>`)).join("\n        ");
+    ? `<a class="category-chip" href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
+    : `<a class="category-chip" href="/?q=${encodeURIComponent(t.name)}">${esc(t.name)}</a>`)).join("\n        ");
 }
 
 function editorialMarkup() {
@@ -270,8 +273,8 @@ export function performerGridMarkup(performers) {
       ${p.thumb
         ? `<img class="perf-img" src="${esc(p.thumb)}" alt="" loading="lazy" decoding="async">`
         : `<span class="perf-img perf-initials" style="background:linear-gradient(135deg,hsl(${hueOf(p.name)} 45% 32%),hsl(${(hueOf(p.name) + 40) % 360} 40% 20%))">${esc(initialsOf(p.name))}</span>`}
-      <a href="${esc(p.url || `https://www.eporner.com/pornstar/${encodeURIComponent(p.name)}/`)}" rel="noreferrer nofollow">${esc(p.name)}</a>
-      ${p.videos ? `<small>${compact(p.videos)} listings</small>` : ""}
+      <a href="/performers/${esc(String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/">${esc(p.name)}</a>
+      ${p.videos ? `<small>${compact(p.videos)} listings · videos and photos</small>` : `<small>videos and photos</small>`}
     </li>`).join("\n      ");
 }
 
@@ -311,7 +314,8 @@ async function writePerformersPage(performers) {
   const known = performers.length;
   const copy = [
     "The performer directory is read from the provider's public index, ordered by popularity. It is a name list: the endpoint publishes no profile photos, so the pictures shown on this site are thumbnails taken from listings the provider ties to that performer, and a card falls back to an initials tile when nothing resolves.",
-    "Each card links to the performer's own page at the source, where their full filmography lives. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
+    "Each card opens that performer's profile on this site, with their listings and pictures, and the source page stays one clearly labelled tap away. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
+    "Profiles for the top of the directory are baked into this build, so they carry their listings before any request is made. Every other profile is assembled the same way, live, from the listings the provider ties to that performer.",
   ];
   const html = shell({
     title: "Performers — browse the adult performer directory — AfterDark",
@@ -346,7 +350,7 @@ ${known
           "@type": "ListItem",
           position: i + 1,
           name: p.name,
-          url: p.url || `${BASE}/performers`,
+          url: `${BASE}/performers/${String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}/`,
         })),
       },
     } : {}),
@@ -356,6 +360,93 @@ ${known
   await mkdir(path.join(DIST, "performers"), { recursive: true });
   await writeFile(path.join(DIST, "performers", "index.html"), html);
   return known;
+}
+
+// Static twin of a performer profile (/performers/<slug>/).
+//
+// The React page is the real interface; this document exists so the profile is
+// readable (and indexable) before JavaScript runs, and so a crawler sees the
+// videos, the pictures and the copy. Its markup mirrors what the app renders
+// once hydrated: the same listings, the same thumbnails from the same provider
+// URLs, the same explanation of what the pictures are.
+function profileListingCard(v) {
+  return `<a class="card" href="/watch/${esc(v.id)}/">
+  ${v.default_thumb?.src ? `<img src="${esc(v.default_thumb.src)}" alt="" loading="lazy">` : ""}
+  <div class="body"><h2>${esc(v.title)}</h2>
+  <small>${compact(v.views)} views${v.length_min ? ` · <span class="pill">${esc(v.length_min)}</span>` : ""}</small></div>
+</a>`;
+}
+
+async function writePerformerProfilePages(profiles) {
+  let written = 0;
+  for (const p of profiles) {
+    const canonical = `${BASE}/performers/${p.slug}/`;
+    const listings = Array.isArray(p.listings) ? p.listings : [];
+    const photos = listings.map((v) => v.default_thumb?.src).filter(Boolean);
+    const topics = Array.isArray(p.topics) ? p.topics : [];
+    const facts = [
+      p.gender ? `${p.gender === "male" ? "Male" : "Female"} performer` : "",
+      p.videos ? `${compact(p.videos)} listings` : "",
+      p.photos ? `${compact(p.photos)} photo sets` : "",
+    ].filter(Boolean);
+    const title = `${p.name} — videos and photos — AfterDark`;
+    const description = `${p.name}: ${listings.length} listings and ${photos.length} pictures on AfterDark, with every listing playing on this site. ${facts.join(", ")}. Adults only, 18+.`.slice(0, 190);
+
+    const html = shell({
+      title, description, canonical,
+      image: photos[0],
+      body: `<main class="wrap">
+<p><a href="/performers">← All performers</a></p>
+<span class="eyebrow">Performer profile</span>
+<h1>${esc(p.name)}</h1>
+<div class="meta-row">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</div>
+<div class="notice">18+ adults only. Names, counts and thumbnails are third-party metadata. Pictures are listing thumbnails and frames sampled from those listings, not official profile albums. <a href="/report.html">Report content</a> · <a href="/performers">Back to the directory</a></div>
+${
+  photos.length
+    ? `<h2 style="font-size:16px;margin:22px 0 4px">Photos</h2>
+<p class="sub">${photos.length} picture${photos.length === 1 ? "" : "s"} from ${p.name}'s listings. The live page opens them in a full-screen gallery; this static page shows the same thumbnails.</p>
+<ul class="perf-grid">${photos.slice(0, 12).map((src) => `<li class="perf-card"><img class="perf-img" src="${esc(src)}" alt="" loading="lazy" decoding="async"></li>`).join("\n")}</ul>`
+    : `<p class="sub">No listing thumbnails were available for this performer when the page was built.</p>`
+}
+<h2 style="font-size:16px;margin:26px 0 4px">Videos</h2>
+<p class="sub">Every listing below opens on AfterDark, where it plays in this site's player rather than sending you away.</p>
+<div class="grid">${listings.map(profileListingCard).join("\n") || "<p class=\"sub\">No listings matched this performer at build time.</p>"}</div>
+${
+  topics.length
+    ? `<h2 style="font-size:16px;margin:26px 0 4px">Recurring topics</h2>
+<div class="kw">${topics.map((t) => `<a href="/browse/${esc(String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/">${esc(t.name)}</a>`).join("")}</div>`
+    : ""
+}
+<p class="sub" style="margin-top:24px">Listings are matched to ${esc(p.name)} by the provider's own tags — the listing's performer list names them exactly, or its title does. That is stricter than a keyword search, which is why the page can be shorter than the search total. ${p.url ? `The performer's <a href="${esc(p.url)}" rel="noreferrer nofollow">page at the source</a> is the one hand-off on this page.` : ""}</p>
+<script type="application/ld+json">${ld({
+      "@context": "https://schema.org",
+      "@graph": [
+        {
+          "@type": "ProfilePage",
+          url: canonical,
+          name: title,
+          description,
+          about: { "@type": "Person", name: p.name },
+          isPartOf: { "@type": "WebSite", name: SITE.name, url: `${BASE}/` },
+        },
+        {
+          "@type": "ItemList",
+          name: `${p.name} listings`,
+          numberOfItems: listings.length,
+          itemListElement: listings.map((v, i) => ({
+            "@type": "ListItem", position: i + 1, url: `${BASE}/watch/${v.id}/`, name: v.title,
+          })),
+        },
+      ],
+    })}</script>
+</main>`,
+    });
+    const dir = path.join(DIST, "performers", p.slug);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "index.html"), html);
+    written += 1;
+  }
+  return written;
 }
 
 async function main() {
@@ -404,6 +495,9 @@ async function main() {
 
   const performerCount = await writePerformersPage(snapshotPerformers);
   console.log(`prerender: /performers written with ${performerCount} performers`);
+
+  const profileCount = await writePerformerProfilePages(snapshotProfiles);
+  console.log(`prerender: ${profileCount} performer profile pages written`);
 
   // robots.txt is owned by generate-seo.mjs (which runs first); only report on
   // it here so the crawl directives cannot be clobbered by a later step.
