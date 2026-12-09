@@ -199,6 +199,36 @@ export const snapshotPerformers = (SNAPSHOT.performers || [])
   .filter((p) => (p.thumb ? true : !p.checkedAt || Date.now() - p.checkedAt < PERFORMER_MISS_TTL))
   .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 }));
 
+// Performer profiles baked at build time (scripts/fetch-content.mjs). Each one
+// ships a handful of matched listings and their topics, so a profile renders
+// with real content before any live request and keeps working if the API does
+// not answer. Only the top of the directory is baked; every other profile is
+// assembled live from the same matching rules.
+export const snapshotProfiles = (SNAPSHOT.performerProfiles || [])
+  .filter((p) => p && p.name && Array.isArray(p.listings))
+  .map((p) => ({
+    id: p.id ?? null,
+    name: String(p.name),
+    slug: String(p.slug || String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")),
+    gender: p.gender || "",
+    videos: Number(p.videos) || 0,
+    photos: Number(p.photos) || 0,
+    url: p.url || "",
+    topics: Array.isArray(p.topics) ? p.topics.filter((t) => t && t.name) : [],
+    listings: p.listings
+      .filter((v) => v && typeof v.id === "string" && /^[A-Za-z0-9]{11}$/.test(v.id))
+      .map((v) => ({
+        id: v.id,
+        title: v.title || "Untitled listing",
+        views: Number(v.views) || 0,
+        rate: v.rate || "",
+        length_min: v.length_min || "",
+        added: v.added || "",
+        default_thumb: v.thumb ? { src: v.thumb } : undefined,
+      })),
+  }))
+  .filter((p) => p.listings.length > 0);
+
 // Shown when the directory cannot be reached at all, so the page still has
 // topics to browse instead of an empty grid. No performer names are invented.
 export const PERFORMER_TOPIC_HINTS = ["Popular performers", "New performers", "Top rated", "Most videos"];

@@ -8,16 +8,22 @@ import { searchVideos, getCategories, getVideoById, getPerformers } from "./api"
 import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
-import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf } from "./performers";
+import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
+import VideoCard from "./VideoCard";
+import PerformerProfile from "./PerformerProfile";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
 // /browse and /browse/<slug>/ are dense catalogue views over the search endpoint.
 const SPA_PATH = /^\/watch\/[A-Za-z0-9]{11}\/?$/;
 const BROWSE_PATH = /^\/browse(?:\/[a-z0-9-]+)?\/?$/;
+// A performer profile is /performers/<normalised-name>/. The directory itself
+// keeps its own route, so the two never collide.
+const PERFORMER_PROFILE_PATH = /^\/performers\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
 function isSpaPath(pathname) {
   return pathname === "/" || pathname === "/performers" || pathname === "/saved"
-    || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname);
+    || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname)
+    || PERFORMER_PROFILE_PATH.test(pathname);
 }
 function routeFromPath() {
   const path = window.location.pathname || "/";
@@ -25,6 +31,8 @@ function routeFromPath() {
   if (detail) return { page: "video", id: detail[1] };
   const browse = path.match(/^\/browse(?:\/([a-z0-9-]+))?\/?$/);
   if (browse) return { page: "browse", topic: browse[1] || "" };
+  const profile = path.match(PERFORMER_PROFILE_PATH);
+  if (profile) return { page: "performer", slug: profile[1] };
   if (path.startsWith("/performers")) return { page: "performers" };
   if (path.startsWith("/saved")) return { page: "saved" };
   return { page: "home" };
@@ -34,6 +42,11 @@ function legacyHashTarget() {
   const hash = window.location.hash || "";
   const detail = hash.match(/^#\/video\/([A-Za-z0-9]{11})/);
   if (detail) return `/watch/${detail[1]}/`;
+  if (hash.startsWith("#/performers/")) {
+    const slug = hash.slice("#/performers/".length).replace(/[^a-z0-9-]/gi, "").toLowerCase();
+    if (slug) return `/performers/${slug}/`;
+    return "/performers";
+  }
   if (hash.startsWith("#/performers")) return "/performers";
   if (hash.startsWith("#/browse")) return "/browse";
   if (hash.startsWith("#/saved")) return "/saved";
@@ -53,24 +66,6 @@ function AgeGate({ onAccept }) {
     <p className="gate-note"><ShieldCheck size={14}/> Age confirmation is a basic front-end gate, not legally sufficient age verification.</p>
     <p className="gate-context">The catalogue behind this notice is already loaded — confirming unlocks search, saved listings and the player.</p>
   </div></div>;
-}
-
-function VideoCard({ video, saved, onToggleSave }) {
-  const thumb = video.default_thumb?.src;
-  const [thumbFailed,setThumbFailed]=useState(false);
-  return <article className="video-card">
-    <a className="video-open" href={`/watch/${video.id}/`} aria-label={`Open details for ${video.title}`}>
-      <div className="thumb-wrap">
-        {thumb && !thumbFailed ? <img src={thumb} alt="" loading="lazy" decoding="async" onError={()=>setThumbFailed(true)}/> : <div className="thumb-placeholder"><Play/></div>}
-        {video.quality?.hd&&<span className="quality-badge">{Number(video.quality.fps)>=60?"HD · 60 FPS":"HD"}</span>}
-        <span className="duration">{video.length_min || "—"}</span><span className="play-overlay"><Play fill="currentColor" size={25}/></span>
-      </div>
-      <div className="video-info"><h3 title={video.title}>{video.title}</h3>
-        <div className="video-meta"><span><Eye size={13}/> {compact(video.views)} views</span><span><Star size={13}/> {video.rate || "—"}</span></div>
-      </div>
-    </a>
-    <button className={`save-btn ${saved ? "is-saved" : ""}`} onClick={() => onToggleSave(video)} aria-label={saved ? `Remove ${video.title} from saved listings` : `Save ${video.title}`}><Heart size={15} fill={saved ? "currentColor" : "none"}/></button>
-  </article>;
 }
 
 function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, savedCount }) {
@@ -306,7 +301,7 @@ function VideoDetail({ id, savedIds, toggleSave }) {
           {video.keywords && <div className="keyword-list">{video.keywords.split(",").map(k=><a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k.trim())}`}>{k.trim()}</a>)}</div>}
         </section>
         {video.categories?.length>0 && <section className="detail-panel"><h3>Appears in</h3><div className="category-row">{video.categories.map(c=><a className="category-chip" key={c.id} href={c.slug?`/category/${encodeURIComponent(c.slug)}/`:`/?q=${encodeURIComponent(c.name)}`}>{c.name}</a>)}</div></section>}
-        {video.pornstars?.length>0 && <section className="detail-panel"><h3>Performers</h3><div className="performer-tags">{video.pornstars.map(p=><span key={p.id}>{p.name}</span>)}</div></section>}
+        {video.pornstars?.length>0 && <section className="detail-panel"><h3>Performers</h3><div className="performer-tags">{video.pornstars.map(p=><a key={p.id||p.name} href={performerPath(p.name)} title={`Open ${p.name}'s profile on this site`}>{p.name}</a>)}</div></section>}
       </div>
       <aside className="detail-sidebar"><div className="side-note"><ShieldCheck/><h3>Browse responsibly</h3><p>Only access lawful material involving consenting adults. Use the provider's reporting and removal processes for policy violations.</p></div><a className="external-link" href={video.url} target="_blank" rel="noreferrer">Open source page <ExternalLink size={14}/></a></aside>
     </div>
@@ -343,19 +338,24 @@ function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
     return ()=>{active=false;};
   },[performer.id,performer.name,knownThumb,performer.thumb,snapshot?.miss,snapshot?.checkedAt]);
   const showImage=thumb&&!failed;
-  return <a className={`performer-card ${showImage?"has-photo":"no-photo"}`} href={performer.url} target="_blank" rel="noreferrer">
-    <span className="performer-photo" style={showImage?undefined:{background:`linear-gradient(135deg,hsl(${hue} 45% 32%),hsl(${(hue+40)%360} 40% 20%))`}}>
-      {showImage
-        ? <img src={thumb} alt={`${performer.name} — thumbnail from a listing`} loading="lazy" decoding="async" onError={()=>setFailed(true)}/>
-        : <span className="performer-initials" aria-hidden="true">{initialsOf(performer.name)}</span>}
-    </span>
-    <span className="performer-body">
-      <strong>{performer.name}</strong>
-      {performer.gender&&<small className="performer-gender">{performer.gender==="male"?"Male performer":"Female performer"}</small>}
-      <small>{compact(performer.videos)} listings · {compact(performer.photos)} photos</small>
-    </span>
-    <ExternalLink size={13} className="performer-link-icon"/>
-  </a>;
+  // The card opens the profile on this site, not the source page. The exit is
+  // kept as its own explicit link so a reader is never sent away by a mis-tap.
+  return <article className={`performer-card ${showImage?"has-photo":"no-photo"}`}>
+    <a className="performer-open" href={performerPath(performer.name)} onClick={()=>rememberPerformerRecord(performer)}>
+      <span className="performer-photo" style={showImage?undefined:{background:`linear-gradient(135deg,hsl(${hue} 45% 32%),hsl(${(hue+40)%360} 40% 20%))`}}>
+        {showImage
+          ? <img src={thumb} alt={`${performer.name} — thumbnail from a listing`} loading="lazy" decoding="async" onError={()=>setFailed(true)}/>
+          : <span className="performer-initials" aria-hidden="true">{initialsOf(performer.name)}</span>}
+      </span>
+      <span className="performer-body">
+        <strong>{performer.name}</strong>
+        {performer.gender&&<small className="performer-gender">{performer.gender==="male"?"Male performer":"Female performer"}</small>}
+        <small>{compact(performer.videos)} listings · {compact(performer.photos)} photos</small>
+        <small className="performer-card-cta">Videos and photos →</small>
+      </span>
+    </a>
+    {performer.url&&<a className="performer-link-icon" href={performer.url} target="_blank" rel="noreferrer nofollow" title="Open this performer's page at the source (leaves AfterDark)" aria-label={`Open ${performer.name} at the source (leaves AfterDark)`}><ExternalLink size={13}/></a>}
+  </article>;
 }
 
 function PerformersPage() {
@@ -624,6 +624,7 @@ export default function App() {
     {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performers"&&<PerformersPage/>}
+    {route.page==="performer"&&<PerformerProfile key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="browse"&&<BrowsePage key={route.topic} initialTopic={route.topic} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="home"&&<div className="home-layout">

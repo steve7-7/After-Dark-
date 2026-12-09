@@ -11,7 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
-  isExcludedTopic, filterSafeTopics, topicCopy, formatCount,
+  isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotProfiles,
 } from "../src/content.js";
 import { shell } from "./lib/page-shell.mjs";
 
@@ -449,6 +449,15 @@ ${sections}
       priority: "0.7",
       freq: "weekly",
       image: (byCategory.get(g.slug) || [])[0]?.default_thumb?.src,
+    })),
+    // Performer profiles baked into this build. The live app serves any profile,
+    // but only these have a static document with real content, so only these are
+    // advertised here (a sitemap must not list JS-only shells).
+    ...snapshotProfiles.map((p) => ({
+      loc: `${BASE}/performers/${p.slug}/`,
+      priority: "0.6",
+      freq: "weekly",
+      image: p.listings[0]?.default_thumb?.src,
     })),
     // Continuation pages. Only listed when they hold real listings, and they
     // reuse the hub's lastmod because they are rebuilt from the same fetch.

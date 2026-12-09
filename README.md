@@ -8,6 +8,8 @@ Responsive React + Vite front end using the supplied Eporner API v2 OpenAPI desc
 - Listing detail route (`#/video/{11-character-id}`) using `GET /video/id/`
 - Embedded player using the API's `embed` URL
 - Performer directory using `GET /pornstars/`
+- Performer profiles at `/performers/<name>/`: the performer's videos play in the
+  in-app watch page and their pictures open in a gallery without leaving the site
 - Save/unsave listings with browser-local storage
 - Responsive dark layout, loading and error states
 
@@ -39,11 +41,26 @@ Why this matters:
   page without running JavaScript — crawlers, ad-network reviewers, link
   previews — sees a complete page. React mounts over the same node and keeps the
   text mounted (`EditorialSections`), so nothing disappears after hydration.
+- **Photo galleries are built from listings.** The API publishes no performer
+  photo albums, so `src/photos.js` assembles a gallery from what it does publish:
+  each listing's `default_thumb`, plus the frames sampled from the lead listings
+  by `GET /video/id/` (`thumbs`). Images are display-only — loaded from the
+  publisher's own CDN, never copied, proxied or rehosted — and deduplicated by
+  URL, so the same thumbnail used for a card is not repeated per listing.
 - **The catalogue degrades gracefully.** If the live API request fails, the app
   renders the build-time snapshot from `src/snapshot.js` (or an explanatory empty
   state) instead of an empty grid.
 - **The age gate is an overlay, not a blank screen.** The page renders behind a
   dismissible 18+ notice; no catalogue request is made until it is accepted.
+- **Performer profiles.** `/performers/<slug>/` (slug = the normalised name) is
+  the one place a visitor can see a performer's listings *and* pictures without
+  leaving the site. A listing is shown only when the provider ties it to that
+  performer — an exact name in the row's `pornstars` list, or the name in the
+  title (`matchesPerformer` in `src/performer-profile.js`) — so a page can be
+  shorter than the search total, and it never shows someone else's listings to
+  fill a grid. Directory counts (listings, photo sets, stated gender) come from
+  `/pornstars/`, read from the cached record when a card was clicked, otherwise
+  by walking the directory's most-popular pages for an exact name match.
 - **Performer pictures.** The `/pornstars/` endpoint returns only id, name,
   url, gender, videos and photos — there is no image field. `src/performers.js`
   therefore derives a picture from a listing thumbnail the provider ties to that
@@ -54,7 +71,8 @@ Why this matters:
 - **Indexable pages beyond the homepage.** `/performers` is prerendered with
   directory copy and a performer grid (thumbnails where resolved, initials
   tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
-  sitemap alongside every `/category/<slug>/` and `/watch/<id>/` URL. Pass
+  sitemap alongside every `/category/<slug>/`, `/performers/<slug>/` and
+  `/watch/<id>/` URL. Pass
   `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
@@ -72,6 +90,11 @@ pages and category hubs, which are built from the snapshot rather than skipped.
 - `GET /video/id/`
 - `GET /pornstars/`
 
+Nothing new is called for profiles: they use `GET /pornstars/` (directory record),
+`GET /video/search/` (listings for the name) and `GET /video/id/` (sampled frames
+for the gallery), all through `src/api.js` with the same validation as the rest of
+the app. The prototype proxy in `api/catalogue.js` needs no new action.
+
 The API documentation states that requests are keyless GET requests. Browser calls may still fail if the provider's CORS policy blocks your domain. If that happens, route requests through a server-side proxy such as a Vercel Function; do not expose private server credentials in browser code.
 
 ## Before public launch
@@ -79,3 +102,4 @@ The API documentation states that requests are keyless GET requests. Browser cal
 - Review the provider's API terms, content licensing, privacy obligations, takedown/reporting process, hosting policies and payment-provider rules.
 - Only link to lawful content involving consenting adults. Never host, link to, or promote underage, non-consensual, exploitative or otherwise illegal material.
 - The saved-listings feature stores metadata in the current browser's local storage; it is not a cross-device account feature.
+- Profiles show only metadata the provider publishes (name, stated gender, counts, listings, listing thumbnails). They carry no biographies or personal details, and the single hand-off to the source page is labelled as an exit.

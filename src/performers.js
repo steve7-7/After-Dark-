@@ -42,6 +42,16 @@ function writeStorage() {
 
 const norm = (s = "") => String(s).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+/**
+ * Drop the in-memory mirrors of the session cache. The app never needs this (the
+ * store is the source of truth and only survives one tab), but tests run many
+ * scenarios in one module instance and must start from empty.
+ */
+export function resetPerformerCaches() {
+  MEMORY.clear();
+  storage = null;
+}
+
 /** Extract the largest usable thumbnail URL from a video row. */
 export function thumbOf(video) {
   if (!video) return "";
@@ -63,6 +73,78 @@ export function imageFromVideoRow(video, name) {
     && video.pornstars.some((p) => norm(p?.name || p) === wanted || norm(p?.name || p).includes(wanted));
   if (!inTitle && !tagged) return "";
   return thumbOf(video);
+}
+
+/**
+ * Stable profile key for a performer. Names are the only identifier the video
+ * rows carry (a video's `pornstars` list gives names, not ids), and the
+ * directory ids are numeric and not exposed anywhere else, so the profile URL
+ * is keyed by the normalised name.
+ *
+ * @param {string} name
+ * @returns {string} `ada-stone`, or "" when nothing usable is left
+ */
+export function performerSlug(name = "") {
+  return norm(name).replace(/\s+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+}
+
+/** Human-readable name from a profile slug (`ada-stone` -> `ada stone`). */
+export function nameFromSlug(slug = "") {
+  return String(slug)
+    .split("-")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+/** Canonical in-site profile URL for a performer name. */
+export function performerPath(name = "") {
+  const slug = performerSlug(name);
+  return slug ? `/performers/${slug}/` : "/performers";
+}
+
+/** The performer's page on the source site — only ever shown as an explicit exit. */
+export function sourcePerformerUrl(performer = {}) {
+  if (performer?.url) return String(performer.url);
+  const name = String(performer?.name || "").trim();
+  return name ? `https://www.eporner.com/pornstar/${encodeURIComponent(name)}/` : "";
+}
+
+/** Read a cached performer record (name, gender, videos, photos, url). */
+export function readPerformerRecord(name = "") {
+  const key = norm(name);
+  if (!key) return null;
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const store = raw ? JSON.parse(raw) || {} : {};
+    const record = store[key]?.performer;
+    return record && record.name ? record : null;
+  } catch { return null; }
+}
+
+/** Remember a performer record so a profile opened from a card has real metadata. */
+export function rememberPerformerRecord(performer = {}) {
+  const name = String(performer?.name || "").trim();
+  const key = norm(name);
+  if (!key) return;
+  try {
+    const store = readStorage();
+    store[key] = {
+      ...(store[key] || {}),
+      url: store[key]?.url || "",
+      at: store[key]?.at || Date.now(),
+      attemptAt: store[key]?.attemptAt || Date.now(),
+      performer: {
+        id: performer.id ?? null,
+        name,
+        gender: performer.gender || "",
+        videos: Number(performer.videos) || 0,
+        photos: Number(performer.photos) || 0,
+        url: performer.url || "",
+      },
+    };
+    writeStorage();
+  } catch { /* storage blocked: profile still works from the API */ }
 }
 
 /** Initials tile used when no picture can be resolved. */
