@@ -110,25 +110,27 @@ describe("hub pagination", () => {
     expect(p2).toContain('aria-current="page">2');
   });
 
-  it("stops at the per-hub page cap even when more listings exist", async () => {
-    // The fixture always reports 500 more listings, so only the cap ends this.
-    const last = await read(dist, "category/amateur/page/10/index.html");
-    expect(last).toContain("Page 10");
-    await expect(read(dist, "category/amateur/page/11/index.html")).rejects.toThrow();
+  it("stops at the depth this hub earned, even when more listings exist", async () => {
+    // The fixture always reports 500 more listings, so only the per-hub depth
+    // ends this. One category is the head of the ranked list, so it earns the
+    // deepest tier.
+    const last = await read(dist, "category/amateur/page/8/index.html");
+    expect(last).toContain("Page 8");
+    await expect(read(dist, "category/amateur/page/9/index.html")).rejects.toThrow();
   });
 
   it("lists every page that holds listings in the sitemap, and page 1 once", async () => {
     const sitemap = await read(dist, "sitemap.xml");
     expect(sitemap).toContain("/category/amateur/page/2/");
-    expect(sitemap).toContain("/category/amateur/page/10/");
-    expect(sitemap).not.toContain("/category/amateur/page/11/");
+    expect(sitemap).toContain("/category/amateur/page/8/");
+    expect(sitemap).not.toContain("/category/amateur/page/9/");
     expect(sitemap.match(/<loc>https:\/\/afterdark\.hyper\.co\.ke\/category\/amateur\/<\/loc>/g)).toHaveLength(1);
   });
 
   it("gives continuation pages their own prose instead of repeating page 1", async () => {
     const p1 = await read(dist, "category/amateur/index.html");
     const p2 = await read(dist, "category/amateur/page/2/index.html");
-    expect(p2).toContain("This is page 2 of 10");
+    expect(p2).toContain("This is page 2 of 8");
     expect(p1).not.toContain("This is page 1 of");
     expect(p2).toContain("500 listings for this topic");
   });
@@ -143,12 +145,16 @@ describe("listing-request budget", () => {
 
   it("gives every hub its first page before any hub gets a second", async () => {
     const { dist, stdout } = await generate({ budget: 9, cats: CATS });
-    // 6 hubs: 6 requests for page 1, 3 left for page 2.
-    expect(stdout).toContain('"1":3');
-    expect(stdout).toContain('"2":3');
-    const pages = (slug) => read(dist, `category/${slug}/page/2/index.html`);
-    await expect(pages("amateur")).resolves.toContain("Page 2");
-    await expect(pages("bbw")).rejects.toThrow();
+    // 6 hubs: 6 requests for page 1, so every hub has a real page...
+    const pageOne = await Promise.all(["amateur", "anal", "asian", "bbw", "babe", "bikini"]
+      .map((slug) => read(dist, `category/${slug}/index.html`)));
+    expect(pageOne.every((html) => html.includes("listings"))).toBe(true);
+    expect(pageOne.every((html) => !html.includes('content="noindex,follow"'))).toBe(true);
+    // ...and the 3 left over deepen the head of the ranked list instead of
+    // being spread one page each across it.
+    await expect(read(dist, "category/amateur/page/2/index.html")).resolves.toContain("Page 2");
+    await expect(read(dist, "category/amateur/page/4/index.html")).resolves.toContain("Page 4");
+    await expect(read(dist, "category/bikini/page/2/index.html")).rejects.toThrow();
     // the cut-off is reported, not silent
     expect(stdout).toContain("request budget of 9 reached");
   });

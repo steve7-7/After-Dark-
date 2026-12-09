@@ -116,14 +116,14 @@ body:has(.gate){overflow:hidden}
 .sidebar-list li{position:relative;display:flex;align-items:center;gap:2px;border-radius:7px}
 .sidebar-list button,.sidebar-list a{display:flex;align-items:center;gap:8px;width:100%;text-align:left;background:none;border:0;border-radius:7px;padding:6px 8px;color:#c3bdc8;font-size:11.5px;line-height:1.4;transition:background .13s,color .13s,padding-left .13s;position:relative}
 .sidebar-list button:hover,.sidebar-list a:hover{background:#211e27;color:#fff}
-.sidebar-list button:hover{padding-left:11px}
-.sidebar-list button:hover::before,.sidebar-list button.is-active::before,.sidebar-list a.is-active::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:#e94c75}
-.sidebar-list button.is-active{background:linear-gradient(90deg,#2f1d27,#231a21 70%);color:#fff;font-weight:600}
+.sidebar-list :is(button,a):hover{padding-left:11px}
+.sidebar-list :is(button,a):hover::before,.sidebar-list :is(button,a).is-active::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:2px;border-radius:2px;background:#e94c75}
+.sidebar-list :is(button,a).is-active{background:linear-gradient(90deg,#2f1d27,#231a21 70%);color:#fff;font-weight:600}
 .sidebar-list button span,.sidebar-list a span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sidebar-topic-name{letter-spacing:-.01em}
 .sidebar-list small{font-size:9.5px;color:#7d7785;font-variant-numeric:tabular-nums;background:#1e1b24;border-radius:999px;padding:1px 6px;transition:background .13s,color .13s}
-.sidebar-list button:hover small{background:#2e2836;color:#c9c3d0}
-.sidebar-list button.is-active small{background:#3d2330;color:#f4a0b7}
+.sidebar-list :is(button,a):hover small{background:#2e2836;color:#c9c3d0}
+.sidebar-list :is(button,a).is-active small{background:#3d2330;color:#f4a0b7}
 
 /* hover jump-to-hub arrow */
 .sidebar-jump{position:absolute!important;right:2px;top:50%;transform:translateY(-50%);width:20px!important;height:20px;justify-content:center;opacity:0;color:#f4a0b7!important;background:#2a1c25!important;border:1px solid #4a2f3c!important;border-radius:5px;transition:opacity .13s}
@@ -322,3 +322,20 @@ a.performer-link-icon:hover{background:#f16a8b;color:#1a1014}
 }
 .profile-stale{margin:16px 0 0;padding:12px 14px;border:1px solid #4a3a2c;border-radius:9px;background:#221a15;color:#e7d3bd;font-size:11px;line-height:1.7}
 .profile-stale button{margin-left:8px;border:0;background:transparent;color:#f4a0b7;text-decoration:underline;font:inherit;padding:0}
+
+/* Topic page (/category/<slug>/ in the app) ------------------------------- */
+.topic-page{max-width:1320px;margin:0 auto;padding:30px 0 60px}
+.topic-head{border-bottom:1px solid var(--line);padding-bottom:18px;margin-bottom:6px}
+.topic-head h1{font:600 clamp(26px,3.6vw,38px)/1.15 'Space Grotesk';letter-spacing:-.03em;margin:8px 0 12px}
+.topic-facts{display:flex;flex-wrap:wrap;gap:8px;color:#8e8996;font-size:11px;margin-bottom:12px}
+.topic-lede{margin:0;max-width:820px;color:#cfc9d4;font-size:13px;line-height:1.8}
+.topic-controls{margin:18px 0 20px}
+.topic-controls .quiet-link-btn{padding:9px 13px;font-size:11px}
+.topic-about{margin-top:34px;padding:22px 24px;border:1px solid #34303a;background:#17161d;border-radius:11px;max-width:900px}
+.topic-about h2,.topic-more h2{font:600 15px 'Space Grotesk';margin:0 0 10px}
+.topic-about p{margin:0 0 10px;color:#b3adb9;font-size:12px;line-height:1.85}
+.topic-about p:last-child{margin-bottom:0}
+.topic-about a{color:#f28aa4;text-decoration:underline}
+.topic-more{margin-top:26px}
+.topic-more h2{font-size:14px}
+@media(max-width:760px){.topic-page{padding:20px 0 40px}.topic-about{padding:16px 18px}}

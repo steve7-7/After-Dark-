@@ -151,6 +151,63 @@ export const FALLBACK_CATEGORIES = [...new Set(TOPIC_KEYWORDS)]
   .map((name) => ({ id: `fallback-${slugify(name)}`, name, slug: slugify(name) }))
   .filter((c) => c.slug);
 
+// Topic depth.
+//
+// A deploy may spend only so many listing requests, and 108 hubs sharing them
+// equally is why every hub stayed one page deep. Depth is now bought where it
+// pays: a small head of topics gets a real archive, the long tail stays one
+// honest page. The tier is derived from a build-time signal rather than a hand
+// list — an explicit list of favourites would go stale, and inventing a ranking
+// nobody measured would be worse than a simple rule.
+//
+// Order of signals:
+//   1. the category's own listing count, when the provider reports one;
+//   2. failing that, how many snapshot listings actually mention the topic;
+//   3. failing both, alphabetical position (deterministic, so a build with no
+//      data still produces the same handful of head topics every time).
+
+const TIER_PAGES = [
+  [8, 8], // head: eight pages for the eight most substantial topics
+  [24, 4], // strong: four pages for the next sixteen
+  [Infinity, 1], // tail: one page, which is still a real page
+];
+
+/** Pages of listings a hub may earn: 8 for the head, 4 for strong, 1 for the tail. */
+export function hubDepthTier(rank = 0) {
+  const index = Math.max(0, Number(rank) - 1) || 0;
+  return TIER_PAGES.find(([limit]) => index < limit)[1];
+}
+
+/**
+ * Rank topics for depth: reported count first, then snapshot mentions, then name.
+ * Returns a new array with `rank` (1-based) and `depthPages` attached.
+ */
+export function rankTopicsForDepth(topics = [], snapshot = []) {
+  const mentions = new Map();
+  for (const v of snapshot) {
+    const haystack = `${v?.keywords || ""} ${v?.title || ""}`.toLowerCase();
+    for (const t of topics) {
+      const key = String(t?.name || "").toLowerCase();
+      if (!key) continue;
+      if (haystack.includes(key)) mentions.set(key, (mentions.get(key) || 0) + 1);
+    }
+  }
+  const scored = topics.map((t) => {
+    const key = String(t.name || "").toLowerCase();
+    return { topic: t, score: Number(t.count) || 0, mentions: mentions.get(key) || 0 };
+  });
+  scored.sort((a, b) =>
+    (b.score - a.score)
+    || (b.mentions - a.mentions)
+    || String(a.topic.name).localeCompare(String(b.topic.name)));
+
+  return scored.map(({ topic }, i) => ({
+    ...topic,
+    rank: i + 1,
+    depthPages: hubDepthTier(i + 1),
+  }));
+}
+
 /** Group a topic list by first letter, for the /category/ index. */
 export function groupTopicsByLetter(topics = []) {
   const sorted = [...topics].sort((a, b) => String(a.name).localeCompare(String(b.name)));

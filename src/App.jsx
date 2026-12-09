@@ -11,6 +11,7 @@ import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FA
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
 import VideoCard from "./VideoCard";
 import PerformerProfile from "./PerformerProfile";
+import TopicPage from "./TopicPage";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -20,10 +21,14 @@ const BROWSE_PATH = /^\/browse(?:\/[a-z0-9-]+)?\/?$/;
 // A performer profile is /performers/<normalised-name>/. The directory itself
 // keeps its own route, so the two never collide.
 const PERFORMER_PROFILE_PATH = /^\/performers\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
+// Topic pages live at the same URL as the build-time hub, so a crawler gets the
+// static document and a visitor gets the app. /category/ (the A-Z index) is
+// still a static page and is deliberately not matched here.
+const TOPIC_PATH = /^\/category\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
 function isSpaPath(pathname) {
   return pathname === "/" || pathname === "/performers" || pathname === "/saved"
     || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname)
-    || PERFORMER_PROFILE_PATH.test(pathname);
+    || PERFORMER_PROFILE_PATH.test(pathname) || TOPIC_PATH.test(pathname);
 }
 function routeFromPath() {
   const path = window.location.pathname || "/";
@@ -33,6 +38,8 @@ function routeFromPath() {
   if (browse) return { page: "browse", topic: browse[1] || "" };
   const profile = path.match(PERFORMER_PROFILE_PATH);
   if (profile) return { page: "performer", slug: profile[1] };
+  const topic = path.match(TOPIC_PATH);
+  if (topic) return { page: "topic", slug: topic[1] };
   if (path.startsWith("/performers")) return { page: "performers" };
   if (path.startsWith("/saved")) return { page: "saved" };
   return { page: "home" };
@@ -119,12 +126,14 @@ function TopicSidebar({ topics, counts, current, onPick, open, setOpen, producti
     const count=counts[String(t.name).toLowerCase()];
     const active=activeName && String(t.name).toLowerCase()===activeName;
     const slug=t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+    // The row is a link to the topic page, not a button that runs a search: a
+    // topic is a destination, and the URL has to be shareable.
     return <li key={t.id||t.slug||t.name}>
-      <button className={active?"is-active":""} onClick={()=>onPick(t.name)} aria-current={active?"true":undefined} title={count?`${formatCount(count)} listings at build time`:`Browse ${t.name}`}>
+      <a className={active?"is-active":""} href={`/category/${slug}/`} aria-current={active?"true":undefined} title={count?`${formatCount(count)} listings at build time`:`Open the ${t.name} topic page`}>
         <span className="sidebar-topic-name">{t.name}</span>
         {count?<small>{formatCount(count)}</small>:null}
-      </button>
-      <a className="sidebar-jump" href={`/browse/${slug}/`} title={`Browse all ${t.name} listings`} aria-label={`Browse all ${t.name} listings`} tabIndex={-1}><ArrowUpRight size={11}/></a>
+      </a>
+      <a className="sidebar-jump" href={`/browse/${slug}/`} title={`Search inside ${t.name}`} aria-label={`Search inside ${t.name}`} tabIndex={-1}><ArrowUpRight size={11}/></a>
     </li>;
   };
 
@@ -537,6 +546,15 @@ export default function App() {
         setMobileMenu(false);
         return;
       }
+      // ?page=N on a topic page is a real page of that topic: navigate in-app and
+      // let the topic component own the pager.
+      if (TOPIC_PATH.test(url.pathname) && url.searchParams.has("page")) {
+        e.preventDefault();
+        window.history.pushState({}, "", `${url.pathname}?page=${url.searchParams.get("page")}`);
+        window.scrollTo(0, 0);
+        setRoute(routeFromPath());
+        return;
+      }
       if (url.search || url.hash) return; // other query/fragment links: let the browser navigate
       if (!isSpaPath(url.pathname)) return; // static pages, legal pages, /category/*, external: normal navigation
       e.preventDefault();
@@ -624,6 +642,7 @@ export default function App() {
     {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performers"&&<PerformersPage/>}
+    {route.page==="topic"&&<TopicPage key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performer"&&<PerformerProfile key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="browse"&&<BrowsePage key={route.topic} initialTopic={route.topic} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
@@ -634,9 +653,12 @@ export default function App() {
         {categoriesError&&<div className="category-load-error" role="status">Live topic list unavailable — showing saved topic keywords. <button onClick={loadCategories}>Retry</button></div>}
         <div className="category-row" id="popular-topic-list">{visibleCategories.map(cat=>{
           const count=topicCounts[String(cat.name).toLowerCase()];
-          return <button key={cat.id} className={`category-chip ${categories.length?"":"muted-chip"}`} onClick={()=>browseCategory(cat.name)} title={count?`${formatCount(count)} ${String(cat.name).toLowerCase()} listings at build time`:`Browse ${cat.name}`}>
+          const slug=cat.slug || String(cat.name).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+          // Chips are links to the topic page, so they can be opened in a new tab,
+          // shared and crawled; the statically rendered homepage uses the same href.
+          return <a key={cat.id||slug} className={`category-chip ${categories.length?"":"muted-chip"}`} href={`/category/${slug}/`} title={count?`${formatCount(count)} ${String(cat.name).toLowerCase()} listings at build time`:`Open the ${cat.name} topic page`}>
             {cat.name}{count?<span className="chip-count">{formatCount(count)}</span>:null}
-          </button>;
+          </a>;
         })}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
       </section>
       {!loading&&videos.length>0&&<section className="browse-teaser" aria-labelledby="teaser-title">

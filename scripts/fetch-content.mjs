@@ -217,6 +217,11 @@ async function main() {
   const withThumbs = performers.filter((p) => p.thumb);
   if (!listings.length && !categories.length && !withThumbs.length) {
     console.warn("snapshot: nothing fetched; leaving src/snapshot.js untouched");
+    // A CI build can require a real snapshot: an empty one ships 108 empty hubs.
+    if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
+      console.error("snapshot: AFTERDARK_REQUIRE_SNAPSHOT=1 and the provider returned nothing — failing the build.");
+      process.exitCode = 1;
+    }
     return;
   }
 

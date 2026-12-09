@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
   isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotProfiles,
+  rankTopicsForDepth, hubDepthTier,
 } from "../src/content.js";
 import { shell } from "./lib/page-shell.mjs";
 
@@ -80,39 +81,59 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   let stopped = "";
   const full = new Set(); // hubs whose last slice was full, so a next page may exist
 
-  for (let page = 1; page <= HUB_MAX_PAGES; page += 1) {
-    const queue = page === 1
-      ? categories
-      : categories.filter((c) => full.has(c.slug));
-    if (queue.length === 0) break;
-
-    for (const cat of queue) {
-      if (spent >= HUB_MAX_REQUESTS) {
-        stopped = `request budget of ${HUB_MAX_REQUESTS} reached at page ${page}`;
-        break;
-      }
-      spent += 1;
-      try {
-        const d = await api("/video/search/", {
-          query: cat.name, page: String(page), per_page: String(HUB_PAGE_SIZE),
-          order: "most-popular", thumbsize: "big", thumbs: "default",
-        });
-        const rows = (d.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
-        const merged = new Map((byCategory.get(cat.slug) || []).map((v) => [v.id, v]));
-        for (const v of rows) if (!merged.has(v.id)) merged.set(v.id, v);
-        byCategory.set(cat.slug, [...merged.values()]);
-        if (Number(d.total_count)) totals.set(cat.slug, Number(d.total_count));
-        // A short or empty slice means this hub has no further page worth
-        // publishing, even if total_count claims otherwise.
-        if (rows.length < HUB_PAGE_SIZE) full.delete(cat.slug);
-        else full.add(cat.slug);
-      } catch (err) {
-        full.delete(cat.slug);
-        log(`SEO: listing fetch failed for ${cat.slug} page ${page}: ${err.message}`);
-      }
+  // Fetch one page for one hub; returns the rows written, or null on failure.
+  const fetchPage = async (cat, page) => {
+    spent += 1;
+    try {
+      const d = await api("/video/search/", {
+        query: cat.name, page: String(page), per_page: String(HUB_PAGE_SIZE),
+        order: "most-popular", thumbsize: "big", thumbs: "default",
+      });
+      const rows = (d.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
+      const merged = new Map((byCategory.get(cat.slug) || []).map((v) => [v.id, v]));
+      for (const v of rows) if (!merged.has(v.id)) merged.set(v.id, v);
+      byCategory.set(cat.slug, [...merged.values()]);
+      if (Number(d.total_count)) totals.set(cat.slug, Number(d.total_count));
+      // A short or empty slice means this hub has no further page worth
+      // publishing, even if total_count claims otherwise.
+      if (rows.length < HUB_PAGE_SIZE) full.delete(cat.slug);
+      else full.add(cat.slug);
+      return rows;
+    } catch (err) {
+      full.delete(cat.slug);
+      log(`SEO: listing fetch failed for ${cat.slug} page ${page}: ${err.message}`);
+      return null;
     }
-    if (stopped) break;
-    log(`SEO: round ${page} done — ${spent} listing requests spent`);
+  };
+
+  // Phase 1 — every topic gets its first page before any topic gets a second.
+  // A budget cut in this phase leaves some hubs empty, which is honest: those
+  // pages carry an explicit noindex rather than a wrong promise.
+  for (const cat of categories) {
+    if (spent >= HUB_MAX_REQUESTS) {
+      stopped = `request budget of ${HUB_MAX_REQUESTS} reached in the first round`;
+      break;
+    }
+    await fetchPage(cat, 1);
+  }
+
+  // Phase 2 — deepen in ranked order, each topic up to the depth it earned
+  // (hubDepthTier). This is what actually buys the head of the list an archive:
+  // an even split of the leftovers would leave every hub shallow, which is the
+  // problem tiering exists to solve.
+  if (!stopped) {
+    for (const cat of categories) {
+      const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
+      for (let page = 2; page <= depth; page += 1) {
+        if (!full.has(cat.slug)) break;
+        if (spent >= HUB_MAX_REQUESTS) {
+          stopped = `request budget of ${HUB_MAX_REQUESTS} reached while deepening page ${page}`;
+          break;
+        }
+        await fetchPage(cat, page);
+      }
+      if (stopped) break;
+    }
   }
 
   const depth = new Map();
@@ -121,6 +142,7 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   log(`SEO: ${spent} listing requests, hub depth ${JSON.stringify(byDepth)}${stopped ? `, ${stopped}` : ""}`);
   return { spent, stopped };
 }
+
 
 const videoCard = (v) => {
   const thumb = v.default_thumb?.src || "";
@@ -144,7 +166,25 @@ async function mapConcurrent(items, limit, fn) {
   return out;
 }
 
+/**
+ * A build with no listings and no provider writes 108 correctly-labelled empty
+ * hubs: honest, but nothing to index. Say so once, here, instead of leaving it to
+ * be discovered in Search Console later. `AFTERDARK_REQUIRE_SNAPSHOT=1` turns it
+ * into a failure for CI that must not ship an empty site.
+ */
+function warnIfThinBuild(listings) {
+  if (listings.length) return;
+  const message = "SEO: no listings in the snapshot — every topic hub will be empty and noindex. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
+  if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
+    console.error(`${message} AFTERDARK_REQUIRE_SNAPSHOT=1, so this build fails.`);
+    process.exitCode = 1;
+    return;
+  }
+  console.warn(message);
+}
+
 async function main() {
+  warnIfThinBuild(snapshotListings);
   console.log("SEO: fetching categories…");
   let categories;
   let originalCategoryCount = 0;
@@ -159,6 +199,10 @@ async function main() {
       .map((c) => ({
         name: c.name,
         slug: String(c.slug || c.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+        // The provider reports a per-category total under one of several keys.
+        // Carry it through: rankTopicsForDepth uses it to decide which topics
+        // earn a deeper archive.
+        count: Number(c.videos ?? c.count ?? c.total_count ?? c.total_videos ?? 0) || 0,
       }))
       .filter((c) => c.slug && !isExcludedTopic(c.slug, c.name));
   } catch (err) {
@@ -221,7 +265,14 @@ async function main() {
       videoIndex.get(v.id).cats.add(cat.slug);
     }
   }
-  if (providerAvailable) await fetchHubRounds({ categories, byCategory, totals, log: console.log });
+  // Rank before fetching: the request budget is spent in list order, so the
+  // topics that earn the most pages must be at the front of the queue.
+  categories = rankTopicsForDepth(categories, snapshotListings);
+  categories.sort((a, b) => (a.rank || 0) - (b.rank || 0));
+  console.log(`SEO: depth plan — ${categories.slice(0, 3).map((c) => `${c.name} (${c.depthPages}p)`).join(", ")}, ${categories.filter((c) => c.depthPages === 1).length} single-page topics`);
+  if (providerAvailable) {
+    await fetchHubRounds({ categories, byCategory, totals, log: console.log });
+  }
   for (const [slug, videos] of byCategory) {
     for (const v of videos) {
       if (!videoIndex.has(v.id)) videoIndex.set(v.id, { video: v, cats: new Set() });
@@ -288,7 +339,10 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
   for (const cat of categories) {
     const all = byCategory.get(cat.slug) || [];
     const total = totals.get(cat.slug) || all.length;
-    const pageCount = Math.min(HUB_MAX_PAGES, Math.max(1, Math.ceil(all.length / HUB_PAGE_SIZE)));
+    // Depth is earned per hub (rankTopicsForDepth), so the head of the list gets
+    // a real archive while the tail stays at the one page it can fill.
+    const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
+    const pageCount = Math.min(depth, Math.max(1, Math.ceil(all.length / HUB_PAGE_SIZE)));
     const hubCanonical = (n) => (n === 1 ? `${BASE}/category/${cat.slug}/` : `${BASE}/category/${cat.slug}/page/${n}/`);
     let firstPageVideos = all.slice(0, HUB_PAGE_SIZE);
 

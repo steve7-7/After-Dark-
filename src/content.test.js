@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FALLBACK_CATEGORIES, groupTopicsByLetter } from "./content.js";
+import { FALLBACK_CATEGORIES, groupTopicsByLetter, hubDepthTier, rankTopicsForDepth } from "./content.js";
 
 describe("topic index helpers", () => {
   it("expands the fallback list well beyond the original 22 hubs", () => {
@@ -115,5 +115,44 @@ describe("topic copy", () => {
     const copy = topicCopy({ name: 'Quote"<script>', count: 3 });
     // The generator escapes these; the copy layer must pass them through intact.
     expect(copy.intro).toContain('<script>');
+  });
+});
+
+describe("topic depth tiers", () => {
+  it("buys depth for the head of the list and leaves the tail one page", () => {
+    // Eight head topics, sixteen strong ones, everything else one page.
+    expect([1, 2, 8].map((r) => hubDepthTier(r))).toEqual([8, 8, 8]);
+    expect([9, 24].map((r) => hubDepthTier(r))).toEqual([4, 4]);
+    expect([25, 108].map((r) => hubDepthTier(r))).toEqual([1, 1]);
+    // Defensive: a missing rank is treated as the head, never as an error.
+    expect(hubDepthTier(undefined)).toBe(8);
+  });
+
+  it("ranks by reported count, then snapshot mentions, then name", () => {
+    const topics = [
+      { name: "Yoga", slug: "yoga", count: 0 },
+      { name: "Amateur", slug: "amateur", count: 0 },
+      { name: "BBW", slug: "bbw", count: 900 },
+      { name: "Asian", slug: "asian", count: 0 },
+    ];
+    // Only Yoga and Asian are mentioned by the snapshot.
+    const snapshot = [
+      { keywords: "yoga, stretching", title: "Morning flow" },
+      { title: "Yoga again" },
+      { keywords: "asian", title: "Night market" },
+    ];
+    const ranked = rankTopicsForDepth(topics, snapshot);
+    expect(ranked.map((t) => t.name)).toEqual(["BBW", "Yoga", "Asian", "Amateur"]);
+    expect(ranked.map((t) => t.rank)).toEqual([1, 2, 3, 4]);
+    expect(ranked[0].depthPages).toBe(8);
+    // The input array is not mutated.
+    expect(topics[0].rank).toBeUndefined();
+  });
+
+  it("is deterministic with no data: alphabetical order decides", () => {
+    const topics = [{ name: "Zebra" }, { name: "Apple" }, { name: "Mango" }];
+    expect(rankTopicsForDepth(topics, []).map((t) => t.name)).toEqual(["Apple", "Mango", "Zebra"]);
+    expect(rankTopicsForDepth(topics, []).map((t) => t.name))
+      .toEqual(rankTopicsForDepth([...topics].reverse(), []).map((t) => t.name));
   });
 });

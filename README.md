@@ -5,6 +5,8 @@ Responsive React + Vite front end using the supplied Eporner API v2 OpenAPI desc
 ## Features
 - 18+ confirmation interstitial (basic front-end notice only; not legally sufficient age assurance)
 - Searchable catalogue, sorting, category browse and pagination
+- Topic pages at `/category/<slug>/`: the same URL is a real static document for
+  crawlers and the app route for readers, with live paging
 - Listing detail route (`#/video/{11-character-id}`) using `GET /video/id/`
 - Embedded player using the API's `embed` URL
 - Performer directory using `GET /pornstars/`
@@ -68,6 +70,19 @@ Why this matters:
   the result in `sessionStorage`, and falls back to a colour-coded initials tile
   when nothing resolves. `scripts/fetch-content.mjs` also stores a thumbnail per
   performer at build time so the first paint already has images.
+- **A topic is a destination, not a query.** `/category/<slug>/` is generated at
+  build time as a self-canonical document (`generate-seo.mjs`) *and* served by
+  the app (`src/TopicPage.jsx`). Homepage chips and sidebar rows are real links
+  to it, so a topic can be opened in a new tab, shared and crawled. Only
+  `/category/` (the A-Z index) stays static-only.
+- **Request budget is spent where it pays.** Rather than giving all 108 hubs the
+  same shallow slice, `rankTopicsForDepth` in `src/content.js` orders topics by
+  reported count, then by snapshot mentions, then by name, and assigns a depth:
+  the top 8 get 8 pages, the next 16 get 4, the rest 1. `generate-seo.mjs` then
+  fetches every hub's page 1 first, and spends what is left deepening hubs in
+  ranked order — so the head of the list gets a real archive and the tail stays
+  an honest single page. `AFTERDARK_REQUIRE_SNAPSHOT=1` fails a build that would
+  ship empty hubs (the default only warns).
 - **Indexable pages beyond the homepage.** `/performers` is prerendered with
   directory copy and a performer grid (thumbnails where resolved, initials
   tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
@@ -77,6 +92,11 @@ Why this matters:
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
+
+A committed starter snapshot matters more than any single setting: the build
+fails soft, so a snapshot-less build ships 108 correctly-labelled empty hubs.
+Run `npm run content` once with the provider reachable and commit the result — or
+have CI fail on an empty one with `AFTERDARK_REQUIRE_SNAPSHOT=1`.
 
 Every build re-fetches the snapshot, and the deploy workflow also runs nightly
 (`schedule` in `.github/workflows/deploy.yml`) so topic hubs stay current. If the
