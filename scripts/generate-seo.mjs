@@ -317,6 +317,14 @@ async function main() {
     const description = `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 190);
     const uploadDate = String(v.added || "").slice(0, 10) || undefined;
     const catLinks = [...cats].map((s) => `<a class="pill" href="/category/${esc(s)}/">${esc(s)}</a>`).join(" ");
+    // Breadcrumb: Home > first topic the listing appears under > the listing.
+    // The lead topic is what the crawler saw first, so it is the honest crumb.
+    const [leadSlug] = cats;
+    const leadCat = leadSlug ? categories.find((c) => c.slug === leadSlug) : null;
+    const crumbItems = [{ "@type": "ListItem", position: 1, name: "Home", item: `${BASE}/` }];
+    if (leadCat) crumbItems.push({ "@type": "ListItem", position: 2, name: leadCat.name, item: `${BASE}/category/${leadCat.slug}/` });
+    crumbItems.push({ "@type": "ListItem", position: crumbItems.length + 1, name: v.title || "Untitled", item: canonical });
+    const breadcrumbLd = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: crumbItems };
     const videoLd = {
       "@context": "https://schema.org",
       "@type": "VideoObject",
@@ -348,6 +356,7 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
 <div class="meta-row">${catLinks || '<span class="pill">catalogue</span>'}</div>
 <p style="margin-top:18px"><a href="${esc(v.url || "#")}" rel="noreferrer nofollow">Open source listing ↗</a></p>
 <script type="application/ld+json">${ld(videoLd)}</script>
+<script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
     });
     const dir = path.join(watchDir, v.id);
@@ -392,6 +401,15 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
           "@type": "ListItem", position: (pageNo - 1) * HUB_PAGE_SIZE + i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
         })),
       };
+      const breadcrumbLd = {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: `${BASE}/` },
+          { "@type": "ListItem", position: 2, name: "All topics", item: `${BASE}/category/` },
+          { "@type": "ListItem", position: 3, name: `${cat.name}${pageNo > 1 ? ` — page ${pageNo}` : ""}`, item: canonical },
+        ],
+      };
       // Rel=prev/next is no longer a Google indexing signal, but paginated
       // hubs still need crawlable links, so a visible pager carries it.
       const pager = pageCount > 1
@@ -435,6 +453,7 @@ ${(() => {
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
 ${pager}
 <script type="application/ld+json">${ld(itemList)}</script>
+<script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
       });
       const dir = pageNo === 1 ? path.join(catDir, cat.slug) : path.join(catDir, cat.slug, "page", String(pageNo));
@@ -495,11 +514,19 @@ ${sections}
   name: "All topics on AfterDark",
   description: `Index of ${totalTopics} topic hubs.`,
   url: `${BASE}/category/`,
-  hasPart: generated.map((g) => ({
-    "@type": "CollectionPage",
-    name: `${g.name} listings`,
-    url: `${BASE}/category/${g.slug}/`,
-  })),
+    hasPart: generated.map((g) => ({
+      "@type": "CollectionPage",
+      name: `${g.name} listings`,
+      url: `${BASE}/category/${g.slug}/`,
+    })),
+  })}</script>
+<script type="application/ld+json">${ld({
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "Home", item: `${BASE}/` },
+    { "@type": "ListItem", position: 2, name: "All topics", item: `${BASE}/category/` },
+  ],
 })}</script>
 </main>`,
   });
@@ -571,8 +598,55 @@ ${urls
 `;
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
 
-  // 6) robots.txt — point at the sitemap and keep facets/no-value routes out.
-  //    (Crawl-delay is not a Google directive and is deliberately omitted.)
+  // 6) feed.xml — the newest listings as an RSS digest. Built from the same
+  //    videoIndex as the sitemap so it can never advertise a URL the sitemap
+  //    does not; capped at 50 items because a feed is a digest, not a sitemap.
+  const feedItems = [...videoIndex.values()]
+    .map(({ video: v }) => v)
+    .sort((a, b) => {
+      const ts = (v) => {
+        const t = new Date(v.added || 0).getTime();
+        return Number.isNaN(t) ? 0 : t;
+      };
+      return ts(b) - ts(a);
+    })
+    .slice(0, 50);
+  const feedDate = (v) => {
+    const t = new Date(v.added || "").getTime();
+    return Number.isNaN(t) ? "" : new Date(t).toUTCString();
+  };
+  const feedXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+<title>AfterDark — newest listings</title>
+<link>${BASE}/</link>
+<description>${esc(SITE.description)} Newest listings, rebuilt with every deployment. Adults only, 18+.</description>
+<atom:link href="${BASE}/feed.xml" rel="self" type="application/rss+xml"/>
+<lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
+${feedItems.map((v) => {
+    const pub = feedDate(v);
+    const desc = `${v.title || "Listing"}${v.length_min ? ` · ${v.length_min}` : ""}${v.views ? ` · ${compact(v.views)} views` : ""}. Adults only, 18+.`;
+    return `<item>
+<title>${esc(v.title || "Untitled")}</title>
+<link>${esc(watchUrl(v.id))}</link>
+<guid isPermaLink="true">${esc(watchUrl(v.id))}</guid>${pub ? `\n<pubDate>${pub}</pubDate>` : ""}
+<description>${esc(desc)}</description>
+</item>`;
+  }).join("\n")}
+</channel>
+</rss>
+`;
+  await writeFile(path.join(DIST, "feed.xml"), feedXml);
+
+  // 7) robots.txt — point at the sitemap and keep facets/no-value routes out.
+  //    AI crawlers are named explicitly so the policy survives spec drift:
+  //    answer-engine retrieval bots get a documented yes (that is what makes
+  //    the site citable), and CCBot — the open-dataset scraper — gets a no
+  //    (blocking training does not affect retrieval-based citation).
+  //    Crawl-delay is not a Google directive and is deliberately omitted.
+  const aiAllow = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
+    "PerplexityBot", "Perplexity-User", "Google-Extended", "Bingbot", "Applebot"]
+    .map((bot) => `\nUser-agent: ${bot}\nAllow: /\n`).join("");
   await writeFile(path.join(DIST, "robots.txt"),
     `User-agent: *
 Allow: /
@@ -588,10 +662,38 @@ Disallow: /*&duration=
 Disallow: /*?production=
 Disallow: /*&production=
 
+# AI answer-engine crawlers: explicitly allowed so they can cite these pages.
+${aiAllow}
+# Bulk open-dataset scraper: turned away. Citation runs through retrieval,
+# which the blocks above do not affect.
+User-agent: CCBot
+Disallow: /
+
 Sitemap: ${BASE}/sitemap.xml
 `);
 
-  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs) and robots.txt written to dist/`);
+  // 8) llms.txt — the llms.txt convention: a plain-markdown overview of the
+  //    site for AI agents, with the pages worth reading linked directly.
+  const llmsTxt = `# AfterDark
+
+> ${SITE.description} AfterDark hosts no video files: every listing links back to its original publisher. Adults only, 18+.
+
+## Pages
+- [Home](${BASE}/): search the full catalogue
+- [All topics](${BASE}/category/): A–Z index of ${hubsWithContent.length} topic hubs
+- [Browse](${BASE}/browse): dense catalogue browser over every listing
+- [Pornstars](${BASE}/performers): the performer directory
+- [Newest listings](${BASE}/feed.xml): RSS feed of the latest additions
+- [About](${BASE}/about.html): what this site is and how the catalogue works
+- [Terms](${BASE}/terms.html): terms of use and content policy
+- [Report](${BASE}/report.html): report a mislabelled or violating listing
+
+## Topic hubs
+${hubsWithContent.map((g) => `- [${g.name}](${BASE}/category/${g.slug}/)`).join("\n")}
+`;
+  await writeFile(path.join(DIST, "llms.txt"), llmsTxt);
+
+  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs), feed.xml (${feedItems.length} items), llms.txt and robots.txt written to dist/`);
 }
 
 main().catch((err) => {

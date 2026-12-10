@@ -35,6 +35,14 @@ const ld = (obj) => JSON.stringify(obj).replace(/</g, "\\u003c");
 const compact = (n = 0) =>
   Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
+// BreadcrumbList JSON-LD for a chain of [name, url] crumbs. Answer engines
+// read this to place a page in the site hierarchy when they cite it.
+const breadcrumbScript = (crumbs) => `<script type="application/ld+json">${ld({
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: crumbs.map(([name, item], i) => ({ "@type": "ListItem", position: i + 1, name, item })),
+})}</script>`;
+
 const byPopularity = (a, b) => (b.views || 0) - (a.views || 0);
 
 export function listingGridMarkup(listings, { heading = "Popular listings", note } = {}) {
@@ -302,6 +310,7 @@ async function writeBrowsePage(topics) {
         ${links}
 </ul>
 <p class="sub" style="margin-top:20px"><a href="/browse">Open the live catalogue browser →</a> — it needs JavaScript, the topic links above do not.</p>
+${breadcrumbScript([["Home", `${BASE}/`], ["Browse", canonical]])}
 </main>`,
   });
   await mkdir(path.join(DIST, "browse"), { recursive: true });
@@ -355,6 +364,7 @@ ${known
       },
     } : {}),
   })}</script>
+${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", canonical]])}
 </main>`,
   });
   await mkdir(path.join(DIST, "performers"), { recursive: true });
@@ -400,7 +410,7 @@ async function writeSortPages() {
       <div class="grid">${listings.map(profileListingCard).join("\n")}</div>
       ${listings.length ? "" : '<p>Listings are temporarily unavailable. Try the interactive catalogue or return later.</p>'}
       <script type="application/ld+json">${ld({"@context":"https://schema.org", "@type":"CollectionPage", name:label, url:canonical, description,
-        mainEntity:{"@type":"ItemList",itemListElement:listings.map((v,i)=>({"@type":"ListItem",position:i+1,url:`${BASE}/watch/${v.id}/`,name:v.title}))}})}</script></main>`});
+        mainEntity:{"@type":"ItemList",itemListElement:listings.map((v,i)=>({"@type":"ListItem",position:i+1,url:`${BASE}/watch/${v.id}/`,name:v.title}))}})}</script>${breadcrumbScript([["Home", `${BASE}/`], [label, canonical]])}</main>`});
     const dir = path.join(DIST, "videos", order);
     await mkdir(dir, {recursive:true});
     await writeFile(path.join(dir, "index.html"), html);
@@ -470,6 +480,7 @@ ${
         },
       ],
     })}</script>
+${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers`], [p.name, canonical]])}
 </main>`,
     });
     const dir = path.join(DIST, "performers", p.slug);
