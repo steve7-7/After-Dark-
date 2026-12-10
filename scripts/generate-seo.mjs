@@ -26,7 +26,7 @@ const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
 // Hub pagination. Page 1 keeps /category/<slug>/ so existing links and the
 // canonical stay put; extra pages are real static documents. Beyond the baked
 // depth the catalogue browser at /browse/<slug>/ is the honest route to the rest.
-const HUB_PAGE_SIZE = 24;
+const HUB_PAGE_SIZE = 60;
 // Depth is bounded by two things: the tier a topic earned (src/content.js) and a
 // build-wide request budget, because the provider asks for gentle, sequential
 // use. Phase 1 gives every topic its first page; phase 2 deepens in ranked
@@ -251,13 +251,20 @@ async function main() {
   //    so pages and /watch routes are built from it rather than skipped: the
   //    snapshot is what the app itself falls back to on a failed request.
   const videoIndex = new Map(); // id -> { video, cats: Set<slug> }
+  // Every video linked by the baked homepage or performer profiles deserves a
+  // real title-bearing watch document, even when the live provider is down.
+  for (const video of [...snapshotListings, ...snapshotProfiles.flatMap(p => p.listings || [])]) {
+    if (video?.title && /^[A-Za-z0-9]{11}$/.test(video.id)) {
+      videoIndex.set(video.id, {video, cats: new Set()});
+    }
+  }
   const byCategory = new Map(); // slug -> videos[] (page 1 + page 2, up to 48)
   const totals = new Map();     // slug -> provider total_count, for honest copy
   const extraPages = [];        // { slug, name, page } for /category/<slug>/page/<n>/
   const usingArchive = !providerAvailable && snapshotListings.length > 0;
   if (usingArchive) {
     console.warn(`SEO: provider unavailable; building from the ${snapshotListings.length}-listing snapshot instead of skipping.`);
-    for (const video of snapshotListings.slice(0, 24)) {
+    for (const video of snapshotListings) {
       videoIndex.set(video.id, { video, cats: new Set() });
     }
   }
@@ -320,7 +327,7 @@ async function main() {
       duration: v.length_sec ? isoDuration(v.length_sec) : undefined,
       embedUrl: v.embed,
       url: canonical,
-      ...(v.views ? { interactionStats: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
+      ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
     const html = shell({
       title, description, canonical,

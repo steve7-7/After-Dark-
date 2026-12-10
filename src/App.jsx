@@ -7,7 +7,7 @@ import {
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
-import { EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
+import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
 import VideoCard from "./VideoCard";
 import PerformerProfile from "./PerformerProfile";
@@ -25,13 +25,16 @@ const PERFORMER_PROFILE_PATH = /^\/performers\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
 // static document and a visitor gets the app. /category/ (the A-Z index) is
 // still a static page and is deliberately not matched here.
 const TOPIC_PATH = /^\/category\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
+const SORT_PATH = /^\/videos\/([a-z-]+)\/?$/;
 function isSpaPath(pathname) {
   return pathname === "/" || pathname === "/performers" || pathname === "/saved"
-    || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname)
+    || (SORT_PATH.test(pathname) && SORTS.some(([v]) => v === pathname.match(SORT_PATH)[1])) || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname)
     || PERFORMER_PROFILE_PATH.test(pathname) || TOPIC_PATH.test(pathname);
 }
 function routeFromPath() {
   const path = window.location.pathname || "/";
+  const sorted = path.match(SORT_PATH);
+  if (sorted && SORTS.some(([v]) => v === sorted[1])) return { page: "sort", sort: sorted[1] };
   const detail = path.match(/^\/watch\/([A-Za-z0-9]{11})\/?$/);
   if (detail) return { page: "video", id: detail[1] };
   const browse = path.match(/^\/browse(?:\/([a-z0-9-]+))?\/?$/);
@@ -82,7 +85,7 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
       <a className="brand" href="/"><span className="brand-mark">AD</span><span>AFTER<span className="brand-accent">DARK</span><small>VIDEO DISCOVERY</small></span></a>
       <nav className={mobileMenu ? "nav open" : "nav"}>
         <a href="/" onClick={() => setMobileMenu(false)}><Flame size={16}/> Discover</a>
-        <a href="/performers" onClick={() => setMobileMenu(false)}><Users size={15}/> Performers</a>
+        <a href="/performers" onClick={() => setMobileMenu(false)}><Users size={15}/> Pornstars</a>
         <a href="/browse" onClick={() => setMobileMenu(false)}><Grid3x3 size={15}/> Browse</a>
         <a href="/category/" onClick={() => setMobileMenu(false)}><LayoutGrid size={15}/> Topics</a>
         <a href="/saved" onClick={() => setMobileMenu(false)}><Heart size={15}/> Saved ({savedCount})</a>
@@ -174,14 +177,14 @@ function TopicSidebar({ topics, counts, current, onPick, open, setOpen, producti
       <p className="sidebar-heading"><ArrowUpDown size={11}/> Sort by</p>
       <ul className="sidebar-list sidebar-links">
         {SORTS.map(([value,label])=><li key={label}>
-          <button className={sort===value?"is-active":""} onClick={()=>onSort(value)} aria-current={sort===value?"true":undefined}><span>{label}</span></button>
+          <a href={`/videos/${value}/`}><span>{label}</span></a>
         </li>)}
       </ul>
 
       <p className="sidebar-heading">More</p>
       <ul className="sidebar-list sidebar-links">
         <li><a href="/browse"><Grid3x3 size={12}/> Browse all listings</a></li>
-        <li><a href="/performers"><Users size={12}/> Performers</a></li>
+        <li><a href="/performers"><Users size={12}/> Pornstars</a></li>
         <li><a href="/category/"><LayoutGrid size={12}/> All topics</a></li>
         <li><a href="/report.html"><Flag size={12}/> Report content</a></li>
       </ul>
@@ -296,6 +299,41 @@ function RelatedListings({ video, savedIds, toggleSave }) {
 function VideoDetail({ id, savedIds, toggleSave }) {
   const [video,setVideo]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState("");
   useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
+  useEffect(() => {
+    if (!video) return;
+    const title = `${video.title || "Video"} — AfterDark`;
+    const description = `${video.title || "Video"}. ${compact(video.views)} views${video.length_min ? ` · ${video.length_min}` : ""}. Adults only, 18+.`.slice(0,190);
+    const canonical = `${SITE.baseUrl}/watch/${video.id}/`;
+    const previousTitle = document.title;
+    const changes = [];
+    const update = (selector, attribute, value) => {
+      let node = document.head.querySelector(selector);
+      const created = !node;
+      if (!node) {
+        node = document.createElement(selector.startsWith("link") ? "link" : "meta");
+        const match = selector.match(/\[(name|property|rel)="([^"]+)"\]/);
+        if (match) node.setAttribute(match[1], match[2]);
+        document.head.appendChild(node);
+      }
+      changes.push({node, attribute, old:node.getAttribute(attribute), created});
+      node.setAttribute(attribute, value);
+    };
+    document.title = title;
+    update('link[rel="canonical"]', 'href', canonical);
+    update('meta[name="description"]', 'content', description);
+    update('meta[property="og:title"]', 'content', title);
+    update('meta[property="og:description"]', 'content', description);
+    update('meta[property="og:url"]', 'content', canonical);
+    if (video.default_thumb?.src) update('meta[property="og:image"]', 'content', video.default_thumb.src);
+    return () => {
+      document.title = previousTitle;
+      changes.forEach(({node,attribute,old,created}) => {
+        if (created) node.remove();
+        else if (old == null) node.removeAttribute(attribute);
+        else node.setAttribute(attribute,old);
+      });
+    };
+  }, [video]);
   if(loading) return <div className="detail-loading"><div className="skeleton-player"/><p>Loading listing details…</p></div>;
   if(error || !video) return <div className="detail-empty"><a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a><h2>Listing unavailable</h2><p>{error || "This listing could not be found."}</p></div>;
   const saved=savedIds.includes(video.id);
@@ -303,16 +341,15 @@ function VideoDetail({ id, savedIds, toggleSave }) {
     <a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a>
     <div className="detail-layout">
       <div className="player-column">
+        {video.keywords && <div className="keyword-list player-keywords">{video.keywords.split(",").map(k=><a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k.trim())}`}>{k.trim()}</a>)}</div>}
         <div className="player-frame"><iframe src={video.embed} title={video.title} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div>
         <h1>{video.title}</h1>
         <div className="detail-actions"><span><Eye size={15}/> {compact(video.views)} views</span><span><Star size={15}/> {video.rate || "—"}</span><span><Clock3 size={15}/> {video.length_min || "—"}</span><button className={saved?"is-saved":""} onClick={()=>toggleSave(video)}><Heart size={15} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save listing"}</button></div>
         <section className="detail-panel"><h3>Listing information</h3><p><CalendarDays size={15}/> Added: {video.added || "Not provided"}</p><p><Film size={15}/> ID: {video.id}</p>{video.quality && <p><Star size={15}/> Quality: {video.quality.hd ? "HD" : "Standard"}{video.quality.fps ? ` · ${video.quality.fps} FPS` : ""}</p>}
-          {video.keywords && <div className="keyword-list">{video.keywords.split(",").map(k=><a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k.trim())}`}>{k.trim()}</a>)}</div>}
         </section>
         {video.categories?.length>0 && <section className="detail-panel"><h3>Appears in</h3><div className="category-row">{video.categories.map(c=><a className="category-chip" key={c.id} href={c.slug?`/category/${encodeURIComponent(c.slug)}/`:`/?q=${encodeURIComponent(c.name)}`}>{c.name}</a>)}</div></section>}
         {video.pornstars?.length>0 && <section className="detail-panel"><h3>Performers</h3><div className="performer-tags">{video.pornstars.map(p=><a key={p.id||p.name} href={performerPath(p.name)} title={`Open ${p.name}'s profile on this site`}>{p.name}</a>)}</div></section>}
       </div>
-      <aside className="detail-sidebar"><div className="side-note"><ShieldCheck/><h3>Browse responsibly</h3><p>Only access lawful material involving consenting adults. Use the provider's reporting and removal processes for policy violations.</p></div><a className="external-link" href={video.url} target="_blank" rel="noreferrer">Open source page <ExternalLink size={14}/></a></aside>
     </div>
     <RelatedListings video={video} savedIds={savedIds} toggleSave={toggleSave}/>
   </main>;
@@ -377,7 +414,7 @@ function PerformersPage() {
   if(!primed.current){primeFromSnapshot(snapshotPerformers);primed.current=true;}
   useEffect(()=>{
     let active=true;setLoading(true);setError("");
-    getPerformers({page,perPage:36}).then(d=>{
+    getPerformers({page,perPage:60}).then(d=>{
       if(!active)return;
       const list=d.pornstars||[];
       setItems(list);setTotalPages(d.total_pages||1);setCount(d.total_count||0);
@@ -389,7 +426,7 @@ function PerformersPage() {
   // Performer thumbnails captured at build time are a free, instant fallback.
   const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p])),[]);
   const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]?.thumb||p.thumb).length;
-  return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Performers</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
+  return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Pornstars</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
     {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>loadPage(page)}>Try again</button></div>}
     {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]?.thumb||p.thumb||""} snapshot={snapshotByName[p.name]}/>)}</div>}
     {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
@@ -405,7 +442,24 @@ const HOME_PAGE_SIZE = 48;
 const BROWSE_PAGE_SIZE = 60;
 const BROWSE_ORDERS = SORTS;
 
-function BrowsePage({ initialTopic, savedIds, toggleSave }) {
+function BrowsePage({ initialTopic, initialSort = DEFAULT_SORT, sortPage = false, savedIds, toggleSave }) {
+  const sortLabel = SORTS.find(([v]) => v === initialSort)?.[1];
+  useEffect(() => {
+    if (!sortPage) return;
+    const previous = document.title;
+    document.title = `${sortLabel} videos — AfterDark`;
+    const canonical = document.querySelector('link[rel="canonical"]');
+    const description = document.querySelector('meta[name="description"]');
+    const oldCanonical = canonical?.getAttribute("href");
+    const oldDescription = description?.getAttribute("content");
+    canonical?.setAttribute("href", `${SITE.baseUrl}/videos/${initialSort}/`);
+    description?.setAttribute("content", `${sortLabel} videos in the AfterDark catalogue. Browse listings and search this collection. Adults only, 18+.`);
+    return () => {
+      document.title = previous;
+      if (oldCanonical != null) canonical?.setAttribute("href", oldCanonical);
+      if (oldDescription != null) description?.setAttribute("content", oldDescription);
+    };
+  }, [sortPage, sortLabel]);
   const [videos,setVideos]=useState([]);
   const [page,setPage]=useState(1);
   const [totalPages,setTotalPages]=useState(1);
@@ -415,7 +469,7 @@ function BrowsePage({ initialTopic, savedIds, toggleSave }) {
   const [error,setError]=useState("");
   const [query,setQuery]=useState(initialTopic?String(initialTopic).replace(/-/g," "):"");
   const [applied,setApplied]=useState(initialTopic?String(initialTopic).replace(/-/g," "):"all");
-  const [order,setOrder]=useState(DEFAULT_SORT);
+  const [order,setOrder]=useState(initialSort);
   const [production,setProduction]=useState(PRODUCTION.ALL);
   const [hidden,setHidden]=useState(0);
   const seen=useRef(new Set());
@@ -461,7 +515,8 @@ function BrowsePage({ initialTopic, savedIds, toggleSave }) {
     <div className="section-heading browse-heading">
       <div>
         <span className="eyebrow">CATALOGUE</span>
-        <h1>{applied==="all"?"Browse every listing":`Browse “${applied}”`}</h1>
+        <h1>{sortPage ? sortLabel : applied==="all"?"Browse every listing":`Browse “${applied}”`}</h1>
+        {sortPage && <nav className="category-row" aria-label="Video collections">{SORTS.map(([v,label]) => <a className="category-chip" key={v} href={`/videos/${v}/`} aria-current={v===initialSort?"page":undefined}>{label}</a>)}</nav>}
         <p className="subtle">{loading?"Loading…":`${compact(totalCount)} listings match. Showing ${videos.length} on this page.`}</p>
       </div>
     </div>
@@ -472,7 +527,7 @@ function BrowsePage({ initialTopic, savedIds, toggleSave }) {
         <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search the catalogue…" aria-label="Search the catalogue"/>
         <button type="submit">Search</button>
       </form>
-      <label className="sort-control">Sort by <select value={order} onChange={e=>setOrder(e.target.value)}>{BROWSE_ORDERS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
+      <label className="sort-control">Sort by <select value={order} onChange={e=>{if(sortPage) window.location.assign(`/videos/${e.target.value}/`); else setOrder(e.target.value);}}>{BROWSE_ORDERS.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
       <label className="sort-control">Production <select value={production} onChange={e=>setProduction(e.target.value)}>{PRODUCTION_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
       {(applied!=="all"||order!==DEFAULT_SORT||production!==PRODUCTION.ALL)&&
         <button className="clear-filter" onClick={()=>{setQuery("");setApplied("all");setOrder(DEFAULT_SORT);setProduction(PRODUCTION.ALL);}}>Reset</button>}
@@ -644,6 +699,7 @@ export default function App() {
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="topic"&&<TopicPage key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performer"&&<PerformerProfile key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
+    {route.page==="sort"&&<BrowsePage key={route.sort} initialSort={route.sort} sortPage savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="browse"&&<BrowsePage key={route.topic} initialTopic={route.topic} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="saved"&&<SavedPage saved={saved} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="home"&&<div className="home-layout">
