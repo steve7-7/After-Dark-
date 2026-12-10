@@ -54,7 +54,7 @@ const cleanListings = (payload) =>
 // The performer directory has no image field, so capture a representative
 // listing thumbnail per performer: search the performer's name, keep only rows
 // the provider actually ties to them, and store the first usable thumb.
-async function fetchPerformerThumbs(limit = 12) {
+async function fetchPerformerThumbs(limit = 60) {
   let directory = [];
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {

@@ -53,6 +53,6 @@ export async function getVideoById(id) {
   return data.video || data || null;
 }
 
-export function getPerformers({ page = 1, perPage = 36 } = {}) {
+export function getPerformers({ page = 1, perPage = 60 } = {}) {
   return get("/pornstars/", { page, per_page: perPage });
 }

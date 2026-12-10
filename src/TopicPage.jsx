@@ -17,7 +17,7 @@ import { DEFAULT_SORT, SORTS } from "./sorts";
 import { snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy } from "./content";
 import { matchesProduction, PRODUCTION, PRODUCTION_OPTIONS } from "./production";
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 60;
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 

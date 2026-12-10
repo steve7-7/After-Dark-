@@ -18,7 +18,7 @@ import {
 import { SORTS } from "../src/sorts.js";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
-const SORT_LINKS = SORTS.filter(([value]) => value !== "latest");
+const SORT_LINKS = SORTS;
 import { shell } from "./lib/page-shell.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -112,7 +112,7 @@ export function topicSidebarMarkup(topics) {
   }).join("\n        ");
 
   const sorts = SORT_LINKS.map(([value, label]) =>
-    `<li><a href="/?sort=${encodeURIComponent(value)}">${esc(label)}</a></li>`).join("\n        ");
+    `<li><a href="/videos/${encodeURIComponent(value)}/">${esc(label)}</a></li>`).join("\n        ");
 
   return `<aside class="topic-sidebar" aria-label="Topics">
       <div class="sidebar-intro"><span class="eyebrow">CATALOGUE</span><p>${topics.length} topics, refreshed with the catalogue. Pick one to filter the listings, or jump straight to its hub.</p></div>
@@ -131,7 +131,7 @@ export function topicSidebarMarkup(topics) {
       <p class="sidebar-heading">More</p>
       <ul class="sidebar-list sidebar-links">
         <li><a href="/browse">Browse all listings</a></li>
-        <li><a href="/performers">Performers</a></li>
+        <li><a href="/performers">Pornstars</a></li>
         <li><a href="/category/">All topics</a></li>
         <li><a href="/report.html">Report content</a></li>
       </ul>
@@ -178,7 +178,7 @@ function shellBody(listings) {
       <nav class="nav">
         <a href="/">Discover</a>
         <a href="/browse">Browse</a>
-        <a href="/performers">Performers</a>
+        <a href="/performers">Pornstars</a>
         <a href="/category/">Topics</a>
         <a href="/saved">Saved</a>
       </nav>
@@ -318,14 +318,14 @@ async function writePerformersPage(performers) {
     "Profiles for the top of the directory are baked into this build, so they carry their listings before any request is made. Every other profile is assembled the same way, live, from the listings the provider ties to that performer.",
   ];
   const html = shell({
-    title: "Performers — browse the adult performer directory — AfterDark",
+    title: "Pornstars — browse the adult performer directory — AfterDark",
     description: known
       ? `Browse ${known} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
       : "The performer directory for the AfterDark adults-only catalogue, most popular first. Adults only, 18+.",
     canonical,
     body: `<main class="wrap">
 <span class="eyebrow">Directory</span>
-<h1>Performers</h1>
+<h1>Pornstars</h1>
 <p class="sub">The catalogue's performer index, most popular first.</p>
 ${copy.map((c) => `<p class="sub">${esc(c)}</p>`).join("\n")}
 <div class="notice">18+ adults only. Names and counts are third-party metadata; pictures are listing thumbnails, not official profile photos. <a href="/report.html">Report content</a> · <a href="/">Search the catalogue →</a></div>
@@ -334,7 +334,7 @@ ${known
 <ul class="perf-grid">
       ${performerGridMarkup(performers)}
 </ul>
-<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 36 at a time. <a href="/performers">Open the live directory →</a></p>`
+<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 60 at a time. <a href="/performers">Open the live directory →</a></p>`
   : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers">Open the live directory →</a></p>`}
 <script type="application/ld+json">${ld({
     "@context": "https://schema.org",
@@ -375,6 +375,37 @@ function profileListingCard(v) {
   <div class="body"><h2>${esc(v.title)}</h2>
   <small>${compact(v.views)} views${v.length_min ? ` · <span class="pill">${esc(v.length_min)}</span>` : ""}</small></div>
 </a>`;
+}
+
+// Each collection has its own server-readable document, not a query facet.
+async function writeSortPages() {
+  return Promise.all(SORTS.map(async ([order, label]) => {
+    let listings = [];
+    try {
+      const params = new URLSearchParams({format: "json", query: "all", order, page: "1", per_page: "60", thumbs: "default"});
+      const response = await fetch(`${process.env.AFTERDARK_API || "https://www.eporner.com/api/v2"}/video/search/?${params}`, {signal: AbortSignal.timeout(5000)});
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      listings = Array.isArray(data.videos) ? data.videos : [];
+    } catch (error) {
+      console.warn(`prerender: ${order} unavailable: ${error.message}`);
+    }
+    const canonical = `${BASE}/videos/${order}/`;
+    const description = `${label} videos in the AfterDark catalogue. Browse listings, search this collection and explore related topics. Adults only, 18+.`;
+    const html = shell({title: `${label} videos — AfterDark`, description, canonical,
+      robots: listings.length ? "index,follow" : "noindex,follow",
+      body: `<main class="wrap"><span class="eyebrow">Video collection</span><h1>${esc(label)}</h1><p class="sub">${esc(description)}</p>
+      <nav class="cat-index" aria-label="Video collections">${SORTS.map(([v,l]) => `<a href="/videos/${v}/">${esc(l)}</a>`).join(" ")}</nav>
+      <p class="sub">Ranked by the provider's ${esc(label.toLowerCase())} order. Live results refresh when you open the interactive catalogue.</p>
+      <div class="grid">${listings.map(profileListingCard).join("\n")}</div>
+      ${listings.length ? "" : '<p>Listings are temporarily unavailable. Try the interactive catalogue or return later.</p>'}
+      <script type="application/ld+json">${ld({"@context":"https://schema.org", "@type":"CollectionPage", name:label, url:canonical, description,
+        mainEntity:{"@type":"ItemList",itemListElement:listings.map((v,i)=>({"@type":"ListItem",position:i+1,url:`${BASE}/watch/${v.id}/`,name:v.title}))}})}</script></main>`});
+    const dir = path.join(DIST, "videos", order);
+    await mkdir(dir, {recursive:true});
+    await writeFile(path.join(dir, "index.html"), html);
+    return listings.length ? canonical : null;
+  }));
 }
 
 async function writePerformerProfilePages(profiles) {
@@ -501,10 +532,13 @@ async function main() {
 
   // robots.txt is owned by generate-seo.mjs (which runs first); only report on
   // it here so the crawl directives cannot be clobbered by a later step.
+  const sortUrls = (await writeSortPages()).filter(Boolean);
   const sitemapPath = path.join(DIST, "sitemap.xml");
   let sitemapUrls = [];
   try {
-    const xml = await readFile(sitemapPath, "utf8");
+    let xml = await readFile(sitemapPath, "utf8");
+    xml = xml.replace("</urlset>", sortUrls.map(url => `<url><loc>${esc(url)}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`).join("\n") + "\n</urlset>");
+    await writeFile(sitemapPath, xml);
     sitemapUrls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   } catch {
     sitemapUrls = [`${BASE}/`];

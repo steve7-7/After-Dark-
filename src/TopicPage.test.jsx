@@ -50,7 +50,7 @@ describe("topic page routing", () => {
     await screen.findByRole("heading", { level: 1, name: "Amateur" });
     await waitFor(() => expect(container.querySelectorAll(".video-grid article")).toHaveLength(2));
     // The topic is searched for by name, not by the raw slug.
-    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "Amateur", page: 1, perPage: 24 }));
+    expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "Amateur", page: 1, perPage: 60 }));
     expect(screen.getByText(/72 listings/)).toBeTruthy();
     // Cards open the in-app watch page.
     expect(container.querySelector(".video-grid a.video-open").getAttribute("href")).toBe("/watch/topicvid001/");

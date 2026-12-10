@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 // AFTERDARK_API/AFTERDARK_DIST/AFTERDARK_MAX_REQUESTS redirect it.
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
-const PER_PAGE = 24;
+const PER_PAGE = 60;
 const CATS = 6;
 const NAMES = ["Amateur", "Anal", "Asian", "BBW", "Babe", "Bikini"];
 const totalRequests = { count: 0 };
