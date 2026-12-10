@@ -82,6 +82,7 @@ aside.topic-sidebar-wrap{display:none}
 .perf-card a{font-size:12px;font-weight:600;color:#f0ecf3;padding:0 9px;line-height:1.35}
 .perf-card small{font-size:10px;color:var(--muted);padding:0 9px}
 </style>
+<link rel="alternate" type="application/rss+xml" title="AfterDark — newest listings" href="/feed.xml">
 </head>
 <body>
 <header class="site">

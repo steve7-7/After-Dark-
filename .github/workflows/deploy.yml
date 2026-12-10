@@ -32,3 +32,7 @@ jobs:
           path: dist
       - id: deployment
         uses: actions/deploy-pages@v4
+      - name: Ping IndexNow
+        # Runs after the deploy so the key file is already live at the site
+        # root when IndexNow verifies it. Non-fatal by design (see the script).
+        run: node scripts/ping-indexnow.mjs
