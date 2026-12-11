@@ -9,6 +9,7 @@ import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
+import { loadPopunderAds } from "./ads.js";
 import VideoCard from "./VideoCard";
 import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
@@ -674,6 +675,11 @@ export default function App() {
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
   function browseCategory(term){const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}setQuery(term);load({query:term,page:1,pushHistory:alreadyHome});window.scrollTo({top:520,behavior:"smooth"});}
   useEffect(()=>{if(!ageOk)return;const params=new URLSearchParams(window.location.search);const term=(params.get("q")||"").trim();const initial=term||"all";const initialPage=Math.max(1,Number(params.get("page"))||1);const initialSort=SORTS.some(([v])=>v===params.get("sort"))?params.get("sort"):DEFAULT_SORT;const initialDuration=["all","short","medium","long"].includes(params.get("duration"))?(params.get("duration")||"all"):"all";const initialProduction=["all","professional","homemade"].includes(params.get("production"))?(params.get("production")||PRODUCTION.ALL):PRODUCTION.ALL;setQuery(term);setDuration(initialDuration);setProduction(initialProduction);load({query:initial,page:initialPage,sort:initialSort,duration:initialDuration,production:initialProduction});loadCategories();},[ageOk]);
+  // JuicyAds PopUnders: the network's snippet is injected only once the visitor
+  // has confirmed they are 18+, so the age gate stays the first thing they see
+  // and the "under 18" exit never carries an ad. Idempotent per page load; off
+  // in dev/test builds (see src/ads.js).
+  useEffect(()=>{if(ageOk)loadPopunderAds();},[ageOk]);
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
