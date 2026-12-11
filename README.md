@@ -175,10 +175,12 @@ injected into the body by the `ageOk` effect in `src/App.jsx`.
 <script>juicy_adzone = '1139618';</script>
 <script src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>
 
-<!-- Display banner: a slot the loader fills in place -->
+<!-- Display banners: slots the one loader fills in place -->
 <ins id="1139619" data-width="300" data-height="100"></ins>
+<ins id="1139624" data-width="632" data-height="190"></ins>
 <script src="https://poweredby.jads.co/js/jads.js"></script>
 <script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139619});</script>
+<script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139624});</script>
 ```
 
 Both config globals are read when their loader executes, so `src/ads.js` assigns
@@ -189,13 +191,27 @@ properties rather than inline `<script>`s, so a future CSP needs no allowance fo
 them. `loadAds()` in `src/ads.js` is the single entry point for the page-level
 units; a new zone is added there, not at the call site.
 
-The display banner is the exception: it is a **slot**, so the `<ins>` has to
-exist before the queue is processed. `src/AdBanner.jsx` renders that slot (exact
-id, `data-width`, `data-height`) below the header and queues the bid from an
-effect, which runs after React commits the element. The component is mounted once
-in the app shell and left mounted — re-creating the `<ins>` on a route change
-would throw away the creative the network rendered into it. It is not part of
+The display banners are the exception: they are **slots**, so each `<ins>` has to
+exist before the queue is processed. `src/AdBanner.jsx` renders a slot with the
+exact id and `data-*` size from `JUICYADS_SLOTS`, then queues that zone from an
+effect, which runs after React commits the element. Two slots run:
+
+| Slot | Zone | Size | Placed | Renders when |
+|---|---|---|---|---|
+| `banner` | 1139619 | 300×100 | below the header | always (after the gate) |
+| `leaderboard` | 1139624 | 632×190 | above the footer | viewport ≥ 760px |
+
+Both share the single `jads.js` loader: the first call injects it, the second only
+adds its queue entry. `setDisplayAdQueue()` keeps **one entry per zone ever**, so
+a re-render or StrictMode's double effect cannot bid the same slot twice. Slots
+are mounted once in the app shell and left mounted — re-creating an `<ins>` on a
+route change would throw away the creative painted into it. They are not part of
 `loadAds()` for the same reason.
+
+`minViewport` exists because a 632px creative on a 360px phone either overflows
+the layout or gets clipped, and bidding for a slot that cannot be shown wastes the
+impression; the leaderboard therefore renders nothing (and asks for no bid)
+below 760px.
 
 Why this lives in `src/ads.js` instead of the HTML:
 
@@ -212,8 +228,8 @@ Why this lives in `src/ads.js` instead of the HTML:
 (a dropped character kills a zone silently; an extra trigger turns ordinary
 buttons into popunder clicks), proves each config global exists before its loader
 is appended, and covers one-shot/duplicate behaviour for every unit.
-`src/AdBanner.test.jsx` checks the slot's id and size, and that it renders
-nothing when ads are off. `src/App.test.jsx` asserts nothing loads before the
+`src/AdBanner.test.jsx` checks each slot's id and size, the viewport guard, and
+that nothing renders (and no bid is queued) when ads are off. `src/App.test.jsx` asserts nothing loads before the
 gate is accepted.
 
 Ad code belongs on catalogue pages only — keep the hand-written policy pages in

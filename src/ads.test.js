@@ -6,6 +6,9 @@ import {
   JUICYADS_DISPLAY_ZONE,
   JUICYADS_FLOAT_SRC,
   JUICYADS_FLOAT_ZONE,
+  JUICYADS_LEADERBOARD_SIZE,
+  JUICYADS_LEADERBOARD_ZONE,
+  JUICYADS_SLOTS,
   JUICYADS_POPUNDER_SRC,
   JUICYADS_POPUNDER_TAGS,
   loadAds,
@@ -40,12 +43,17 @@ describe("JuicyAds units", () => {
       expect(JUICYADS_POPUNDER_TAGS).toEqual(["a", "img"]);
     });
 
-    it("keeps the display zone, loader and slot size exactly as issued", () => {
+    it("keeps both display zones, the shared loader and both slot sizes exactly as issued", () => {
       // The <ins> id and the queued adzone have to agree, and the loader looks
-      // the slot up by that id.
+      // each slot up by that id.
       expect(JUICYADS_DISPLAY_ZONE).toBe(1139619);
-      expect(JUICYADS_DISPLAY_SRC).toBe("https://poweredby.jads.co/js/jads.js");
       expect(JUICYADS_DISPLAY_SIZE).toEqual({ width: "300", height: "100" });
+      expect(JUICYADS_LEADERBOARD_ZONE).toBe(1139624);
+      expect(JUICYADS_LEADERBOARD_SIZE).toEqual({ width: "632", height: "190" });
+      expect(JUICYADS_DISPLAY_SRC).toBe("https://poweredby.jads.co/js/jads.js");
+      expect(JUICYADS_SLOTS.leaderboard).toEqual({
+        zone: 1139624, width: "632", height: "190", minViewport: 760,
+      });
     });
 
     it("keeps the Float Ad zone id and loader exactly as issued", () => {
@@ -169,21 +177,39 @@ describe("JuicyAds units", () => {
       expect(window.adsbyjuicy).toEqual([{ adzone: 1139619 }]);
     });
 
-    it("does nothing when the bare tag is already in the document", () => {
+    it("does not add a second loader when the bare tag is already in the document", () => {
       const existing = document.createElement("script");
       existing.src = JUICYADS_DISPLAY_SRC;
       document.body.appendChild(existing);
 
+      // The bid is still queued — a hand-pasted loader is a loader.
       expect(loadDisplayAd({ enabled: true })).toBeNull();
       expect(document.querySelectorAll(`script[src="${JUICYADS_DISPLAY_SRC}"]`)).toHaveLength(1);
-      // No bid is queued against a loader we did not install.
-      expect(window.adsbyjuicy).toBeUndefined();
+      expect(window.adsbyjuicy).toEqual([{ adzone: 1139619 }]);
     });
 
     it("appends to a queue that already exists", () => {
       window.adsbyjuicy = [{ adzone: 999 }];
       setDisplayAdQueue();
       expect(window.adsbyjuicy).toEqual([{ adzone: 999 }, { adzone: 1139619 }]);
+    });
+
+    it("shares one loader between both slots, one bid each", () => {
+      loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE });
+      const second = loadDisplayAd({ enabled: true, zone: JUICYADS_LEADERBOARD_ZONE });
+
+      // Second call has nothing to inject, but its slot is still queued.
+      expect(second).toBeNull();
+      expect(displays()).toHaveLength(1);
+      expect(window.adsbyjuicy).toEqual([{ adzone: 1139619 }, { adzone: 1139624 }]);
+    });
+
+    it("never queues the same zone twice, however often the slot remounts", () => {
+      loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE });
+      loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE });
+      loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE });
+
+      expect(window.adsbyjuicy).toEqual([{ adzone: 1139619 }]);
     });
   });
 

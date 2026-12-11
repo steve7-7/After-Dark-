@@ -394,4 +394,6 @@ a.performer-link-icon:hover{background:#f16a8b;color:#1a1014}
    not jump when the creative paints; an unfilled slot is simply blank space. */
 .ad-banner{display:flex;justify-content:center;margin:22px auto 0;min-height:100px;max-width:100%;overflow:hidden}
 .ad-banner ins{display:block;width:300px;height:100px;text-decoration:none;background:transparent}
+.ad-banner-leaderboard{margin:30px auto 6px;min-height:190px}
+.ad-banner-leaderboard ins{width:632px;height:190px;max-width:100%}
 @media(max-width:760px){.ad-banner{margin-top:16px;min-height:90px}.ad-banner ins{max-width:100%}}

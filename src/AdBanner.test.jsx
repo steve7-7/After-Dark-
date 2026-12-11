@@ -2,7 +2,13 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdBanner from "./AdBanner.jsx";
-import { JUICYADS_DISPLAY_SIZE, JUICYADS_DISPLAY_ZONE, loadDisplayAd } from "./ads.js";
+import {
+  JUICYADS_DISPLAY_SIZE,
+  JUICYADS_DISPLAY_ZONE,
+  JUICYADS_LEADERBOARD_SIZE,
+  JUICYADS_LEADERBOARD_ZONE,
+  loadDisplayAd,
+} from "./ads.js";
 
 // Keep the real constants, stub only the network call.
 vi.mock("./ads.js", async (importOriginal) => {
@@ -31,6 +37,43 @@ describe("AdBanner", () => {
     expect(container.querySelector("ins")).toBeNull();
     expect(screen.queryByLabelText("Advertisement")).toBeNull();
     expect(loadDisplayAd).not.toHaveBeenCalled();
+  });
+
+  it("renders the leaderboard slot with its own id and size", () => {
+    const { container } = render(<AdBanner slot="leaderboard" enabled />);
+    const ins = container.querySelector("ins");
+
+    expect(ins.id).toBe(String(JUICYADS_LEADERBOARD_ZONE));
+    expect(ins.getAttribute("data-width")).toBe(JUICYADS_LEADERBOARD_SIZE.width);
+    expect(ins.getAttribute("data-height")).toBe(JUICYADS_LEADERBOARD_SIZE.height);
+    expect(loadDisplayAd).toHaveBeenCalledWith({ zone: JUICYADS_LEADERBOARD_ZONE });
+  });
+
+  it("does not bid for a slot the viewport cannot fit", () => {
+    // 632px creative, 360px phone: no slot, no impression.
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const { container } = render(<AdBanner slot="leaderboard" enabled />);
+
+    expect(container.querySelector("ins")).toBeNull();
+    expect(loadDisplayAd).not.toHaveBeenCalled();
+    delete window.matchMedia;
+  });
+
+  it("bids for the leaderboard once the viewport is wide enough", () => {
+    window.matchMedia = vi.fn().mockReturnValue({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    });
+    const { container } = render(<AdBanner slot="leaderboard" enabled />);
+
+    expect(container.querySelector("ins")).not.toBeNull();
+    expect(loadDisplayAd).toHaveBeenCalledWith({ zone: JUICYADS_LEADERBOARD_ZONE });
+    delete window.matchMedia;
   });
 
   it("labels the slot as an advertisement", () => {

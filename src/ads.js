@@ -11,10 +11,12 @@
 //     <script>juicy_adzone = '1139618';</script>
 //     <script src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>
 //
-//   Display banner (v3.0), a slot plus its loader
+//   Display banners (v3.0), slots plus one shared loader
 //     <ins id="1139619" data-width="300" data-height="100"></ins>
+//     <ins id="1139624" data-width="632" data-height="190"></ins>
 //     <script src="https://poweredby.jads.co/js/jads.js"></script>
 //     <script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139619});</script>
+//     <script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139624});</script>
 //
 // In both pairs the first tag is configuration, not decoration. The loaders read
 // their settings when they execute, so the global has to be assigned *before*
@@ -54,11 +56,21 @@ export const JUICYADS_POPUNDER_TAGS = Object.freeze(["a", "img"]);
 export const JUICYADS_FLOAT_SRC = "https://poweredby.jads.co/js/jfc.js";
 export const JUICYADS_FLOAT_ZONE = "1139618";
 
-/** Display banner: loader, zone id (a number, as the panel's queue push sends it)
- * and the slot's dimensions. */
+/** Display banners: one shared loader, one queue entry per slot. Zone ids are
+ * numbers, as the panel's queue push sends them. */
 export const JUICYADS_DISPLAY_SRC = "https://poweredby.jads.co/js/jads.js";
 export const JUICYADS_DISPLAY_ZONE = 1139619;
 export const JUICYADS_DISPLAY_SIZE = Object.freeze({ width: "300", height: "100" });
+export const JUICYADS_LEADERBOARD_ZONE = 1139624;
+export const JUICYADS_LEADERBOARD_SIZE = Object.freeze({ width: "632", height: "190" });
+
+// Slot presets. `minViewport` keeps a slot off small screens: a 632px wide
+// creative on a 360px phone either overflows the layout or gets clipped, and
+// bidding for a slot that cannot be shown wastes the impression.
+export const JUICYADS_SLOTS = Object.freeze({
+  banner: Object.freeze({ zone: JUICYADS_DISPLAY_ZONE, width: "300", height: "100", minViewport: 0 }),
+  leaderboard: Object.freeze({ zone: JUICYADS_LEADERBOARD_ZONE, width: "632", height: "190", minViewport: 760 }),
+});
 
 // Marks the injected elements so a second call can recognise them. Data
 // attributes are used rather than src selectors because the URLs contain
@@ -152,9 +164,13 @@ export function loadFloatAd({
 }
 
 /**
- * Queue a display banner for the loader to render.
+ * Queue a display slot for the loader to render.
  * The v3.0 snippet does this inline: `(adsbyjuicy = window.adsbyjuicy || [])
  * .push({'adzone': 1139619})`. Same global, same payload.
+ *
+ * One entry per zone, ever: both banners share a single loader, and a React
+ * re-render or StrictMode's double effect must not queue a second bid — that
+ * would double the impressions on a slot we only have one of.
  */
 export function setDisplayAdQueue({
   doc = typeof document === "undefined" ? null : document,
@@ -163,17 +179,23 @@ export function setDisplayAdQueue({
   const view = windowOf(doc);
   if (!view) return null;
   view.adsbyjuicy = view.adsbyjuicy || [];
-  view.adsbyjuicy.push({ adzone: zone });
+  const queued = view.adsbyjuicy.some((bid) => bid && bid.adzone === zone);
+  if (!queued) view.adsbyjuicy.push({ adzone: zone });
   return view.adsbyjuicy;
 }
 
 /**
- * Inject the display loader once and queue its one zone.
+ * Queue one display slot and make sure the shared loader is on the page.
  *
- * The bid is for a specific slot: `<ins id="1139619">` has to be in the DOM (the
- * AdBanner component renders it) or the loader has nothing to fill. That is why
- * this unit is not part of loadAds(): it belongs to the component that owns the
- * slot, and it must run after that slot exists.
+ * The bid is for a specific slot: `<ins id="1139619">` (or `1139624`) has to be
+ * in the DOM — the AdBanner component renders it — or the loader has nothing to
+ * fill. That is why this unit is not part of loadAds(): it belongs to the
+ * component that owns the slot, and it must run after that slot exists.
+ *
+ * `jads.js` is loaded once for every slot; the second call queues its zone and
+ * returns null because there is nothing left to inject.
+ *
+ * @returns the created <script>, or null when the loader was already present.
  */
 export function loadDisplayAd({
   doc = typeof document === "undefined" ? null : document,
@@ -182,9 +204,12 @@ export function loadDisplayAd({
   zone = JUICYADS_DISPLAY_ZONE,
 } = {}) {
   if (!enabled || !doc || !doc.body) return null;
-  if (alreadyInjected(doc, { src, marker: DISPLAY_MARKER })) return null;
 
+  // Queue first, unconditionally: with a shared loader the queue is the only
+  // thing that distinguishes a second slot from a duplicate call.
   setDisplayAdQueue({ doc, zone });
+
+  if (alreadyInjected(doc, { src, marker: DISPLAY_MARKER })) return null;
   return injectScript(doc, { src, marker: DISPLAY_MARKER, dataCfasync: true });
 }
 
