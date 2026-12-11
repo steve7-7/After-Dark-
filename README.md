@@ -118,6 +118,26 @@ provider API is unreachable the build still succeeds using the committed
 snapshot and the keyword hubs in `src/content.js` — including the `/watch/<id>/`
 pages and category hubs, which are built from the snapshot rather than skipped.
 
+## Site verification tags
+
+JuicyAds (publisher verification) and Google Search Console both prove ownership
+by fetching the live homepage and looking for a `<meta>` tag **inside `<head>`**.
+Neither runs JavaScript, so the tags live in the static HTML:
+
+- `index.html` — what Vite builds `dist/index.html` from; this is the file whose
+  head GitHub Pages serves at `/`.
+- `scripts/lib/verification.mjs` — the single source of truth. It renders the
+  tags into every generated page (`scripts/lib/page-shell.mjs`) and lets
+  `scripts/prerender-shell.mjs` restore any that go missing after `vite build`.
+- `src/verification.test.js` — fails if the tokens drift between `index.html` and
+  the build guard, or if a tag ends up outside `<head>`.
+
+Do **not** put these tags in a React component: React writes into `<body>`, and a
+`<meta>` rendered there is ignored by every verifier — and a `<meta>` written
+without JSX's self-closing slash (`<meta ... >` instead of `<meta ... />`) breaks
+the Vite build outright. File-based verification files go in `public/` and must
+keep the exact filename the network gave you (no ` (1)` suffixes).
+
 ## API methods used
 - `GET /video/search/`
 - `GET /categories/`

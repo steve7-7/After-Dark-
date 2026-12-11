@@ -3,6 +3,14 @@
 // prerender-shell.mjs render identical markup without importing each other
 // (both run main() on import).
 
+import { verificationMetaTags } from "./verification.mjs";
+
+// Site-ownership tags (JuicyAds, Google Search Console) belong on every page:
+// verifiers sometimes fetch a deep URL instead of the root, and a tag that only
+// exists on "/" fails that check. Rendered once here so every generated page
+// carries the same head.
+const VERIFICATION_META = verificationMetaTags().join("\n");
+
 // `base` defaults to the live origin; callers pass SITE.baseUrl when they have it.
 const esc = (value = "") =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -13,6 +21,7 @@ export const shell = ({ title, description, canonical, image, body, robots = "in
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+${VERIFICATION_META}
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="rating" content="adult">
