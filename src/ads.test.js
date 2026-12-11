@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
-import { JUICYADS_POPUNDER_SRC, loadPopunderAds } from "./ads.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  JUICYADS_POPUNDER_SRC,
+  JUICYADS_POPUNDER_TAGS,
+  loadPopunderAds,
+  setPopunderTriggerTags,
+} from "./ads.js";
 
 const injected = () => [...document.querySelectorAll("script[data-juicyads-popunder]")];
 
@@ -8,13 +13,44 @@ describe("JuicyAds popunder loader", () => {
   beforeEach(() => {
     document.head.innerHTML = "";
     document.body.innerHTML = "";
+    delete window.juicy_tags;
   });
+  afterEach(() => vi.restoreAllMocks());
 
   it("keeps the network's snippet parameters byte for byte", () => {
     // A dropped character in `c=` silently kills the zone; this is the guard.
     expect(JUICYADS_POPUNDER_SRC).toBe(
       "https://js.juicyads.com/jp.php?c=447403u2r244u4r2p2f4z2c484&u=https%3A%2F%2Fwww.juicyads.rocks",
     );
+  });
+
+  it("publishes the v3.2P trigger list, exactly ['a','img']", () => {
+    // The dashboard's inline tag is `var juicy_tags = ['a', 'img']`. Without it
+    // the loader falls back to its default and stops popping; with extras the
+    // popunder would hijack clicks on things like buttons and the search form.
+    expect(JUICYADS_POPUNDER_TAGS).toEqual(["a", "img"]);
+    loadPopunderAds({ enabled: true });
+    expect(window.juicy_tags).toEqual(["a", "img"]);
+    expect(Array.isArray(window.juicy_tags)).toBe(true);
+  });
+
+  it("sets juicy_tags before the loader is appended, as the snippet's tag order does", () => {
+    let tagsAtAppend;
+    const append = document.body.appendChild.bind(document.body);
+    vi.spyOn(document.body, "appendChild").mockImplementation((node) => {
+      tagsAtAppend = window.juicy_tags;
+      return append(node);
+    });
+
+    loadPopunderAds({ enabled: true });
+
+    expect(tagsAtAppend).toEqual(["a", "img"]);
+  });
+
+  it("hands the loader its own copy, not the frozen constant", () => {
+    setPopunderTriggerTags();
+    window.juicy_tags.push("button"); // simulate the network's script mutating it
+    expect(JUICYADS_POPUNDER_TAGS).toEqual(["a", "img"]);
   });
 
   it("injects the script into the body, once", () => {
@@ -45,10 +81,13 @@ describe("JuicyAds popunder loader", () => {
     // vitest runs with PROD=false; the real deploy sets it to true.
     expect(loadPopunderAds()).toBeNull();
     expect(injected()).toHaveLength(0);
+    // No global leaked into a build that never loads the ad.
+    expect(window.juicy_tags).toBeUndefined();
   });
 
   it("can be switched off for an ad-free deploy", () => {
     expect(loadPopunderAds({ enabled: false })).toBeNull();
     expect(injected()).toHaveLength(0);
+    expect(window.juicy_tags).toBeUndefined();
   });
 });

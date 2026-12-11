@@ -140,15 +140,26 @@ keep the exact filename the network gave you (no ` (1)` suffixes).
 
 ## Advertising (JuicyAds)
 
-The site runs the JuicyAds **PopUnders v3** zone
-`c=447403u2r244u4r2p2f4z2c484`. The snippet is not pasted into `index.html`:
+The site runs the JuicyAds **PopUnders v3.2P** zone
+`c=447403u2r244u4r2p2f4z2c484`. The dashboard hands out two tags, and both are
+represented in `src/ads.js` — the inline config becomes a `<body>` script
+injected by the `ageOk` effect in `src/App.jsx`:
 
-```js
-// src/ads.js — injected by the ageOk effect in src/App.jsx
-https://js.juicyads.com/jp.php?c=447403u2r244u4r2p2f4z2c484&u=https%3A%2F%2Fwww.juicyads.rocks
+```html
+<!-- tag 1: trigger list, as window.juicy_tags -->
+<script>var juicy_tags = ["a", "img"];</script>
+
+<!-- tag 2: the loader itself -->
+<script src="https://js.juicyads.com/jp.php?c=447403u2r244u4r2p2f4z2c484&u=https%3A%2F%2Fwww.juicyads.rocks"></script>
 ```
 
-Why it lives in `src/ads.js` instead of the HTML:
+`juicy_tags` is the trigger list: the loader only pops under clicks on links and
+images, i.e. listing cards and thumbnails. It is read when the loader executes,
+so it is assigned *before* the script tag is appended; leave it out and the zone
+falls back to its own default and stops popping. It is set as a window property
+rather than an inline `<script>`, so a future CSP needs no allowance for it.
+
+Why this lives in `src/ads.js` instead of the HTML:
 
 - **It loads after the age gate is accepted**, never before. The gate is the
   first thing a visitor sees; the "I am under 18" exit carries no ad at all.
@@ -158,9 +169,11 @@ Why it lives in `src/ads.js` instead of the HTML:
   `VITE_DISABLE_ADS=1 npm run build` produces an ad-free deploy for debugging.
 - **In the body**, where the network expects the tag.
 
-`src/ads.test.js` pins the zone string byte for byte (a dropped character kills
-the zone silently) and covers the one-shot/duplicate behaviour;
-`src/App.test.jsx` asserts nothing loads before the gate is accepted.
+`src/ads.test.js` pins the zone string and the trigger list byte for byte (a
+dropped character kills the zone silently; an extra trigger turns ordinary
+buttons into popunder clicks), proves `juicy_tags` exists before the loader is
+appended, and covers the one-shot/duplicate behaviour. `src/App.test.jsx` asserts
+nothing loads before the gate is accepted.
 
 Ad zone code belongs on catalogue pages only — keep the hand-written policy
 pages in `public/` (`about`, `privacy`, `terms`, `contact`, `report`) ad-free.
