@@ -82,6 +82,7 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
   return <>
     <div className="notice"><ShieldCheck size={14}/> Adults only · Browse responsibly · <a href="#safety">Safety information</a></div>
     <header className="topbar">
+      <meta name="juicyads-site-verification" content="7b65b28360d6ae1ca20c99f56c168248">
       <a className="brand" href="/"><span className="brand-mark">AD</span><span>AFTER<span className="brand-accent">DARK</span><small>VIDEO DISCOVERY</small></span></a>
       <nav className={mobileMenu ? "nav open" : "nav"}>
         <a href="/" onClick={() => setMobileMenu(false)}><Flame size={16}/> Discover</a>
