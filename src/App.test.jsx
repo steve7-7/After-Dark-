@@ -4,9 +4,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { getCategories, getPerformers, getVideoById, searchVideos } from "./api";
-import { loadPopunderAds } from "./ads.js";
+import { loadAds } from "./ads.js";
 
-vi.mock("./ads.js", () => ({ loadPopunderAds: vi.fn() }));
+vi.mock("./ads.js", () => ({ loadAds: vi.fn() }));
 
 vi.mock("./api", () => ({
   searchVideos: vi.fn(),
@@ -27,7 +27,7 @@ beforeEach(() => {
   searchVideos.mockResolvedValue({ videos: [sampleVideo], total_pages: 1, total_count: 1 });
   getCategories.mockResolvedValue({ categories: [] });
   getPerformers.mockResolvedValue({ pornstars: [], total_pages: 1 });
-  loadPopunderAds.mockClear();
+  loadAds.mockClear();
 });
 afterEach(() => cleanup());
 
@@ -93,19 +93,19 @@ describe("core discovery flows", () => {
     expect(searchVideos).toHaveBeenCalled();
   });
 
-  it("loads the JuicyAds popunder only after the age gate is accepted", async () => {
+  it("loads the JuicyAds units only after the age gate is accepted", async () => {
     render(<App />);
     expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
     // Nothing is injected while the confirmation is still on screen.
-    expect(loadPopunderAds).not.toHaveBeenCalled();
+    expect(loadAds).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
-    await waitFor(() => expect(loadPopunderAds).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(loadAds).toHaveBeenCalledTimes(1));
   });
 
-  it("loads the popunder on mount for a returning visitor who already confirmed", async () => {
+  it("loads the ads on mount for a returning visitor who already confirmed", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     render(<App />);
-    await waitFor(() => expect(loadPopunderAds).toHaveBeenCalled());
+    await waitFor(() => expect(loadAds).toHaveBeenCalled());
     expect(screen.queryByRole("heading", { name: "Adults only" })).toBeNull();
   });
 

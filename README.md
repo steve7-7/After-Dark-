@@ -162,45 +162,49 @@ confirmation URL, match that path exactly and delete the other.
 
 ## Advertising (JuicyAds)
 
-The site runs the JuicyAds **PopUnders v3.2P** zone
-`c=447403u2r244u4r2p2f4z2c484`. The dashboard hands out two tags, and both are
-represented in `src/ads.js` — the inline config becomes a `<body>` script
-injected by the `ageOk` effect in `src/App.jsx`:
+Two units run, both from the JuicyAds dashboard. Each is a pair of tags: an
+inline config tag followed by a loader. Both pairs live in `src/ads.js` and are
+injected into the body by the `ageOk` effect in `src/App.jsx`.
 
 ```html
-<!-- tag 1: trigger list, as window.juicy_tags -->
+<!-- PopUnders v3.2P: trigger list becomes window.juicy_tags -->
 <script>var juicy_tags = ["a", "img"];</script>
-
-<!-- tag 2: the loader itself -->
 <script src="https://js.juicyads.com/jp.php?c=447403u2r244u4r2p2f4z2c484&u=https%3A%2F%2Fwww.juicyads.rocks"></script>
+
+<!-- Float Ad: zone id becomes window.juicy_adzone -->
+<script>juicy_adzone = '1139618';</script>
+<script src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>
 ```
 
-`juicy_tags` is the trigger list: the loader only pops under clicks on links and
-images, i.e. listing cards and thumbnails. It is read when the loader executes,
-so it is assigned *before* the script tag is appended; leave it out and the zone
-falls back to its own default and stops popping. It is set as a window property
-rather than an inline `<script>`, so a future CSP needs no allowance for it.
+Both config globals are read when their loader executes, so `src/ads.js` assigns
+them *before* appending each script — the same order as the snippets. Miss one
+and the failure is silent: no `juicy_tags` and the popunder stops popping, no
+`juicy_adzone` and `jfc.js` has nothing to draw. They are set as window
+properties rather than inline `<script>`s, so a future CSP needs no allowance for
+them. `loadAds()` in `src/ads.js` is the single entry point; a new zone is added
+there, not at the call site.
 
 Why this lives in `src/ads.js` instead of the HTML:
 
 - **It loads after the age gate is accepted**, never before. The gate is the
   first thing a visitor sees; the "I am under 18" exit carries no ad at all.
-- **Once per page load.** A re-render, StrictMode's double effect or a
-  client-side route change does not inject a second copy.
+- **Once per page load, per unit.** A re-render, StrictMode's double effect or a
+  route change cannot add a second copy — double-loading a zone is a policy
+  violation and draws two floats.
 - **Production builds only.** `npm run dev` and the test suite stay ad-free.
   `VITE_DISABLE_ADS=1 npm run build` produces an ad-free deploy for debugging.
-- **In the body**, where the network expects the tag.
+- **In the body**, where the network expects the tags.
 
-`src/ads.test.js` pins the zone string and the trigger list byte for byte (a
-dropped character kills the zone silently; an extra trigger turns ordinary
-buttons into popunder clicks), proves `juicy_tags` exists before the loader is
-appended, and covers the one-shot/duplicate behaviour. `src/App.test.jsx` asserts
-nothing loads before the gate is accepted.
+`src/ads.test.js` pins both zone strings and the trigger list byte for byte (a
+dropped character kills a zone silently; an extra trigger turns ordinary buttons
+into popunder clicks), proves each config global exists before its loader is
+appended, and covers the one-shot/duplicate behaviour for both units.
+`src/App.test.jsx` asserts nothing loads before the gate is accepted.
 
-Ad zone code belongs on catalogue pages only — keep the hand-written policy
-pages in `public/` (`about`, `privacy`, `terms`, `contact`, `report`) ad-free.
-If JuicyAds gives you an `ads.txt` line, drop `public/ads.txt` in so the file is
-served from the site root.
+Ad code belongs on catalogue pages only — keep the hand-written policy pages in
+`public/` (`about`, `privacy`, `terms`, `contact`, `report`) ad-free. If JuicyAds
+gives you an `ads.txt` line, drop `public/ads.txt` in so the file is served from
+the site root.
 
 ## API methods used
 - `GET /video/search/`
