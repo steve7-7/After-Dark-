@@ -174,6 +174,11 @@ injected into the body by the `ageOk` effect in `src/App.jsx`.
 <!-- Float Ad: zone id becomes window.juicy_adzone -->
 <script>juicy_adzone = '1139618';</script>
 <script src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>
+
+<!-- Display banner: a slot the loader fills in place -->
+<ins id="1139619" data-width="300" data-height="100"></ins>
+<script src="https://poweredby.jads.co/js/jads.js"></script>
+<script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139619});</script>
 ```
 
 Both config globals are read when their loader executes, so `src/ads.js` assigns
@@ -181,8 +186,16 @@ them *before* appending each script — the same order as the snippets. Miss one
 and the failure is silent: no `juicy_tags` and the popunder stops popping, no
 `juicy_adzone` and `jfc.js` has nothing to draw. They are set as window
 properties rather than inline `<script>`s, so a future CSP needs no allowance for
-them. `loadAds()` in `src/ads.js` is the single entry point; a new zone is added
-there, not at the call site.
+them. `loadAds()` in `src/ads.js` is the single entry point for the page-level
+units; a new zone is added there, not at the call site.
+
+The display banner is the exception: it is a **slot**, so the `<ins>` has to
+exist before the queue is processed. `src/AdBanner.jsx` renders that slot (exact
+id, `data-width`, `data-height`) below the header and queues the bid from an
+effect, which runs after React commits the element. The component is mounted once
+in the app shell and left mounted — re-creating the `<ins>` on a route change
+would throw away the creative the network rendered into it. It is not part of
+`loadAds()` for the same reason.
 
 Why this lives in `src/ads.js` instead of the HTML:
 
@@ -195,11 +208,13 @@ Why this lives in `src/ads.js` instead of the HTML:
   `VITE_DISABLE_ADS=1 npm run build` produces an ad-free deploy for debugging.
 - **In the body**, where the network expects the tags.
 
-`src/ads.test.js` pins both zone strings and the trigger list byte for byte (a
-dropped character kills a zone silently; an extra trigger turns ordinary buttons
-into popunder clicks), proves each config global exists before its loader is
-appended, and covers the one-shot/duplicate behaviour for both units.
-`src/App.test.jsx` asserts nothing loads before the gate is accepted.
+`src/ads.test.js` pins all three zone idents and the trigger list byte for byte
+(a dropped character kills a zone silently; an extra trigger turns ordinary
+buttons into popunder clicks), proves each config global exists before its loader
+is appended, and covers one-shot/duplicate behaviour for every unit.
+`src/AdBanner.test.jsx` checks the slot's id and size, and that it renders
+nothing when ads are off. `src/App.test.jsx` asserts nothing loads before the
+gate is accepted.
 
 Ad code belongs on catalogue pages only — keep the hand-written policy pages in
 `public/` (`about`, `privacy`, `terms`, `contact`, `report`) ad-free. If JuicyAds

@@ -6,7 +6,10 @@ import App from "./App";
 import { getCategories, getPerformers, getVideoById, searchVideos } from "./api";
 import { loadAds } from "./ads.js";
 
-vi.mock("./ads.js", () => ({ loadAds: vi.fn() }));
+vi.mock("./ads.js", async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, loadAds: vi.fn(), loadDisplayAd: vi.fn() };
+});
 
 vi.mock("./api", () => ({
   searchVideos: vi.fn(),

@@ -11,6 +11,11 @@
 //     <script>juicy_adzone = '1139618';</script>
 //     <script src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>
 //
+//   Display banner (v3.0), a slot plus its loader
+//     <ins id="1139619" data-width="300" data-height="100"></ins>
+//     <script src="https://poweredby.jads.co/js/jads.js"></script>
+//     <script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139619});</script>
+//
 // In both pairs the first tag is configuration, not decoration. The loaders read
 // their settings when they execute, so the global has to be assigned *before*
 // the external script is appended:
@@ -49,13 +54,20 @@ export const JUICYADS_POPUNDER_TAGS = Object.freeze(["a", "img"]);
 export const JUICYADS_FLOAT_SRC = "https://poweredby.jads.co/js/jfc.js";
 export const JUICYADS_FLOAT_ZONE = "1139618";
 
+/** Display banner: loader, zone id (a number, as the panel's queue push sends it)
+ * and the slot's dimensions. */
+export const JUICYADS_DISPLAY_SRC = "https://poweredby.jads.co/js/jads.js";
+export const JUICYADS_DISPLAY_ZONE = 1139619;
+export const JUICYADS_DISPLAY_SIZE = Object.freeze({ width: "300", height: "100" });
+
 // Marks the injected elements so a second call can recognise them. Data
 // attributes are used rather than src selectors because the URLs contain
 // characters (=, &, %, :) that make attribute selectors fragile to hand-edit.
 const POPUNDER_MARKER = "data-juicyads-popunder";
 const FLOAT_MARKER = "data-juicyads-float";
+const DISPLAY_MARKER = "data-juicyads-display";
 
-const adsEnabled = () =>
+export const adsEnabled = () =>
   import.meta.env.PROD && import.meta.env.VITE_DISABLE_ADS !== "1";
 
 const windowOf = (doc) => doc?.defaultView || (typeof window === "undefined" ? null : window);
@@ -89,11 +101,14 @@ const alreadyInjected = (doc, { src, marker }) =>
   Boolean(doc.querySelector(`script[${marker}]`)) ||
   Array.from(doc.scripts || []).some((script) => script.src === src);
 
-function injectScript(doc, { src, marker, charset }) {
+function injectScript(doc, { src, marker, charset, dataCfasync }) {
   const script = doc.createElement("script");
   script.type = "text/javascript";
   script.src = src;
   if (charset) script.charset = charset;
+  // The panel's display tag carries data-cfasync="false"; kept so the loader is
+  // not deferred by Cloudflare Rocket Loader when the domain sits behind it.
+  if (dataCfasync) script.setAttribute("data-cfasync", "false");
   script.async = true;
   script.setAttribute(marker, "");
   doc.body.appendChild(script);
@@ -137,8 +152,46 @@ export function loadFloatAd({
 }
 
 /**
- * Load every unit the site runs. Called once from App.jsx when the age gate is
- * accepted; adding a zone later means adding it here, not at the call site.
+ * Queue a display banner for the loader to render.
+ * The v3.0 snippet does this inline: `(adsbyjuicy = window.adsbyjuicy || [])
+ * .push({'adzone': 1139619})`. Same global, same payload.
+ */
+export function setDisplayAdQueue({
+  doc = typeof document === "undefined" ? null : document,
+  zone = JUICYADS_DISPLAY_ZONE,
+} = {}) {
+  const view = windowOf(doc);
+  if (!view) return null;
+  view.adsbyjuicy = view.adsbyjuicy || [];
+  view.adsbyjuicy.push({ adzone: zone });
+  return view.adsbyjuicy;
+}
+
+/**
+ * Inject the display loader once and queue its one zone.
+ *
+ * The bid is for a specific slot: `<ins id="1139619">` has to be in the DOM (the
+ * AdBanner component renders it) or the loader has nothing to fill. That is why
+ * this unit is not part of loadAds(): it belongs to the component that owns the
+ * slot, and it must run after that slot exists.
+ */
+export function loadDisplayAd({
+  doc = typeof document === "undefined" ? null : document,
+  enabled = adsEnabled(),
+  src = JUICYADS_DISPLAY_SRC,
+  zone = JUICYADS_DISPLAY_ZONE,
+} = {}) {
+  if (!enabled || !doc || !doc.body) return null;
+  if (alreadyInjected(doc, { src, marker: DISPLAY_MARKER })) return null;
+
+  setDisplayAdQueue({ doc, zone });
+  return injectScript(doc, { src, marker: DISPLAY_MARKER, dataCfasync: true });
+}
+
+/**
+ * Load the page-level units: popunder and float. Called once from App.jsx when
+ * the age gate is accepted; a new page-level zone is added here, not at the call
+ * site. Slot-bound units (the display banner) load from their own component.
  * @returns the scripts that were created, by unit name (null for a no-op).
  */
 export function loadAds(options = {}) {

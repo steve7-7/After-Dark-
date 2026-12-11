@@ -10,6 +10,7 @@ import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown 
 import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
 import { loadAds } from "./ads.js";
+import AdBanner from "./AdBanner.jsx";
 import VideoCard from "./VideoCard";
 import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
@@ -700,6 +701,10 @@ export default function App() {
   },[]);
   return <div className="app-shell">
     <Header mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
+    {/* Display slot: mounted once below the header and left mounted so the
+        network keeps ownership of the <ins> it fills. Renders only after the
+        gate is accepted, and only in production builds. */}
+    {ageOk&&<AdBanner/>}
     {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performers"&&<PerformersPage/>}
