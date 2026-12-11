@@ -76,6 +76,22 @@ describe("AdBanner", () => {
     delete window.matchMedia;
   });
 
+  it("keeps the ad when the network replaces our <ins> with its iframe", () => {
+    // jads.js swaps the <ins> for an iframe it builds, deleting a node React
+    // would otherwise still be tracking. A later render must not resurrect the
+    // slot or throw; the container is React's, its contents are the network's.
+    const { container, rerender } = render(<AdBanner enabled />);
+    const ins = container.querySelector("ins");
+    const frame = document.createElement("iframe");
+    frame.src = "https://poweredby.jads.co/adshow.php?adzone=1139619";
+    ins.replaceWith(frame);
+
+    rerender(<AdBanner enabled />);
+
+    expect(container.querySelector("iframe")).toBe(frame);
+    expect(container.querySelectorAll("ins")).toHaveLength(0);
+  });
+
   it("labels the slot as an advertisement", () => {
     render(<AdBanner enabled />);
     expect(screen.getByLabelText("Advertisement")).toBeTruthy();

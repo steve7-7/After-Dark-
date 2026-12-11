@@ -96,7 +96,15 @@ export function setPopunderTriggerTags({
   return view.juicy_tags;
 }
 
-/** Publish the float zone id. */
+/**
+ * Publish the float zone id.
+ *
+ * `juicy_adzone` is what jfc.js uses to build the ad request. It also tests
+ * `adzone >= 678266` (the old global name) inside its mobile branch — on a phone
+ * that expression throws `ReferenceError: adzone is not defined` before anything
+ * renders, which kills the float on mobile only. Publishing both names is the
+ * documented value under the name their code actually reads.
+ */
 export function setFloatAdZone({
   doc = typeof document === "undefined" ? null : document,
   zone = JUICYADS_FLOAT_ZONE,
@@ -104,6 +112,7 @@ export function setFloatAdZone({
   const view = windowOf(doc);
   if (!view) return null;
   view.juicy_adzone = zone;
+  view.adzone = zone;
   return view.juicy_adzone;
 }
 
@@ -192,10 +201,19 @@ export function setDisplayAdQueue({
  * fill. That is why this unit is not part of loadAds(): it belongs to the
  * component that owns the slot, and it must run after that slot exists.
  *
- * `jads.js` is loaded once for every slot; the second call queues its zone and
- * returns null because there is nothing left to inject.
+ * `jads.js` is loaded once for every slot: the first call injects it, the second
+ * adds its bid to the same queue.
  *
- * @returns the created <script>, or null when the loader was already present.
+ * The catch is that the loader drains that queue exactly once, when it executes
+ * — `Fe()` in jads.js walks `window.adsbyjuicy`, paints each slot and never
+ * looks at the queue again (there is no push hook). A slot that only appears
+ * afterwards — the leaderboard once the window is widened past 760px, or a slot
+ * React remounts — would be queued and silently ignored. So when the loader has
+ * already run and this zone's <ins> is still sitting there unpainted, it is
+ * called again; jads.js is re-runnable (its `a.loaded` guard is never set) and
+ * skips zones whose <ins> it has already replaced with an iframe.
+ *
+ * @returns the created <script>, or null when nothing was injected.
  */
 export function loadDisplayAd({
   doc = typeof document === "undefined" ? null : document,
@@ -209,7 +227,20 @@ export function loadDisplayAd({
   // thing that distinguishes a second slot from a duplicate call.
   setDisplayAdQueue({ doc, zone });
 
-  if (alreadyInjected(doc, { src, marker: DISPLAY_MARKER })) return null;
+  if (!alreadyInjected(doc, { src, marker: DISPLAY_MARKER })) {
+    return injectScript(doc, { src, marker: DISPLAY_MARKER, dataCfasync: true });
+  }
+
+  // Already injected. Has it run, and is our slot still waiting?
+  const view = windowOf(doc);
+  const consumed = Boolean(view?.adsbyjuicy?.adsbyjuicy?.loaded);
+  const slot = doc.getElementById(String(zone));
+  if (!consumed || !slot) return null;
+  // One retry per slot element: if the re-run could not paint it, stop rather
+  // than inject the loader on every render.
+  if (slot.getAttribute("data-juicy-retry") === "1") return null;
+  slot.setAttribute("data-juicy-retry", "1");
+
   return injectScript(doc, { src, marker: DISPLAY_MARKER, dataCfasync: true });
 }
 
