@@ -135,8 +135,30 @@ Neither runs JavaScript, so the tags live in the static HTML:
 Do **not** put these tags in a React component: React writes into `<body>`, and a
 `<meta>` rendered there is ignored by every verifier — and a `<meta>` written
 without JSX's self-closing slash (`<meta ... >` instead of `<meta ... />`) breaks
-the Vite build outright. File-based verification files go in `public/` and must
-keep the exact filename the network gave you (no ` (1)` suffixes).
+the Vite build outright.
+
+### File-based verification (Magenet)
+
+Magenet (`cp.magenet.com`) verifies a publisher site by fetching a token file
+from the domain root, so the file goes in `public/` — anything there is copied to
+`dist/` unchanged and served from `/`. Two rules:
+
+- **The name must be exact.** Browser downloads append a suffix on a second
+  download (`hash.txt (1).html`); that file is unreachable at the path the
+  network requests. The name is the whole proof.
+- **The bytes must be exact.** No trailing newline, no BOM, nothing added.
+
+The token here is `927b39da44c5e216e849e634e486d0f0cc9aaa2f` and its content is
+the same 40 hex characters. It is served under both extensions so either
+spelling the dashboard asks for resolves:
+
+```
+https://afterdark.hyper.co.ke/927b39da44c5e216e849e634e486d0f0cc9aaa2f.html
+https://afterdark.hyper.co.ke/927b39da44c5e216e849e634e486d0f0cc9aaa2f.txt
+```
+
+Both files are byte-identical; if Magenet's dashboard shows a different
+confirmation URL, match that path exactly and delete the other.
 
 ## Advertising (JuicyAds)
 
