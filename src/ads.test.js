@@ -146,9 +146,13 @@ describe("JuicyAds units", () => {
       expect(document.querySelectorAll(`script[src="${JUICYADS_FLOAT_SRC}"]`)).toHaveLength(1);
     });
 
-    it("publishes the zone id on demand", () => {
+    it("publishes the zone id on demand, under both names jfc.js reads", () => {
       expect(setFloatAdZone()).toBe("1139618");
       expect(window.juicy_adzone).toBe("1139618");
+      // jfc.js tests `adzone >= 678266` in its mobile branch; without the old
+      // name that throws ReferenceError and the float never loads on a phone.
+      expect(window.adzone).toBe("1139618");
+      expect(window.adzone >= 678266).toBe(true);
     });
   });
 
@@ -202,6 +206,45 @@ describe("JuicyAds units", () => {
       expect(second).toBeNull();
       expect(displays()).toHaveLength(1);
       expect(window.adsbyjuicy).toEqual([{ adzone: 1139619 }, { adzone: 1139624 }]);
+    });
+
+    it("re-runs the loader for a slot that appeared after the queue was drained", () => {
+      // First slot: the loader is injected and runs.
+      expect(loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE })).not.toBeNull();
+      // jads.js leaves this behind after `Fe()` drains the queue.
+      window.adsbyjuicy.adsbyjuicy = { loaded: true };
+
+      // A slot that mounts later (window widened past 760px) with its <ins> in
+      // the DOM: the drained queue means nothing would ever paint it.
+      const late = document.createElement("ins");
+      late.id = String(JUICYADS_LEADERBOARD_ZONE);
+      document.body.appendChild(late);
+
+      expect(loadDisplayAd({ enabled: true, zone: JUICYADS_LEADERBOARD_ZONE })).not.toBeNull();
+      expect(displays()).toHaveLength(2);
+      expect(late.getAttribute("data-juicy-retry")).toBe("1");
+    });
+
+    it("retries a late slot once, not on every render", () => {
+      loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE });
+      window.adsbyjuicy.adsbyjuicy = { loaded: true };
+      const late = document.createElement("ins");
+      late.id = String(JUICYADS_LEADERBOARD_ZONE);
+      document.body.appendChild(late);
+
+      loadDisplayAd({ enabled: true, zone: JUICYADS_LEADERBOARD_ZONE });
+      expect(loadDisplayAd({ enabled: true, zone: JUICYADS_LEADERBOARD_ZONE })).toBeNull();
+      expect(displays()).toHaveLength(2);
+    });
+
+    it("does not re-run the loader for a slot the network already painted", () => {
+      loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE });
+      window.adsbyjuicy.adsbyjuicy = { loaded: true };
+      // Painted slots lose their <ins>: jads.js replaces it with an iframe.
+      expect(document.getElementById(String(JUICYADS_DISPLAY_ZONE))).toBeNull();
+
+      expect(loadDisplayAd({ enabled: true, zone: JUICYADS_DISPLAY_ZONE })).toBeNull();
+      expect(displays()).toHaveLength(1);
     });
 
     it("never queues the same zone twice, however often the slot remounts", () => {

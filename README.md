@@ -213,6 +213,25 @@ the layout or gets clipped, and bidding for a slot that cannot be shown wastes t
 impression; the leaderboard therefore renders nothing (and asks for no bid)
 below 760px.
 
+### Loader quirks these files work around
+
+Read from the shipped scripts, not guessed — each one breaks a slot if ignored:
+
+- **`jads.js` drains its queue exactly once**, when it executes. Its `Fe()`
+  walks `window.adsbyjuicy`, paints each `<ins>` and never looks back (there is
+  no push hook). A slot that appears *after* that — the leaderboard once the
+  window is widened past 760px — would be queued and ignored forever, so
+  `loadDisplayAd()` re-runs the loader for a slot whose `<ins>` is still waiting
+  (once per element, guarded by `data-juicy-retry`).
+- **`jads.js` deletes the `<ins>`** as it paints (`rPE` swaps it for its iframe).
+  If React owned that node, React's tree would point at an element the network
+  removed; the next render could throw or resurrect a stale slot. So `AdBanner`
+  owns an empty `<div>` and creates the `<ins>` imperatively inside it.
+- **`jfc.js` reads a global it never defines.** Its mobile branch evaluates
+  `adzone >= 678266`, but only `juicy_adzone` is ever set by the snippet — on a
+  phone that throws `ReferenceError` and the float never loads. `setFloatAdZone()`
+  publishes both names.
+
 Why this lives in `src/ads.js` instead of the HTML:
 
 - **It loads after the age gate is accepted**, never before. The gate is the
