@@ -4,6 +4,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 import { getCategories, getPerformers, getVideoById, searchVideos } from "./api";
+import { loadPopunderAds } from "./ads.js";
+
+vi.mock("./ads.js", () => ({ loadPopunderAds: vi.fn() }));
 
 vi.mock("./api", () => ({
   searchVideos: vi.fn(),
@@ -24,6 +27,7 @@ beforeEach(() => {
   searchVideos.mockResolvedValue({ videos: [sampleVideo], total_pages: 1, total_count: 1 });
   getCategories.mockResolvedValue({ categories: [] });
   getPerformers.mockResolvedValue({ pornstars: [], total_pages: 1 });
+  loadPopunderAds.mockClear();
 });
 afterEach(() => cleanup());
 
@@ -87,6 +91,22 @@ describe("core discovery flows", () => {
     await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
     await screen.findByText("Sample listing");
     expect(searchVideos).toHaveBeenCalled();
+  });
+
+  it("loads the JuicyAds popunder only after the age gate is accepted", async () => {
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
+    // Nothing is injected while the confirmation is still on screen.
+    expect(loadPopunderAds).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    await waitFor(() => expect(loadPopunderAds).toHaveBeenCalledTimes(1));
+  });
+
+  it("loads the popunder on mount for a returning visitor who already confirmed", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    render(<App />);
+    await waitFor(() => expect(loadPopunderAds).toHaveBeenCalled());
+    expect(screen.queryByRole("heading", { name: "Adults only" })).toBeNull();
   });
 
   it("applies a duration filter and serializes it in the URL", async () => {

@@ -17,7 +17,7 @@ const escapeAttr = (value = "") =>
 export const VERIFICATION_TAGS = Object.freeze([
   Object.freeze({
     name: "juicyads-site-verification",
-    content: "7b65b28360d6ae1ca20c99f56c168248",
+    content: "c4e7addbf90c41eb45ca8dd02207db34",
     service: "JuicyAds publisher verification",
   }),
   Object.freeze({
