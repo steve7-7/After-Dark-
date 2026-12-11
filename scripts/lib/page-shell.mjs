@@ -3,7 +3,14 @@
 // prerender-shell.mjs render identical markup without importing each other
 // (both run main() on import).
 
+import { loadEnv } from "vite";
+import { liveConfigured } from "../../api/live.js";
+import { LIVE_DIRECTORY } from "../../src/live.js";
 import { verificationMetaTags } from "./verification.mjs";
+
+// Like the production React nav, do not advertise an unconfigured directory.
+export const liveNav = liveConfigured(loadEnv("production", process.cwd(), "CHATURBATE_"))
+  ? `<a class="live-nav" href="${LIVE_DIRECTORY.path}">Live Cams</a>` : "";
 
 // Site-ownership tags (JuicyAds, Google Search Console) belong on every page:
 // verifiers sometimes fetch a deep URL instead of the root, and a tag that only
@@ -96,7 +103,7 @@ aside.topic-sidebar-wrap{display:none}
 <body>
 <header class="site">
   <a class="brand" href="/">AFTER<span>DARK</span></a>
-  <nav class="crumbs"><a href="/">Discover</a> · <a href="/category/">All topics</a></nav>
+  <nav class="crumbs"><a href="/">Discover</a>${liveNav ? ` · ${liveNav}` : ""} · <a href="/category/">All topics</a></nav>
 </header>
 ${body}
 <footer class="site">

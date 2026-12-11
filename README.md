@@ -13,6 +13,7 @@ Responsive React + Vite front end using the supplied Eporner API v2 OpenAPI desc
 - Performer profiles at `/performers/<name>/`: the performer's videos play in the
   in-app watch page and their pictures open in a gallery without leaving the site
 - Save/unsave listings with browser-local storage
+- Optional [Live Cams](#live-cams) directory and room pages, separate from recorded listings
 - Responsive dark layout, loading and error states
 
 ## Run
@@ -117,6 +118,90 @@ Every build re-fetches the snapshot, and the deploy workflow also runs nightly
 provider API is unreachable the build still succeeds using the committed
 snapshot and the keyword hubs in `src/content.js` — including the `/watch/<id>/`
 pages and category hubs, which are built from the snapshot rather than skipped.
+
+## Live Cams
+
+`npm run dev` with no `CHATURBATE_WM` shows an **illustrated local preview**.
+Confirm the adult notice, then choose **Live Cams** or open `/live/`. Try
+`/live/room/?user=mira_fm` for a sample room. The eight fictional rooms
+(`dev/live/`) have no streams, partner requests or referral links. They are not
+copied to `dist`. An unconfigured production build hides Live Cams navigation and
+direct visits show an unavailable state. `npm run preview` serves the production
+build, not the demo.
+
+### Connecting the optional Chaturbate feed
+
+1. Use a host that permits this content and can serve `dist` **and** run the Node
+   handler `api/live.js` at same-origin `GET /api/live`. The existing GitHub Pages
+   workflow is static and cannot run this handler. **Do not enable this on GitHub
+   Pages.** Nothing in this integration changes that workflow.
+2. Check your account's [Users Online v2
+   documentation](https://chaturbate.com/affiliates/promotools/api_usersonline/)
+   and [affiliate terms](https://chaturbate.com/terms/appendix-b/) first. Verify
+   site eligibility, rights to the rest of the catalogue (including live-cam clip
+   restrictions), permitted promotional materials, age/region requirements, and the
+   exact referral and player URLs. The adapter has tests based on the public v2
+   feed format. A successful feed request confirms neither commission attribution
+   nor player availability. Leave it disabled until launch checks are complete.
+3. For isolated testing, copy `.env.example` to `.env.live.local`. Vite loads this
+   file in `live` mode (`npm run dev -- --mode live`), not in ordinary dev or
+   production builds. Set `CHATURBATE_WM` to the **case-sensitive** `wm` slug, not
+   a password or API token. Set `CHATURBATE_PROGRAM` to `revshare` (the default) or
+   `signup` (pay per registration). For deployment set both in the host's **build
+   and runtime** environments and rebuild. Never use a `VITE_` prefix. The bundle
+   gets an enabled flag, not the configuration. Approved referral URLs themselves
+   include the campaign slug by design.
+4. Check trusted client IP forwarding before launch. To honor regional restrictions
+   the server sends the viewer's address as `client_ip`, never an arbitrary query
+   parameter or the server's `request_ip`. On Vercel it requires the platform's
+   `x-vercel-forwarded-for`; a directly exposed Node handler uses its socket peer.
+   Loopback and private peer addresses fail closed (use the demo on localhost). For
+   any other reverse proxy, adapt `viewerIp` to a trusted, overwritten header
+   **before** enabling. Do not cache this endpoint at a proxy/CDN. Test age gating,
+   blocked locations, removal of offline rooms, disclosures and the actual click
+   attribution on the approved domain. Review consent, logging, the safety/report
+   contacts and the age check for local requirements; the existing browser notice
+   is not age verification.
+
+### Behavior and contract
+
+- Only a confirmed visitor opening a live page requests the feed in the app. The
+  `X-AfterDark-Adult: yes` header prevents simple links or prefetches from
+  forwarding an IP to the provider; like the notice, it is **not** proof of age.
+  Internal teasers on the home and watch pages don't fetch partner data.
+- The bridge requests `https://chaturbate.com/api/public/affiliates/onlinerooms/`
+  with `wm`, the viewer's `client_ip`, `format=json` and `limit=200`. The dashboard's
+  `client_ip=request_ip` is for a direct client request only. Setting it on the
+  bridge would filter by the server's location instead of the viewer's.
+  The directory counts eligible `results`, not the API's `count` (all matches).
+  It only shows `current_show: public`; private, group and away rooms are never
+  listed. Name, tag and language searches, group/HD filters, sort and pagination
+  are local to the selection. A room outside it is unavailable even if still
+  broadcasting. Neither search terms nor requested usernames are forwarded.
+- The v2 limits are 111 characters per username, 200 per room subject and 50 per
+  tag. Subjects are used for moderation only. `is_new` labels new hosts and short
+  `spoken_languages` labels are searchable. Birthdays, locations and country
+  codes are never included in the client response.
+- The room link, player and disclosure must all match the same program. Revenue
+  share uses `chat_room_url_revshare` and `iframe_embed_revshare`; registration
+  uses `chat_room_url` and `iframe_embed`. Only validated links to the assigned
+  campaign and room are used, never raw iframe HTML. The documentation's `...`
+  placeholders are not usable links. No valid link means no listing. Some rows
+  return only `</iframe>` for a player; that room keeps the sponsored link but
+  no embedded player. Never guess a tour or substitute another program's link.
+- The adapter preserves the provider-issued `/in/` tour, campaign and room and
+  reads only a validated iframe source. Thumbnails must match the room's own
+  `/ri/<username>.jpg` on an approved CDN, not a referral URL. Tests use a
+  fictional room and a test campaign, not a stored live response.
+- The room page discloses the affiliate relationship. Opening Chaturbate is an
+  explicit sponsored link; the optional player only loads on request. `track` is
+  restricted to `afterdark_home`, `afterdark_watch`, `afterdark_live` and
+  `afterdark_player`, not user-generated IDs. No postbacks, tracking cookies or
+  credentials are implemented by this adapter.
+- Both routes are built as `noindex` app shells, outside the sitemap. No live
+  snapshots or player recordings are generated. The client refreshes while visible,
+  drops unavailable data after errors and clears the selection when the page is
+  hidden. See `/privacy.html#live` and `/report.html#live`.
 
 ## Site verification tags
 

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search, Play, Flame, Clock3, Star, ChevronLeft, ChevronRight,
   Menu, X, ShieldCheck, RefreshCw, ArrowLeft, Heart, Users, ExternalLink,
-  Eye, CalendarDays, Film, BookmarkCheck, LayoutGrid, Grid3x3, Layers, ChevronDown, ArrowUpRight, ArrowUpDown, Flag
+  Eye, CalendarDays, Film, BookmarkCheck, LayoutGrid, Grid3x3, Layers, ChevronDown, ArrowUpRight, ArrowUpDown, Flag, Radio
 } from "lucide-react";
 import { searchVideos, getCategories, getVideoById, getPerformers } from "./api";
 import { SORTS, DEFAULT_SORT } from "./sorts";
@@ -14,6 +14,10 @@ import AdBanner from "./AdBanner.jsx";
 import VideoCard from "./VideoCard";
 import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
+import LiveCams, { LiveEntry } from "./LiveCams";
+import { LIVE_DIRECTORY, LIVE_PATH, placement } from "./live.js";
+
+const LIVE_AVAILABLE = import.meta.env.DEV || import.meta.env.LIVE_CAMS_CONFIGURED;
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -31,10 +35,16 @@ const SORT_PATH = /^\/videos\/([a-z-]+)\/?$/;
 function isSpaPath(pathname) {
   return pathname === "/" || pathname === "/performers" || pathname === "/saved"
     || (SORT_PATH.test(pathname) && SORTS.some(([v]) => v === pathname.match(SORT_PATH)[1])) || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname)
-    || PERFORMER_PROFILE_PATH.test(pathname) || TOPIC_PATH.test(pathname);
+    || PERFORMER_PROFILE_PATH.test(pathname) || TOPIC_PATH.test(pathname) || LIVE_PATH.test(pathname);
 }
 function routeFromPath() {
   const path = window.location.pathname || "/";
+  const live = path.match(LIVE_PATH);
+  if (live) {
+    const params = new URLSearchParams(window.location.search);
+    const username = live[1] ? (params.get("user") || "").toLowerCase() : null;
+    return { page: "live", username, via: placement(params.get("via")) };
+  }
   const sorted = path.match(SORT_PATH);
   if (sorted && SORTS.some(([v]) => v === sorted[1])) return { page: "sort", sort: sorted[1] };
   const detail = path.match(/^\/watch\/([A-Za-z0-9]{11})\/?$/);
@@ -69,31 +79,34 @@ function legacyHashTarget() {
 // Age gate: a dismissible confirmation layer over already-rendered page content.
 // It is a notice, not certified age verification; the underlying page is never
 // replaced by a blank screen, and no catalogue request is made until accepted.
-function AgeGate({ onAccept }) {
-  return <div className="gate"><div className="gate-card">
+function AgeGate({ onAccept, live }) {
+  return <div className="gate" role="dialog" aria-modal="true" aria-labelledby="adult-title"><div className="gate-card">
     <div className="brand-mark">AD</div><p className="eyebrow">AGE-RESTRICTED WEBSITE</p>
-    <h1>Adults only</h1>
-    <p className="gate-copy">This website is intended only for adults who are at least 18 years old, or the age of majority where they live.</p>
+    <h1 id="adult-title">Adults only</h1>
+    <p className="gate-copy">You must be at least 18 or the age of majority where you live, whichever is higher.</p>
     <div className="gate-actions"><button className="primary-btn" onClick={onAccept}>I am 18 or older</button><button className="quiet-btn" onClick={() => window.location.href = "https://www.google.com/"}>I am under 18</button></div>
     <p className="gate-note"><ShieldCheck size={14}/> Age confirmation is a basic front-end gate, not legally sufficient age verification.</p>
-    <p className="gate-context">The catalogue behind this notice is already loaded — confirming unlocks search, saved listings and the player.</p>
+    <p className="gate-context">{live
+      ? "Rooms load only after confirmation. When the live feed is active, Chaturbate receives your IP address to check regional availability."
+      : "The catalogue behind this notice is already loaded — confirming unlocks search, saved listings and the player."}</p>
   </div></div>;
 }
 
-function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, savedCount }) {
+function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, savedCount, live }) {
   return <>
     <div className="notice"><ShieldCheck size={14}/> Adults only · Browse responsibly · <a href="#safety">Safety information</a></div>
     <header className="topbar">
       <a className="brand" href="/"><span className="brand-mark">AD</span><span>AFTER<span className="brand-accent">DARK</span><small>VIDEO DISCOVERY</small></span></a>
       <nav className={mobileMenu ? "nav open" : "nav"}>
         <a href="/" onClick={() => setMobileMenu(false)}><Flame size={16}/> Discover</a>
+        {LIVE_AVAILABLE && <a className="live-nav" href={LIVE_DIRECTORY.path} aria-current={live ? "page" : undefined} onClick={() => setMobileMenu(false)}><Radio size={16}/> Live Cams</a>}
         <a href="/performers" onClick={() => setMobileMenu(false)}><Users size={15}/> Pornstars</a>
         <a href="/browse" onClick={() => setMobileMenu(false)}><Grid3x3 size={15}/> Browse</a>
         <a href="/category/" onClick={() => setMobileMenu(false)}><LayoutGrid size={15}/> Topics</a>
         <a href="/saved" onClick={() => setMobileMenu(false)}><Heart size={15}/> Saved ({savedCount})</a>
       </nav>
       <form className="searchbar" onSubmit={submitSearch}><Search size={18}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search videos..." aria-label="Search videos"/><button type="submit">Search</button></form>
-      <button className="mobile-menu" onClick={() => setMobileMenu(v => !v)} aria-label="Toggle menu">{mobileMenu ? <X/> : <Menu/>}</button>
+      <button className="mobile-menu" onClick={() => setMobileMenu(v => !v)} aria-label="Toggle menu" aria-expanded={mobileMenu}>{mobileMenu ? <X/> : <Menu/>}</button>
     </header>
   </>;
 }
@@ -298,7 +311,7 @@ function RelatedListings({ video, savedIds, toggleSave }) {
   </section>;
 }
 
-function VideoDetail({ id, savedIds, toggleSave }) {
+function VideoDetail({ id, savedIds, toggleSave, showLive }) {
   const [video,setVideo]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState("");
   useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
   useEffect(() => {
@@ -353,6 +366,7 @@ function VideoDetail({ id, savedIds, toggleSave }) {
         {video.pornstars?.length>0 && <section className="detail-panel"><h3>Performers</h3><div className="performer-tags">{video.pornstars.map(p=><a key={p.id||p.name} href={performerPath(p.name)} title={`Open ${p.name}'s profile on this site`}>{p.name}</a>)}</div></section>}
       </div>
     </div>
+    {showLive && <LiveEntry via="watch"/>}
     <RelatedListings video={video} savedIds={savedIds} toggleSave={toggleSave}/>
   </main>;
 }
@@ -612,10 +626,10 @@ export default function App() {
         setRoute(routeFromPath());
         return;
       }
-      if (url.search || url.hash) return; // other query/fragment links: let the browser navigate
+      if (url.hash || (url.search && !LIVE_PATH.test(url.pathname))) return; // let the browser navigate
       if (!isSpaPath(url.pathname)) return; // static pages, legal pages, /category/*, external: normal navigation
       e.preventDefault();
-      window.history.pushState({}, "", url.pathname);
+      window.history.pushState({}, "", url.pathname + url.search);
       window.scrollTo(0, 0);
       setRoute(routeFromPath());
       setMobileMenu(false);
@@ -675,7 +689,23 @@ export default function App() {
   }
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
   function browseCategory(term){const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}setQuery(term);load({query:term,page:1,pushHistory:alreadyHome});window.scrollTo({top:520,behavior:"smooth"});}
-  useEffect(()=>{if(!ageOk)return;const params=new URLSearchParams(window.location.search);const term=(params.get("q")||"").trim();const initial=term||"all";const initialPage=Math.max(1,Number(params.get("page"))||1);const initialSort=SORTS.some(([v])=>v===params.get("sort"))?params.get("sort"):DEFAULT_SORT;const initialDuration=["all","short","medium","long"].includes(params.get("duration"))?(params.get("duration")||"all"):"all";const initialProduction=["all","professional","homemade"].includes(params.get("production"))?(params.get("production")||PRODUCTION.ALL):PRODUCTION.ALL;setQuery(term);setDuration(initialDuration);setProduction(initialProduction);load({query:initial,page:initialPage,sort:initialSort,duration:initialDuration,production:initialProduction});loadCategories();},[ageOk]);
+  // Do not send live-directory visits (or query parameters) to the video API.
+  // A direct deep link still needs to initialise Discover on its first visit.
+  const homeStarted = useRef(false);
+  useEffect(() => {
+    if (!ageOk || route.page !== "home" || homeStarted.current) return;
+    homeStarted.current = true;
+    loadCategories();
+    if (requestId.current) return; // the search or history handler already started a request
+    const params = new URLSearchParams(window.location.search);
+    const term = (params.get("q") || "").trim();
+    const initialPage = Math.max(1, Number(params.get("page")) || 1);
+    const initialSort = SORTS.some(([v]) => v === params.get("sort")) ? params.get("sort") : DEFAULT_SORT;
+    const initialDuration = ["short", "medium", "long"].includes(params.get("duration")) ? params.get("duration") : "all";
+    const initialProduction = ["professional", "homemade"].includes(params.get("production")) ? params.get("production") : PRODUCTION.ALL;
+    setQuery(term); setDuration(initialDuration); setProduction(initialProduction);
+    load({ query: term || "all", page: initialPage, sort: initialSort, duration: initialDuration, production: initialProduction });
+  }, [ageOk, route.page]);
   // JuicyAds units (PopUnders + Float Ad): injected only once the visitor has
   // confirmed they are 18+, so the age gate stays the first thing they see and
   // the "under 18" exit never carries an ad. Idempotent per page load; off in
@@ -700,13 +730,14 @@ export default function App() {
     return counts;
   },[]);
   return <div className="app-shell">
-    <Header mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
+    <Header live={route.page === "live"} mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
     {/* Display slot: mounted once below the header and left mounted so the
         network keeps ownership of the <ins> it fills. Renders only after the
         gate is accepted, and only in production builds. */}
     {ageOk&&<AdBanner/>}
-    {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
-    {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
+    {!ageOk&&<AgeGate live={route.page === "live"} onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
+    {route.page === "live" && <LiveCams username={route.username} via={route.via} ageOk={ageOk} enabled={LIVE_AVAILABLE}/>}
+    {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave} showLive={ageOk && LIVE_AVAILABLE}/>}
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="topic"&&<TopicPage key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performer"&&<PerformerProfile key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
@@ -728,6 +759,7 @@ export default function App() {
           </a>;
         })}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
       </section>
+      {ageOk && LIVE_AVAILABLE && <LiveEntry via="home"/>}
       {!loading&&videos.length>0&&<section className="browse-teaser" aria-labelledby="teaser-title">
         <div className="teaser-copy">
           <span className="eyebrow">THE FULL CATALOGUE</span>
@@ -744,6 +776,6 @@ export default function App() {
     {/* Wide leaderboard slot (632x190), above the footer. It renders and bids
         only above 760px, where the creative actually fits. */}
     {ageOk&&<AdBanner slot="leaderboard"/>}
-    <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All topics</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
+    <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · {route.page === "live" ? "Live Cams" : "Metadata supplied by Eporner API"}</span><div><a href="/category/">All topics</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a>{route.page !== "live" && <a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a>}</div></footer>
   </div>;
 }
