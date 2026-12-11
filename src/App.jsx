@@ -9,7 +9,8 @@ import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
-import { loadPopunderAds } from "./ads.js";
+import { loadAds } from "./ads.js";
+import AdBanner from "./AdBanner.jsx";
 import VideoCard from "./VideoCard";
 import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
@@ -675,11 +676,11 @@ export default function App() {
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
   function browseCategory(term){const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}setQuery(term);load({query:term,page:1,pushHistory:alreadyHome});window.scrollTo({top:520,behavior:"smooth"});}
   useEffect(()=>{if(!ageOk)return;const params=new URLSearchParams(window.location.search);const term=(params.get("q")||"").trim();const initial=term||"all";const initialPage=Math.max(1,Number(params.get("page"))||1);const initialSort=SORTS.some(([v])=>v===params.get("sort"))?params.get("sort"):DEFAULT_SORT;const initialDuration=["all","short","medium","long"].includes(params.get("duration"))?(params.get("duration")||"all"):"all";const initialProduction=["all","professional","homemade"].includes(params.get("production"))?(params.get("production")||PRODUCTION.ALL):PRODUCTION.ALL;setQuery(term);setDuration(initialDuration);setProduction(initialProduction);load({query:initial,page:initialPage,sort:initialSort,duration:initialDuration,production:initialProduction});loadCategories();},[ageOk]);
-  // JuicyAds PopUnders: the network's snippet is injected only once the visitor
-  // has confirmed they are 18+, so the age gate stays the first thing they see
-  // and the "under 18" exit never carries an ad. Idempotent per page load; off
-  // in dev/test builds (see src/ads.js).
-  useEffect(()=>{if(ageOk)loadPopunderAds();},[ageOk]);
+  // JuicyAds units (PopUnders + Float Ad): injected only once the visitor has
+  // confirmed they are 18+, so the age gate stays the first thing they see and
+  // the "under 18" exit never carries an ad. Idempotent per page load; off in
+  // dev/test builds (see src/ads.js).
+  useEffect(()=>{if(ageOk)loadAds();},[ageOk]);
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
@@ -700,6 +701,10 @@ export default function App() {
   },[]);
   return <div className="app-shell">
     <Header mobileMenu={mobileMenu} setMobileMenu={setMobileMenu} query={query} setQuery={setQuery} submitSearch={submitSearch} savedCount={saved.length}/>
+    {/* Display slot: mounted once below the header and left mounted so the
+        network keeps ownership of the <ins> it fills. Renders only after the
+        gate is accepted, and only in production builds. */}
+    {ageOk&&<AdBanner/>}
     {!ageOk&&<AgeGate onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave}/>}
     {route.page==="performers"&&<PerformersPage/>}
@@ -736,6 +741,9 @@ export default function App() {
       <section className="safety" id="safety" style={{marginTop:40}}><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
       </main>
     </div>}
+    {/* Wide leaderboard slot (632x190), above the footer. It renders and bids
+        only above 760px, where the creative actually fits. */}
+    {ageOk&&<AdBanner slot="leaderboard"/>}
     <footer><a className="footer-brand" href="/">AFTER<span>DARK</span></a><span>Independent discovery interface · Metadata supplied by Eporner API</span><div><a href="/category/">All topics</a><a href="#safety">Safety</a><a href="/about.html">About</a><a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="/contact.html">Contact</a><a href="/report.html">Report content</a><a href="https://www.eporner.com/api/v2/#terms" target="_blank" rel="noreferrer">API terms</a></div></footer>
   </div>;
 }
