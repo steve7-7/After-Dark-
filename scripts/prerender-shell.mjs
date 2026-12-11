@@ -16,6 +16,7 @@ import {
   FALLBACK_CATEGORIES, formatCount,
 } from "../src/content.js";
 import { SORTS } from "../src/sorts.js";
+import { ensureVerificationTags } from "./lib/verification.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
@@ -500,6 +501,18 @@ async function main() {
     console.error("prerender: dist/index.html not found — run vite build first");
     process.exitCode = 1;
     return;
+  }
+
+  // Verification tags must be in the head of the HTML GitHub Pages actually
+  // serves. index.html already carries them, so this is a no-op today; it makes
+  // the build fail loudly if a template change ever drops one.
+  const guarded = ensureVerificationTags(html);
+  html = guarded.html;
+  if (guarded.added.length) {
+    console.warn(
+      "prerender: restored missing verification tag(s) in dist/index.html: " +
+        guarded.added.map((tag) => tag.name).join(", "),
+    );
   }
 
   const listings = snapshotListings;
