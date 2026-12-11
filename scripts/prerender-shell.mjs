@@ -20,7 +20,8 @@ import { ensureVerificationTags } from "./lib/verification.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
-import { shell } from "./lib/page-shell.mjs";
+import { shell, liveNav } from "./lib/page-shell.mjs";
+import { LIVE_DIRECTORY, LIVE_ROOM } from "../src/live.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Overridable so the prerenderer can be exercised against a fixture build.
@@ -186,6 +187,7 @@ function shellBody(listings) {
       <a class="brand" href="/"><span class="brand-mark">AD</span><span>AFTER<span class="brand-accent">DARK</span><small>VIDEO DISCOVERY</small></span></a>
       <nav class="nav">
         <a href="/">Discover</a>
+        ${liveNav}
         <a href="/browse">Browse</a>
         <a href="/performers">Pornstars</a>
         <a href="/category/">Topics</a>
@@ -492,6 +494,29 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers`], [
   return written;
 }
 
+// Use the built Vite document, not the static-only catalogue shell. A direct
+// request must still mount the app and run the age gate. Neither this build
+// nor the sitemap touches the feed, room names, player URLs or thumbnails.
+async function writeLivePages(template, rootPattern) {
+  for (const { path: route, title, description } of [LIVE_DIRECTORY, LIVE_ROOM]) {
+    const canonical = BASE + route;
+    const html = template
+      .replace(/<title>.*?<\/title>/, `<title>${title} — AfterDark</title>`)
+      .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,follow"><meta name="rating" content="adult">')
+      .replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${canonical}">`)
+      .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}">`)
+      .replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}">`)
+      .replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${title} — AfterDark">`)
+      .replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${canonical}">`)
+      .replace(rootPattern, `<div id="root"><main class="app-shell live-page"><h1>${title}</h1>
+        <p>${esc(description)}</p><noscript>JavaScript and age confirmation are required to check availability.</noscript>
+        <a href="/">Back to discover</a></main></div>`);
+    const dir = path.join(DIST, route);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "index.html"), html);
+  }
+}
+
 async function main() {
   const indexFile = path.join(DIST, "index.html");
   let html;
@@ -526,6 +551,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
+  await writeLivePages(html, rootPattern);
   html = html.replace(rootPattern, `<div id="root">${body}</div>`);
 
   // The homepage is no longer client-rendered only: advertise the real content.
