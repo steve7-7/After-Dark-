@@ -116,17 +116,20 @@ describe("JuicyAds units", () => {
   });
 
   describe("float ad", () => {
-    it("sets juicy_adzone before jfc.js is appended", () => {
-      let zoneAtAppend;
+    it("sets both globals before jfc.js is appended", () => {
+      // jfc.js reads `juicy_adzone` to build the ad request and `adzone` in its
+      // mobile branch, the moment it executes — so both must already be on the
+      // window when the tag hits the DOM.
+      let atAppend;
       const append = document.body.appendChild.bind(document.body);
       vi.spyOn(document.body, "appendChild").mockImplementation((node) => {
-        zoneAtAppend = window.juicy_adzone;
+        atAppend = { juicy_adzone: window.juicy_adzone, adzone: window.adzone };
         return append(node);
       });
 
       const script = loadFloatAd({ enabled: true });
 
-      expect(zoneAtAppend).toBe("1139618");
+      expect(atAppend).toEqual({ juicy_adzone: "1139618", adzone: "1139618" });
       expect(script.charset).toBe("utf-8");
       expect(script.parentElement).toBe(document.body);
     });
