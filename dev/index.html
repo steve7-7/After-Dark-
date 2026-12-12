@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101014" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>AfterDark — Live Cams preview</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <style>
+      #root:not(:empty) + #startup { display: none; }
+      #startup {
+        position: fixed; inset: 0; display: grid; place-content: center;
+        padding: 24px; text-align: center; background: #101014; color: #f4f3f7;
+        font: 15px/1.6 system-ui, sans-serif;
+      }
+      #startup strong { font-size: 24px; }
+      #startup a, #startup span { color: #ff86a6; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="startup" role="status">
+      <strong>After<span>Dark</span> · 18+</strong>
+      <p>Loading the preview…</p>
+      <a href="/live/?check=1" target="_blank" rel="noopener noreferrer">Open the connection check in a new tab</a>
+    </div>
+    <!-- Serve a complete document at / even in panes that don't follow redirects. -->
+    <script type="module">
+      if (location.pathname === "/" && (import.meta.env.LIVE_CAMS_BROWSER_WM || !import.meta.env.LIVE_CAMS_CONFIGURED)) {
+        history.replaceState(null, "", "/live/?check=1");
+      }
+    </script>
+    <script type="module">
+      import "../src/main.jsx";
+    </script>
+  </body>
+</html>

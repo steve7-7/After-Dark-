@@ -6,8 +6,15 @@ import {
 } from "lucide-react";
 import { SITE } from "./content.js";
 import { LIVE_DIRECTORY, LIVE_PATH, LIVE_ROOM, ROOM_NAME, liveLink } from "./live.js";
+import { roomFeedUrl } from "./chaturbate.js";
 import useLiveRooms from "./useLiveRooms.js";
 
+const FEED_ERRORS = {
+  connection: "Your browser couldn’t read the Chaturbate feed. A network problem, privacy setting or cross-site restriction may be blocking the request.",
+  format: "The browser reached Chaturbate, but the response wasn’t a readable room list.",
+  rate: "Chaturbate has limited requests for now. Please wait a moment before trying again.",
+  timeout: "The live feed took too long to respond. Please try again shortly.",
+};
 const GROUPS = [["", "All rooms"], ["f", "Women"], ["m", "Men"], ["c", "Couples"], ["t", "Trans"]];
 const PAGE_SIZE = 16;
 const INITIAL_FILTERS = { group: "", term: "", order: "viewers", hd: false, page: 1 };
@@ -180,16 +187,36 @@ function Empty({ title, children, via, retry }) {
   </div>;
 }
 
-function Rooms({ username, via }) {
-  const feed = useLiveRooms(via);
+function Rooms({ username, via, check }) {
+  const feed = useLiveRooms(via, check);
   // Keep the selection when opening a room and returning via Back.
   const [filters, setFilters] = useState(INITIAL_FILTERS);
   if (feed.status === "loading") return <div className="live-loading" role="status">
-    <Radio size={20}/> Checking room availability…
+    <Radio size={20}/> {check ? "Checking browser access…" : "Checking room availability…"}
   </div>;
-  if (feed.status === "error") return <Empty title="Live Cams unavailable" retry={feed.retry}>
-    We couldn’t refresh the live directory. Please try again in a moment.
+  if (feed.status === "waiting") return <div className="live-loading" role="status">
+    <RefreshCw size={20}/> The feed is unavailable (HTTP 503). We’ll retry once after a {feed.seconds}-second wait.
+  </div>;
+  if (feed.httpStatus === 503) return <Empty title="Live Cams unavailable" retry={feed.hold ? null : feed.retry}>
+    The feed returned HTTP 503{feed.kind && ` (${feed.kind})`}. {feed.hold
+      ? "The service asked us to wait before trying again."
+      : "Please try again later."}
+    {(import.meta.env.DEV || import.meta.env.MODE === "live") && check && !feed.hold && <a className="live-api-test"
+      href={roomFeedUrl(import.meta.env.LIVE_CAMS_BROWSER_WM, "request_ip", 1)}
+      target="_blank" rel="noopener noreferrer nofollow">Open the API test in a new tab <ExternalLink size={14}/></a>}
   </Empty>;
+  if (feed.status === "error") return <Empty title="Live Cams unavailable" retry={feed.retry}>
+    {feed.httpStatus ? `The feed returned HTTP ${feed.httpStatus} instead of a room list.`
+      : FEED_ERRORS[feed.reason] || "We couldn’t refresh the live directory. Please try again in a moment."}
+  </Empty>;
+  if (feed.status === "connected") return <section className="live-empty live-check" role="status">
+    <ShieldCheck size={32}/>
+    <h1>Direct feed connected</h1>
+    <p>Your browser read the room list directly from Chaturbate. No room images or players were loaded.</p>
+    <a className="live-button live-primary" href={liveLink(username, via)}>
+      {username ? "View room" : "Browse live rooms"} <ArrowRight size={16}/>
+    </a>
+  </section>;
   if (username !== null) {
     const room = feed.rooms.find(item => item.username === username);
     if (!room) return <Empty title="Room unavailable" via={via} retry={feed.retry}>
@@ -203,7 +230,7 @@ function Rooms({ username, via }) {
   return <Directory feed={feed} via={via} filters={filters} setFilters={setFilters}/>;
 }
 
-export default function LiveCams({ username, via, ageOk, enabled }) {
+export default function LiveCams({ username, via, ageOk, enabled, check = false }) {
   const page = username === null ? LIVE_DIRECTORY : LIVE_ROOM;
   useEffect(() => {
     const canonical = document.head.querySelector('link[rel="canonical"]');
@@ -234,7 +261,8 @@ export default function LiveCams({ username, via, ageOk, enabled }) {
     {!ageOk ? <h1>{page.title}</h1>
       : !enabled ? <Empty title="Live Cams unavailable">The live directory isn’t available on this site yet.</Empty>
       : username !== null && !ROOM_NAME.test(username) ? <Empty title="Room unavailable" via={via}>Choose a room from the live directory.</Empty>
-      : <Rooms key={via} username={username} via={via}/>}
+      : check && !import.meta.env.LIVE_CAMS_BROWSER_WM ? <Empty title="Browser check unavailable">Direct browser access isn’t configured on this site.</Empty>
+      : <Rooms key={check ? "check" : via} username={username} via={via} check={check}/>}
     <section id="safety" className="live-safety">
       <ShieldCheck size={17}/><span>Adults only · Public rooms only. AfterDark does not record broadcasts.</span>
       <a href="/privacy.html#live">Privacy</a><a href="/report.html#live">Report a room</a>

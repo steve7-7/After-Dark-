@@ -109,9 +109,13 @@
 .live-empty, .live-loading { display: flex; align-items: center; justify-content: center; min-height: 36vh; padding: 30px 10px; color: var(--sub); text-align: center; font-size: 14px; gap: 12px; }
 .live-empty { flex-direction: column; }
 .live-empty h1, .live-empty h2 { color: #fff; margin: 0; font-size: 26px; }
-.live-empty p { margin: 0; }
+.live-empty p { margin: 0; max-width: 56ch; line-height: 1.55; }
 .live-empty .live-actions { flex-wrap: wrap; justify-content: center; margin-top: 10px; }
 .live-empty > svg, .live-loading > svg { color: var(--rose); }
+.live-check > svg { color: #81dbb0; }
+.live-check .live-button { margin-top: 10px; }
+.live-api-test { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; color: var(--rose); text-decoration: underline; }
+.live-loading > svg { flex: none; }
 
 @media (max-width: 1080px) {
   .live-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }

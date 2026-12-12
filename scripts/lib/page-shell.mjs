@@ -4,12 +4,12 @@
 // (both run main() on import).
 
 import { loadEnv } from "vite";
-import { liveConfigured } from "../../api/live.js";
+import { liveConfig } from "../../src/chaturbate.js";
 import { LIVE_DIRECTORY } from "../../src/live.js";
 import { verificationMetaTags } from "./verification.mjs";
 
 // Like the production React nav, do not advertise an unconfigured directory.
-export const liveNav = liveConfigured(loadEnv("production", process.cwd(), "CHATURBATE_"))
+export const liveNav = liveConfig(loadEnv("production", process.cwd(), "CHATURBATE_"))
   ? `<a class="live-nav" href="${LIVE_DIRECTORY.path}">Live Cams</a>` : "";
 
 // Site-ownership tags (JuicyAds, Google Search Console) belong on every page:

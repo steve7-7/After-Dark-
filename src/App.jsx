@@ -43,7 +43,7 @@ function routeFromPath() {
   if (live) {
     const params = new URLSearchParams(window.location.search);
     const username = live[1] ? (params.get("user") || "").toLowerCase() : null;
-    return { page: "live", username, via: placement(params.get("via")) };
+    return { page: "live", username, via: placement(params.get("via")), check: params.get("check") === "1" };
   }
   const sorted = path.match(SORT_PATH);
   if (sorted && SORTS.some(([v]) => v === sorted[1])) return { page: "sort", sort: sorted[1] };
@@ -79,16 +79,18 @@ function legacyHashTarget() {
 // Age gate: a dismissible confirmation layer over already-rendered page content.
 // It is a notice, not certified age verification; the underlying page is never
 // replaced by a blank screen, and no catalogue request is made until accepted.
-function AgeGate({ onAccept, live }) {
+function AgeGate({ onAccept, live, check }) {
   return <div className="gate" role="dialog" aria-modal="true" aria-labelledby="adult-title"><div className="gate-card">
     <div className="brand-mark">AD</div><p className="eyebrow">AGE-RESTRICTED WEBSITE</p>
     <h1 id="adult-title">Adults only</h1>
     <p className="gate-copy">You must be at least 18 or the age of majority where you live, whichever is higher.</p>
     <div className="gate-actions"><button className="primary-btn" onClick={onAccept}>I am 18 or older</button><button className="quiet-btn" onClick={() => window.location.href = "https://www.google.com/"}>I am under 18</button></div>
     <p className="gate-note"><ShieldCheck size={14}/> Age confirmation is a basic front-end gate, not legally sufficient age verification.</p>
-    <p className="gate-context">{live
-      ? "Rooms load only after confirmation. When the live feed is active, Chaturbate receives your IP address to check regional availability."
-      : "The catalogue behind this notice is already loaded — confirming unlocks search, saved listings and the player."}</p>
+    <p className="gate-context">{check && import.meta.env.LIVE_CAMS_BROWSER_WM
+      ? "Chaturbate connection check: your browser will request one result after confirmation. Chaturbate receives your IP address. No room images or video will load."
+      : live
+        ? "Rooms load only after confirmation. When the live feed is active, Chaturbate receives your IP address to check regional availability."
+        : "The catalogue behind this notice is already loaded — confirming unlocks search, saved listings and the player."}</p>
   </div></div>;
 }
 
@@ -576,8 +578,29 @@ function SavedPage({ saved, savedIds, toggleSave }) {
   </main>;
 }
 
+// Embedded previews and private windows can deny access to the storage
+// properties themselves, not just getItem/setItem. React state still works.
+function wasAgeConfirmed() {
+  try { return window.sessionStorage.getItem("adult-confirmed") === "yes"; }
+  catch { return false; }
+}
+
+function readSavedListings() {
+  try {
+    const items = JSON.parse(window.localStorage.getItem("afterdark-saved") || "[]");
+    return Array.isArray(items)
+      ? items.filter(v => typeof v?.id === "string" && v.id && typeof v.title === "string")
+      : [];
+  } catch { return []; }
+}
+
 export default function App() {
-  const [ageOk,setAgeOk]=useState(()=>sessionStorage.getItem("adult-confirmed")==="yes");
+  const [ageOk, setAgeOk] = useState(wasAgeConfirmed);
+  function confirmAge() {
+    setAgeOk(true);
+    try { window.sessionStorage.setItem("adult-confirmed", "yes"); }
+    catch { /* Ask again on the next page load. */ }
+  }
   const [route,setRoute]=useState(routeFromPath);
   const [videos,setVideos]=useState([]),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
@@ -590,7 +613,7 @@ export default function App() {
   const [showAllCategories,setShowAllCategories]=useState(false);
   const [sidebarOpen,setSidebarOpen]=useState(false);
   const requestId = useRef(0);
-  const [saved,setSaved]=useState(()=>{try{return JSON.parse(localStorage.getItem("afterdark-saved")||"[]");}catch{return[];}});
+  const [saved, setSaved] = useState(readSavedListings);
   const savedIds=useMemo(()=>saved.map(v=>v.id),[saved]);
 
   useEffect(()=>{
@@ -652,7 +675,10 @@ export default function App() {
     window.addEventListener("popstate", onPop);
     return () => { document.removeEventListener("click", onClick); window.removeEventListener("popstate", onPop); };
   },[]);
-  useEffect(()=>{localStorage.setItem("afterdark-saved",JSON.stringify(saved));},[saved]);
+  useEffect(() => {
+    try { window.localStorage.setItem("afterdark-saved", JSON.stringify(saved)); }
+    catch { /* Keep the in-memory list if storage is blocked or full. */ }
+  }, [saved]);
   async function load(next={}) {
     const q=next.query??activeQuery,p=next.page??page,s=next.sort??sort,durationValue=next.duration??duration;
     const productionValue=next.production??production;
@@ -735,8 +761,8 @@ export default function App() {
         network keeps ownership of the <ins> it fills. Renders only after the
         gate is accepted, and only in production builds. */}
     {ageOk&&<AdBanner/>}
-    {!ageOk&&<AgeGate live={route.page === "live"} onAccept={()=>{sessionStorage.setItem("adult-confirmed","yes");setAgeOk(true);}}/>}
-    {route.page === "live" && <LiveCams username={route.username} via={route.via} ageOk={ageOk} enabled={LIVE_AVAILABLE}/>}
+    {!ageOk&&<AgeGate live={route.page === "live"} check={route.check} onAccept={confirmAge}/>}
+    {route.page === "live" && <LiveCams username={route.username} via={route.via} check={route.check} ageOk={ageOk} enabled={LIVE_AVAILABLE}/>}
     {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave} showLive={ageOk && LIVE_AVAILABLE}/>}
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="topic"&&<TopicPage key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave}/>}
