@@ -26,6 +26,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build     # vite build + SEO prerender + 404.html for SPA fallback
+        env:
+          CHATURBATE_MODE: browser
+          CHATURBATE_WM: xrPIB
+          CHATURBATE_PROGRAM: revshare
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
