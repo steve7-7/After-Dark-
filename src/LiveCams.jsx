@@ -125,15 +125,15 @@ function Directory({ feed, filters, setFilters, via }) {
 }
 
 function LiveRoom({ room, feed, via }) {
-  const [playing, setPlaying] = useState(false);
   const { preview, rooms } = feed;
+  const [playing, setPlaying] = useState(() => !preview && Boolean(room.player));
   const others = rooms.filter(other => other.username !== room.username).slice(0, 4);
   return <>
     <a className="back-link" href={liveLink(null, via)}><ArrowLeft size={16}/> Back to Live Cams</a>
     <section className="live-detail">
       <div className="live-stage">
         {playing ? <>
-          <iframe title={`${room.username} on Chaturbate`} src={room.player} allowFullScreen
+          <iframe title={`${room.username} on Chaturbate`} src={room.player} allow="autoplay; fullscreen" allowFullScreen
             referrerPolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"/>
           <button className="live-stop" onClick={() => setPlaying(false)} aria-label="Close player"><X size={18}/></button>
         </> : <>
