@@ -49,6 +49,8 @@ describe("Users Online v2 bridge", () => {
     expect((await request({}, {})).statusCode).toBe(503);
     expect((await request({}, { CHATURBATE_WM: "a&b" })).statusCode).toBe(503);
     expect((await request({}, { ...env, CHATURBATE_PROGRAM: "unknown" })).statusCode).toBe(503);
+    expect((await request({}, { ...env, CHATURBATE_MODE: "browser" })).statusCode).toBe(503);
+    expect((await request({}, { ...env, CHATURBATE_MODE: "unknown" })).statusCode).toBe(503);
     expect(fetch).not.toHaveBeenCalled();
   });
 

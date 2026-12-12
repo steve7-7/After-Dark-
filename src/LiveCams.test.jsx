@@ -23,6 +23,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   vi.clearAllMocks();
+  vi.stubEnv("LIVE_CAMS_BROWSER_WM", "");
   vi.stubGlobal("scrollTo", vi.fn());
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(previewRooms, true)));
   searchVideos.mockResolvedValue({ videos: [] });
@@ -32,6 +33,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -202,6 +204,198 @@ describe("live directory and room pages", () => {
     expect(screen.getByText("Live Cams unavailable")).toBeTruthy();
     rerender(<LiveCams ageOk enabled via="live" username="../bad"/>);
     expect(screen.getByText("Room unavailable")).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("direct browser feed on a static site", () => {
+  const endpoint = "https://chaturbate.com/api/public/affiliates/onlinerooms/?wm=test&client_ip=request_ip&format=json&limit=";
+  const row = {
+    username: "mira_fm", age: 35, current_show: "public", image_url: live.image,
+    chat_room_url_revshare: live.url, iframe_embed_revshare: `<iframe src="${live.player}"></iframe>`,
+    chat_room_url: live.url.replace("tour=link", "tour=signup"),
+  };
+  const provider = (...results) => ({ ok: true, json: async () => ({ count: 5000, results }) });
+  function configure(program = "revshare") {
+    vi.stubEnv("LIVE_CAMS_BROWSER_WM", "test");
+    vi.stubEnv("LIVE_CAMS_BROWSER_PROGRAM", program);
+  }
+
+  it.each(["blocked storage", "read-only storage"])("keeps the check gated and usable with %s", async (restriction) => {
+    configure();
+    if (restriction === "blocked storage") {
+      const deny = () => { throw new DOMException("Access denied", "SecurityError"); };
+      vi.spyOn(window, "sessionStorage", "get").mockImplementation(deny);
+      vi.spyOn(window, "localStorage", "get").mockImplementation(deny);
+    } else {
+      vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+        throw new DOMException("Storage full", "QuotaExceededError");
+      });
+    }
+    fetch.mockResolvedValueOnce(provider(row));
+    const { unmount } = start("/live/?check=1", false);
+    expect(screen.getByRole("dialog", { name: "Adults only" })).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    expect(await screen.findByText("Direct feed connected")).toBeTruthy();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(endpoint + "1", expect.anything());
+    unmount();
+    start("/live/?check=1", false);
+    expect(screen.getByRole("dialog", { name: "Adults only" })).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("checks one result after confirmation with no cookies, bridge, polling, or room media", async () => {
+    configure();
+    vi.useFakeTimers();
+    const hidden = { ...row, username: "hidden", current_show: "private", chat_room_url_revshare: live.url.replace("mira_fm", "hidden") };
+    fetch.mockResolvedValueOnce(provider(row)).mockResolvedValueOnce(provider(row, hidden));
+    const { container } = start("/live/?check=1&via=home&wm=other&client_ip=192.0.2.1&q=private", false);
+    expect(screen.getByText(/Chaturbate connection check/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(fetch).not.toHaveBeenCalled();
+    act(() => screen.getByRole("button", { name: "I am 18 or older" }).click());
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(endpoint + "1", {
+      mode: "cors", credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+      headers: { Accept: "application/json" }, signal: expect.any(AbortSignal),
+    });
+    expect(screen.getByText("Direct feed connected")).toBeTruthy();
+    expect(container.querySelector("img, iframe, a[rel~=sponsored], .live-card")).toBeNull();
+    expect(container.textContent).not.toContain("mira_fm");
+    act(() => screen.getByRole("link", { name: "Browse live rooms" }).click());
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(fetch).toHaveBeenLastCalledWith(endpoint + "200", expect.anything());
+    expect(screen.getByText("1 room")).toBeTruthy();
+    act(() => screen.getByRole("link", { name: /View mira_fm/ }).click());
+    const url = new URL(screen.getByRole("link", { name: "Open on Chaturbate" }).href);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "link", campaign: "test", track: "afterdark_home", room: "mira_fm" });
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(searchVideos).not.toHaveBeenCalled();
+  });
+
+  it("clears a room on a blocked refresh and retries only the direct, selected program", async () => {
+    configure("signup");
+    vi.useFakeTimers();
+    fetch.mockResolvedValueOnce(provider(row)).mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({ ok: false, status: 429 }).mockResolvedValueOnce(provider(row));
+    const { container } = start("/live/room/?user=mira_fm&via=watch&program=revshare");
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText(/eligible free registrations/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open on Chaturbate" }).href).toContain("tour=signup");
+    expect(screen.queryByRole("button", { name: "Load Chaturbate player" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(45000));
+    expect(screen.getByText(/browser couldn’t read/)).toBeTruthy();
+    expect(container.querySelector("img, iframe, a[rel~=sponsored]")).toBeNull();
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText(/limited requests/)).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole("link", { name: "Open on Chaturbate" }).href).toContain("track=afterdark_watch");
+    expect(fetch).toHaveBeenCalledTimes(4);
+    for (const [url] of fetch.mock.calls) expect(url).toBe(endpoint + "200");
+  });
+
+  it("doesn't report success on a timeout or a non-v2 response", async () => {
+    configure();
+    vi.useFakeTimers();
+    fetch.mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(response([live]));
+    const { container } = start("/live/?check=1");
+    await act(() => vi.advanceTimersByTimeAsync(12001));
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(screen.getByText(/too long/)).toBeTruthy();
+    act(() => screen.getByRole("button", { name: "Try again" }).click());
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByText(/wasn’t a readable room list/)).toBeTruthy();
+    expect(container.querySelector("img, iframe, .live-check")).toBeNull();
+  });
+
+  it("distinguishes a readable HTTP error from a blocked request without exposing the error body", async () => {
+    configure();
+    const json = vi.fn();
+    fetch.mockResolvedValueOnce({ ok: false, status: 403, json });
+    start("/live/?check=1");
+    expect(await screen.findByText(/HTTP 403/)).toBeTruthy();
+    expect(json).not.toHaveBeenCalled();
+  });
+
+  it("recovers from a transient 503 with one delayed request to the same URL", async () => {
+    configure();
+    vi.useFakeTimers();
+    fetch.mockResolvedValueOnce({ status: 503, ok: false }).mockResolvedValueOnce(provider(row));
+    const { container } = start("/live/?check=1");
+    await act(() => vi.advanceTimersByTimeAsync(9999));
+    expect(screen.getByText(/retry once after a 10-second wait/)).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(60000));
+    expect(screen.getByText("Direct feed connected")).toBeTruthy();
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([endpoint + "1", endpoint + "1"]);
+    expect(container.querySelector("img, iframe, a[rel~=sponsored], .live-api-test")).toBeNull();
+  });
+
+  it("stops after a second 503 and offers the identical preview test without reading an error page", async () => {
+    configure();
+    vi.useFakeTimers();
+    const json = vi.fn();
+    fetch.mockResolvedValue({ ok: false, status: 503, json, headers: new Headers({ "Content-Type": "text/html; charset=utf-8" }) });
+    start("/live/?check=1&wm=other&client_ip=other");
+    await act(() => vi.advanceTimersByTimeAsync(120000));
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(json).not.toHaveBeenCalled();
+    expect(screen.getByText(/HTTP 503 \(HTML\)/)).toBeTruthy();
+    const link = screen.getByRole("link", { name: /Open the API test/ });
+    expect(link.href).toBe(endpoint + "1");
+    expect(link.target).toBe("_blank");
+    expect(link.rel).toContain("noreferrer");
+  });
+
+  it("removes stale rooms while honoring Retry-After across a hidden tab", async () => {
+    configure();
+    vi.useFakeTimers();
+    fetch.mockResolvedValueOnce(provider(row))
+      .mockResolvedValueOnce({ status: 503, ok: false, headers: new Headers({ "Retry-After": "25" }) })
+      .mockResolvedValueOnce(provider(row));
+    const { container } = start("/live/room/?user=mira_fm");
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    act(() => screen.getByRole("button", { name: "Load Chaturbate player" }).click());
+    expect(container.querySelector("iframe")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(45000));
+    expect(container.querySelector("iframe,img,a[rel~=sponsored],.live-api-test")).toBeNull();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    hidden.mockReturnValue(false);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await act(() => vi.advanceTimersByTimeAsync(14990));
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("link", { name: "Open on Chaturbate" })).toBeTruthy();
+    expect(container.querySelector("iframe")).toBeNull();
+  });
+
+  it("waits out a long HTTP-date Retry-After without sending additional requests", async () => {
+    configure();
+    vi.useFakeTimers();
+    const later = new Date(Date.now() + 120000).toUTCString();
+    fetch.mockResolvedValueOnce({ status: 503, ok: false, headers: new Headers({ "Retry-After": later }) });
+    start("/live/?check=1");
+    await act(() => vi.advanceTimersByTimeAsync(90000));
+    expect(screen.getByText(/asked us to wait/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Open the API test/ })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(31000));
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a URL activate an unconfigured campaign or check the demo", () => {
+    start("/live/?check=1&wm=test&mode=browser");
+    expect(screen.getByText("Browser check unavailable")).toBeTruthy();
     expect(fetch).not.toHaveBeenCalled();
   });
 });

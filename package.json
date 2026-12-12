@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:live": "vite build --mode live && vite preview --mode live --port 5173 --strictPort",
     "test": "vitest run",
     "build": "node scripts/fetch-content.mjs && vite build && node scripts/generate-seo.mjs && node scripts/prerender-shell.mjs",
     "seo": "node scripts/generate-seo.mjs",

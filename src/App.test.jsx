@@ -87,6 +87,17 @@ describe("core discovery flows", () => {
     expect(container.querySelectorAll(".related-section .video-grid.dense article")).toHaveLength(0);
   });
 
+  it.each([
+    [{}, 0],
+    [[null, {}, { id: "invalid" }, sampleVideo], 1],
+  ])("ignores malformed saved data without losing the age notice (%j)", (data, count) => {
+    localStorage.setItem("afterdark-saved", JSON.stringify(data));
+    window.history.replaceState({}, "", "/saved");
+    const { container } = render(<App />);
+    expect(screen.getByRole("dialog", { name: "Adults only" })).toBeTruthy();
+    expect(container.querySelectorAll(".video-card")).toHaveLength(count);
+  });
+
   it("requires age confirmation before loading catalogue data", async () => {
     render(<App />);
     expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
