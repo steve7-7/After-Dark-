@@ -134,7 +134,17 @@ describe("live directory and room pages", () => {
     expect(await screen.findByText("No live rooms right now")).toBeTruthy();
   });
 
-  it("only loads an embed on request and removes the player and referral when the room disappears", async () => {
+  it("does not load a live player before age confirmation", async () => {
+    fetch.mockResolvedValue(response([live]));
+    const { container } = start("/live/room/?user=mira_fm", false);
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    await screen.findByRole("heading", { name: "mira_fm" });
+    expect(container.querySelector("iframe").src).toBe(live.player);
+  });
+
+  it("loads the player automatically and removes it and the referral when the room disappears", async () => {
     vi.useFakeTimers();
     fetch.mockResolvedValueOnce(response([live])).mockResolvedValueOnce(response([{ ...live, username: "another_host" }]));
     const { container } = start("/live/room/?user=mira_fm");
@@ -143,6 +153,9 @@ describe("live directory and room pages", () => {
     expect(link.href).toBe(live.url);
     expect(link.rel).toContain("sponsored");
     expect(link.rel).toContain("noopener");
+    expect(container.querySelector("iframe").src).toBe(live.player);
+    expect(container.querySelector("iframe").getAttribute("allow")).toContain("autoplay");
+    act(() => screen.getByRole("button", { name: "Close player" }).click());
     expect(container.querySelector("iframe")).toBeNull();
     act(() => screen.getByRole("button", { name: "Load Chaturbate player" }).click());
     expect(container.querySelector("iframe").src).toBe(live.player);
@@ -157,7 +170,6 @@ describe("live directory and room pages", () => {
     fetch.mockResolvedValueOnce(response([live])).mockResolvedValueOnce(response([{ ...live, player: "" }]));
     const { container } = start("/live/room/?user=mira_fm");
     await act(() => vi.advanceTimersByTimeAsync(1));
-    act(() => screen.getByRole("button", { name: "Load Chaturbate player" }).click());
     expect(container.querySelector("iframe").src).toBe(live.player);
     await act(() => vi.advanceTimersByTimeAsync(45000));
     expect(container.querySelector("iframe, .live-play")).toBeNull();
@@ -271,7 +283,7 @@ describe("direct browser feed on a static site", () => {
     act(() => screen.getByRole("link", { name: /View mira_fm/ }).click());
     const url = new URL(screen.getByRole("link", { name: "Open on Chaturbate" }).href);
     expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "link", campaign: "test", track: "afterdark_home", room: "mira_fm" });
-    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector("iframe").src).toContain("track=afterdark_player");
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(searchVideos).not.toHaveBeenCalled();
   });
@@ -361,7 +373,6 @@ describe("direct browser feed on a static site", () => {
       .mockResolvedValueOnce(provider(row));
     const { container } = start("/live/room/?user=mira_fm");
     await act(() => vi.advanceTimersByTimeAsync(1));
-    act(() => screen.getByRole("button", { name: "Load Chaturbate player" }).click());
     expect(container.querySelector("iframe")).toBeTruthy();
     await act(() => vi.advanceTimersByTimeAsync(45000));
     expect(container.querySelector("iframe,img,a[rel~=sponsored],.live-api-test")).toBeNull();
@@ -375,7 +386,7 @@ describe("direct browser feed on a static site", () => {
     await act(() => vi.advanceTimersByTimeAsync(10));
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(screen.getByRole("link", { name: "Open on Chaturbate" })).toBeTruthy();
-    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.querySelector("iframe")).toBeTruthy();
   });
 
   it("waits out a long HTTP-date Retry-After without sending additional requests", async () => {
