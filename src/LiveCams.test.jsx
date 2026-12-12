@@ -95,16 +95,13 @@ describe("live directory and room pages", () => {
     expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/live?via=live", expect.anything());
   });
 
-  it.each([
-    ["signup", /eligible free registrations/, /share of eligible purchases/],
-    ["revshare", /share of eligible purchases/, /eligible free registrations/],
-  ])("matches the disclosure to %s on a full-length room link", async (program, included, excluded) => {
+  it.each(["signup", "revshare"])("shows a sponsored label on a %s room link", async (program) => {
     const username = "h".repeat(111);
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ program, rooms: [{ ...live, username }] }) });
     start(`/live/room/?user=${username}`);
     expect(await screen.findByRole("heading", { name: username })).toBeTruthy();
-    expect(screen.getByText(included)).toBeTruthy();
-    expect(screen.queryByText(excluded)).toBeNull();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open on Chaturbate" }).rel).toContain("sponsored");
   });
 
   it("does not load any live resources on a watch page until the internal link is followed", async () => {
@@ -295,7 +292,7 @@ describe("direct browser feed on a static site", () => {
       .mockResolvedValueOnce({ ok: false, status: 429 }).mockResolvedValueOnce(provider(row));
     const { container } = start("/live/room/?user=mira_fm&via=watch&program=revshare");
     await act(() => vi.advanceTimersByTimeAsync(1));
-    expect(screen.getByText(/eligible free registrations/)).toBeTruthy();
+    expect(screen.getByText("Sponsored")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Open on Chaturbate" }).href).toContain("tour=signup");
     expect(screen.queryByRole("button", { name: "Load Chaturbate player" })).toBeNull();
     await act(() => vi.advanceTimersByTimeAsync(45000));

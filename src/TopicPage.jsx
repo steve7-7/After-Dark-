@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import VideoCard from "./VideoCard";
+import ListingCreatives from "./ListingCreatives";
 import { searchVideos } from "./api";
 import { DEFAULT_SORT, SORTS } from "./sorts";
 import { snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy } from "./content";
@@ -40,7 +41,7 @@ function snapshotListingsFor(name) {
   return snapshotListings.filter((v) => `${v.keywords || ""} ${v.title || ""}`.toLowerCase().includes(needle));
 }
 
-export default function TopicPage({ slug, savedIds = [], toggleSave = () => {} }) {
+export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, ageOk = false }) {
   const topicName = useMemo(() => nameFromTopicSlug(slug), [slug]);
   const baked = useMemo(() => snapshotListingsFor(topicName), [topicName]);
 
@@ -203,6 +204,8 @@ export default function TopicPage({ slug, savedIds = [], toggleSave = () => {} }
       <span>Page <b>{page}</b> of {Math.max(totalPages, 1)}</span>
       <button type="button" disabled={page >= totalPages || loading} onClick={() => goto(page + 1)}>Next <ChevronRight size={17}/></button>
     </div>}
+
+    <ListingCreatives enabled={ageOk && !loading && videos.length > 0}/>
 
     <section className="topic-about">
       <h2>About this topic</h2>

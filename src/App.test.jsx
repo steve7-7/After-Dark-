@@ -98,6 +98,64 @@ describe("core discovery flows", () => {
     expect(container.querySelectorAll(".video-card")).toHaveLength(count);
   });
 
+  it("places the unchanged RevShare creative beside the video only after confirmation on desktop", async () => {
+    const media = { matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+    vi.stubGlobal("matchMedia", vi.fn(() => media));
+    try {
+      window.history.replaceState({}, "", "/watch/abcdefghijk/");
+      getVideoById.mockResolvedValue({ ...sampleVideo, embed: "https://example.test/player" });
+      const { unmount } = render(<App />);
+      expect(screen.queryByTitle("Live affiliate creative")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+      const frame = await screen.findByTitle("Live affiliate creative");
+      expect(frame.closest(".detail-layout")).toBeTruthy();
+      expect(frame.getAttribute("srcdoc")).toContain("<script id='popupJS' src='https://chaturbate.com/creative/im/1.js?c=0&amp;filename=cb_im_female_240x300_10.gif&amp;height=300&amp;width=240&amp;wm=xrPIB&amp;tour=Qbun&amp;track=track'></script>");
+      expect(frame.getAttribute("srcdoc")).toContain("</body>");
+      unmount();
+      expect(media.removeEventListener).toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("does not load the sidebar creative on mobile", async () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    try {
+      sessionStorage.setItem("adult-confirmed", "yes");
+      window.history.replaceState({}, "", "/watch/abcdefghijk/");
+      getVideoById.mockResolvedValue({ ...sampleVideo, embed: "https://example.test/player" });
+      render(<App />);
+      await screen.findByRole("heading", { name: "Sample listing" });
+      expect(screen.queryByTitle("Live affiliate creative")).toBeNull();
+    } finally { cleanup(); vi.unstubAllGlobals(); }
+  });
+
+  it("shows the affiliate creatives after the home pagination and only after confirmation", async () => {
+    const { container } = render(<App />);
+    expect(screen.queryByTitle("Live affiliate creative 210")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    await screen.findByText("Sample listing");
+    const first = screen.getByTitle("Live affiliate creative 210");
+    const signup = screen.getByTitle("Live affiliate creative 280");
+    const second = screen.getByTitle("Live affiliate creative 300");
+    expect(first.getAttribute("srcdoc")).toContain("filename=cb_im_female_240x210_02.gif&amp;height=210&amp;width=240&amp;wm=xrPIB&amp;tour=Qbun&amp;track=track");
+    expect(signup.getAttribute("srcdoc")).toContain("filename=cb_im_female_240x280_04.gif&amp;height=280&amp;width=240&amp;wm=xrPIB&amp;tour=Lc8u&amp;track=track");
+    expect(second.getAttribute("srcdoc")).toContain("filename=cb_im_female_240x300_09.gif&amp;height=300&amp;width=240&amp;wm=xrPIB&amp;tour=Qbun&amp;track=track");
+    expect(container.querySelector(".catalogue .pagination").nextElementSibling).toBe(first.closest("section"));
+  });
+
+  it("loads the video page embed only after age confirmation", async () => {
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({ ...sampleVideo, embed: "https://example.test/player" });
+    render(<App />);
+    expect(screen.queryByTitle("Live cam on video page")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    const player = await screen.findByTitle("Live cam on video page");
+    const url = new URL(player.getAttribute("src"));
+    expect(url.origin + url.pathname).toBe("https://cbxyz.com/in/");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "nJf2", campaign: "xrPIB", track: "embed", disable_sound: "1", embed_video_only: "0", target: "_parent", mobileRedirect: "auto" });
+    expect(screen.queryByTitle("Chaturbate live cam")).toBeNull();
+    expect(screen.getAllByText("Sponsored").length).toBeGreaterThan(0);
+  });
+
   it("loads the supplied homepage embed only after age confirmation", async () => {
     searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
     render(<App />);
@@ -108,7 +166,7 @@ describe("core discovery flows", () => {
     const url = new URL(player.getAttribute("src"));
     expect(url.origin + url.pathname).toBe("https://cbxyz.com/in/");
     expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "NxHf", campaign: "xrPIB", track: "embed", disable_sound: "1", embed_video_only: "0", target: "_parent", mobileRedirect: "auto" });
-    expect(screen.getByText(/Affiliate content/)).toBeTruthy();
+    expect(screen.getAllByText("Sponsored").length).toBeGreaterThan(0);
     expect(screen.queryByText("Thousands more listings are one tap away")).toBeNull();
   });
 
