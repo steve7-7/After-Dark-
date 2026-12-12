@@ -29,7 +29,7 @@ export function LiveEntry({ via }) {
   return <a className="live-entry" href={liveLink(null, via)}>
     <span className="live-entry-icon"><Radio size={23}/></span>
     <span><strong>Live Cams</strong><small>{import.meta.env.LIVE_CAMS_CONFIGURED
-      ? "Chaturbate rooms · Affiliate links"
+      ? "Explore live rooms"
       : "Chaturbate integration preview"}</small></span>
     <span className="live-entry-link">Browse rooms <ArrowRight size={16}/></span>
   </a>;
@@ -104,7 +104,7 @@ function Directory({ feed, filters, setFilters, via }) {
           <span role="status">{matches.length} {matches.length === 1 ? "room" : "rooms"}</span>
         </div>
         {preview ? <p><b>Preview</b> · Fictional rooms and viewer counts. No Chaturbate streams or referrals.</p> :
-          <p><b>Affiliate links</b> · AfterDark may earn a commission from Chaturbate referrals.</p>}
+          <p>Sponsored</p>}
       </div>
       <div className="live-actions">
         {!preview && <button className="live-button" onClick={retry} aria-label="Refresh rooms" title="Refresh rooms"><RefreshCw size={16}/></button>}
@@ -162,11 +162,7 @@ function LiveRoom({ room, feed, via }) {
           {others.length > 0 && <a className="live-button live-primary" href={liveLink(rooms[(rooms.indexOf(room) + 1) % rooms.length].username, via)}>Next room <ArrowRight size={16}/></a>}
         </> : <>
           {!room.player && <p className="live-outbound-note">This room opens on Chaturbate. No in-page player is available.</p>}
-          <p>Affiliate link · {feed.program === "signup"
-            ? "Chaturbate may pay AfterDark for eligible free registrations."
-            : feed.program === "revshare"
-              ? "AfterDark may earn a share of eligible purchases by referred Chaturbate members."
-              : "AfterDark may earn a commission from Chaturbate referrals."}</p>
+          <p>Sponsored</p>
           <a className="live-button live-primary" href={room.url} target="_blank" rel="sponsored nofollow noopener noreferrer">Open on Chaturbate <ExternalLink size={16}/></a>
         </>}
       </div>

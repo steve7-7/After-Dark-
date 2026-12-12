@@ -15,6 +15,7 @@ import {
   ExternalLink, Heart, ImageOff, Images, Loader2, Play, Star, X,
 } from "lucide-react";
 import VideoCard from "./VideoCard";
+import ListingCreatives from "./ListingCreatives";
 import {
   fetchPerformerRecord, fetchPerformerVideos, performerCopy, topicsFor,
 } from "./performer-profile";
@@ -110,7 +111,7 @@ function ProfileLoading() {
   </main>;
 }
 
-export default function PerformerProfile({ slug, savedIds = [], toggleSave = () => {} }) {
+export default function PerformerProfile({ slug, savedIds = [], toggleSave = () => {}, ageOk = false }) {
   const initialName = useMemo(() => nameFromSlug(slug), [slug]);
   // A profile baked at build time paints immediately and still works offline;
   // the live request below then replaces it when it succeeds.
@@ -274,6 +275,7 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
         </button>
         <span className="subtle">Page {page} of {compact(totalPages)} of the name search</span>
       </div>}
+      <ListingCreatives enabled={ageOk && !loading && videos.length > 0}/>
       {topics.length > 0 && <div className="profile-topics">
         <span className="subtle">Recurring topics</span>
         <div className="category-row">{topics.map((t) => <a key={t.name} className="category-chip" href={`/browse/${encodeURIComponent(t.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/`}>{t.name}<span>{t.count}</span></a>)}</div>

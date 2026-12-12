@@ -84,7 +84,8 @@
 }
 
 .live-detail { display: grid; grid-template-columns: minmax(0, 2.1fr) minmax(310px, 1fr); gap: 24px; align-items: start; }
-.live-stage { aspect-ratio: 16/10; }
+.live-stage { aspect-ratio: 16/10; min-width: 0; background: #100e13; border: 1px solid #302e38; }
+@media (max-width: 680px) { .live-stage { aspect-ratio: auto; height: clamp(360px, 110vw, 523px); } }
 .live-stage button { position: absolute; display: flex; align-items: center; justify-content: center; color: white; border: 1px solid #ffffff44; background: #101014df; }
 .live-play { bottom: 24px; left: 50%; transform: translateX(-50%); border-radius: 30px; min-height: 48px; padding: 0 20px; gap: 10px; font-size: 14px; white-space: nowrap; }
 .live-stop { right: 12px; top: 12px; height: 36px; width: 36px; border-radius: 50%; }
