@@ -786,13 +786,11 @@ export default function App() {
         })}{visibleCategories.length===0&&<span className="subtle">No matching topics.</span>}</div>
       </section>
       {ageOk && LIVE_AVAILABLE && <LiveEntry via="home"/>}
-      {!loading&&videos.length>0&&<section className="browse-teaser" aria-labelledby="teaser-title">
-        <div className="teaser-copy">
-          <span className="eyebrow">THE FULL CATALOGUE</span>
-          <h2 id="teaser-title">Thousands more listings are one tap away</h2>
-          <p className="subtle">This page shows {videos.length} results. The catalogue holds {compact(totalCount)} — browse it sixty at a time, or search for something specific.</p>
-        </div>
-        <a className="teaser-cta" href="/browse"><Layers size={16}/> Open the catalogue <span>→</span></a>
+      {ageOk && <section className="home-live-embed" aria-labelledby="home-live-title">
+        <div className="home-live-heading"><div><span className="eyebrow">LIVE CAMS</span><h2 id="home-live-title">Watch live</h2></div>
+          <p>Affiliate content · AfterDark may earn a commission.</p></div>
+        <iframe title="Chaturbate live cam" src="https://cbxyz.com/in/?tour=NxHf&campaign=xrPIB&track=embed&disable_sound=1&embed_video_only=0&target=_parent&mobileRedirect=auto"
+          width="850" height="523" loading="lazy" allow="autoplay; fullscreen" allowFullScreen referrerPolicy="no-referrer" scrolling="no"/>
       </section>}
       <Catalogue videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback} production={production} setProduction={p=>load({production:p,page:1})} hiddenByProduction={hiddenByProduction}/>
       <EditorialSections/>

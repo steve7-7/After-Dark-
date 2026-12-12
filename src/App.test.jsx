@@ -98,6 +98,20 @@ describe("core discovery flows", () => {
     expect(container.querySelectorAll(".video-card")).toHaveLength(count);
   });
 
+  it("loads the supplied homepage embed only after age confirmation", async () => {
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    render(<App />);
+    expect(screen.queryByTitle("Chaturbate live cam")).toBeNull();
+    expect(searchVideos).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
+    const player = screen.getByTitle("Chaturbate live cam");
+    const url = new URL(player.getAttribute("src"));
+    expect(url.origin + url.pathname).toBe("https://cbxyz.com/in/");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "NxHf", campaign: "xrPIB", track: "embed", disable_sound: "1", embed_video_only: "0", target: "_parent", mobileRedirect: "auto" });
+    expect(screen.getByText(/Affiliate content/)).toBeTruthy();
+    expect(screen.queryByText("Thousands more listings are one tap away")).toBeNull();
+  });
+
   it("requires age confirmation before loading catalogue data", async () => {
     render(<App />);
     expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
