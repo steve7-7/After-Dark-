@@ -191,12 +191,18 @@ describe("live directory and room pages", () => {
   it("restores Discover metadata when leaving a directly opened live document", async () => {
     const previous = document.head.innerHTML;
     try {
+      // The built /live/room/ document now carries index,follow; the client
+      // keeps it indexable and still restores Discover's head on exit.
       document.head.innerHTML = `<title>Live room — AfterDark</title>
         <link rel="canonical" href="https://afterdark.hyper.co.ke/live/room/">
-        <meta name="robots" content="noindex,follow"><meta property="og:title" content="Live room — AfterDark">`;
+        <meta name="robots" content="index,follow,max-image-preview:large"><meta property="og:title" content="Live room — AfterDark">`;
       const { container } = start("/live/room/?user=mira_fm");
+      expect(document.head.querySelector('meta[name="robots"]').content).toMatch(/^index,/);
+      expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/live/room/");
       await userEvent.click(await screen.findByRole("link", { name: "Back to Live Cams" }));
       expect(document.head.querySelector('meta[property="og:title"]').content).toBe("Live Cams — AfterDark");
+      expect(document.head.querySelector('meta[name="robots"]').content).toMatch(/^index,/);
+      expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/live/");
       await userEvent.click(container.querySelector(".brand"));
       expect(document.title).toBe("AfterDark — Video Discovery");
       expect(document.head.querySelector('meta[name="robots"]').content).toMatch(/^index,/);

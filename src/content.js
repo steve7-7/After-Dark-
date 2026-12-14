@@ -90,6 +90,14 @@ const TOPIC_KEYWORDS = [
 
 const slugify = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+// Performer profile slugs: the same normalisation in the app (src/performers.js)
+// and in both build scripts, so a link written at build time always resolves to
+// a page that exists. Lives here because content.js is the one module both the
+// app and the Node build scripts can import.
+export function performerSlugFor(name = "") {
+  return String(name).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, "-").slice(0, 80);
+}
+
 export const FALLBACK_CATEGORIES = [...new Set(TOPIC_KEYWORDS)]
   .map((name) => ({ id: `fallback-${slugify(name)}`, name, slug: slugify(name) }))
   .filter((c) => c.slug);
@@ -198,6 +206,21 @@ export const snapshotPerformers = (SNAPSHOT.performers || [])
   .filter((p) => p && p.name)
   .filter((p) => (p.thumb ? true : !p.checkedAt || Date.now() - p.checkedAt < PERFORMER_MISS_TTL))
   .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 }));
+
+// Directory records captured at build time (scripts/fetch-content.mjs): a few
+// pages of /pornstars/, so every listed performer can have a real static
+// profile page. This is the provider's own name list with its counts; nothing
+// is invented, and an empty snapshot yields an empty list.
+export const snapshotDirectory = (SNAPSHOT.directory || [])
+  .filter((p) => p && p.name)
+  .map((p) => ({
+    id: p.id ?? null,
+    name: String(p.name),
+    gender: p.gender || "",
+    videos: Number(p.videos) || 0,
+    photos: Number(p.photos) || 0,
+    url: p.url || "",
+  }));
 
 // Performer profiles baked at build time (scripts/fetch-content.mjs). Each one
 // ships a handful of matched listings and their topics, so a profile renders

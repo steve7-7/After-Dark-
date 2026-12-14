@@ -77,14 +77,20 @@ it.each([
       const html = await readFile(path.join(dist, route, "index.html"), "utf8");
       expect(html).toContain(`<h1>${title}</h1>`);
       expect(html).toContain(`rel="canonical" href="https://afterdark.hyper.co.ke${route}"`);
-      expect(html).toContain('name="robots" content="noindex,follow"');
+      // Live pages are indexable like every other page.
+      expect(html).toContain('name="robots" content="index,follow,max-image-preview:large"');
+      expect(html).not.toContain("noindex");
       expect(html).toContain('id="root"');
       expect(html).toContain('src="/assets/app.js"');
       expect(html).not.toMatch(/TestCampaign|chaturbate\.com|<iframe|<img|mira_fm|Popular topics/);
     }
     const home = await readFile(path.join(dist, "index.html"), "utf8");
     expect(home.includes('href="/live/"')).toBe(enabled);
-    expect(await readFile(path.join(dist, "sitemap.xml"), "utf8")).not.toContain("/live/");
+    // The sitemap advertises the live pages only when this build configures
+    // the directory; an unconfigured build ships an "unavailable" state there.
+    const sitemap = await readFile(path.join(dist, "sitemap.xml"), "utf8");
+    expect(sitemap.includes("/live/")).toBe(enabled);
+    expect(sitemap.includes("/live/room/")).toBe(enabled);
   } finally {
     await rm(dist, { recursive: true, force: true });
   }

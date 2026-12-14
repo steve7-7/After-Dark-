@@ -15,7 +15,8 @@ import VideoCard from "./VideoCard";
 import ListingCreatives from "./ListingCreatives";
 import { searchVideos } from "./api";
 import { DEFAULT_SORT, SORTS } from "./sorts";
-import { snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy } from "./content";
+import { SITE, snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy } from "./content";
+import { applyHead } from "./head.js";
 import { matchesProduction, PRODUCTION, PRODUCTION_OPTIONS } from "./production";
 
 const PAGE_SIZE = 60;
@@ -72,16 +73,22 @@ export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, 
   );
 
   // Every page change is a real history entry, so back/forward and shared links
-  // land on the same page of the same topic.
+  // land on the same page of the same topic. The head follows the topic: title,
+  // self-canonical, description and an indexable robots directive, restored on
+  // unmount so leaving the topic does not leave its canonical behind.
   useEffect(() => {
-    const previous = document.title;
-    document.title = `${topicName} listings — AfterDark`;
-    if (typeof document !== "undefined") {
-      const description = document.querySelector('meta[name="description"]');
-      if (description) description.setAttribute("content", `${topicName} listings on AfterDark: live catalogue results, refreshed as you page. Adults only, 18+.`);
-    }
-    return () => { document.title = previous; };
-  }, [topicName]);
+    if (typeof document === "undefined") return undefined;
+    const canonicalUrl = `${SITE.baseUrl}/category/${slug}/`;
+    const description = `${topicName} listings on AfterDark: live catalogue results, refreshed as you page. Adults only, 18+.`;
+    return applyHead({
+      title: `${topicName} listings — AfterDark`,
+      canonical: canonicalUrl,
+      description,
+      ogTitle: `${topicName} listings — AfterDark`,
+      ogDescription: description,
+      ogUrl: canonicalUrl,
+    });
+  }, [topicName, slug]);
 
   async function fetchPage(nextPage, { append = false } = {}) {
     const id = ++requestId.current;

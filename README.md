@@ -31,8 +31,8 @@ markup rather than an empty JavaScript shell:
 npm run build
 # 1. scripts/fetch-content.mjs   -> src/snapshot.js (listings + topics, best effort)
 # 2. vite build                  -> dist/ assets and the app shell
-# 3. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
-# 4. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
+# 3. scripts/generate-seo.mjs    -> /category/*/, /browse/*/, /saved/, /watch/*/, sitemap.xml, robots.txt
+# 4. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, /performers*, /videos/*, /live/*, JSON-LD
 npm run preview
 ```
 
@@ -76,6 +76,11 @@ Why this matters:
   the app (`src/TopicPage.jsx`). Homepage chips and sidebar rows are real links
   to it, so a topic can be opened in a new tab, shared and crawled. Only
   `/category/` (the A-Z index) stays static-only.
+- **A performer profile always exists.** `scripts/fetch-content.mjs` captures
+  three pages of the directory (`directory`) plus thumbnails for the first page;
+  `scripts/prerender-shell.mjs` writes a profile page for every captured name —
+  full listings where `performerProfiles` were baked, a directory-facts stub
+  otherwise — so a link from `/performers/` or a watch page never 404s.
 - **Editorial collections are planned, not built.** A collection is a curated
   union of provider keywords ("Latina" = latina + latin + spanish) — the one topic
   a keyword list cannot express. The design, the editorial decisions it needs from
@@ -94,16 +99,45 @@ Why this matters:
 
   `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only. It is
   deliberately not raised to cover everything the build does: `fetch-content.mjs`
-  makes about 21 of its own calls that the cap does not govern, so the real
-  per-deploy figure is budget + ~21. A malformed value falls back to the default
+  makes about 25 of its own calls that the cap does not govern (listings,
+  categories, three directory pages, up to 60 performer thumbnails and six
+  profiles), so the real per-deploy figure is budget + ~25. A malformed value falls back to the default
   with a warning rather than turning into `NaN`, which would disable the cap
   entirely.
-- **Indexable pages beyond the homepage.** `/performers` is prerendered with
-  directory copy and a performer grid (thumbnails where resolved, initials
-  tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
-  sitemap alongside every `/category/<slug>/`, `/performers/<slug>/` and
-  `/watch/<id>/` URL. Pass
-  `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
+- **Every page is indexable.** Nothing the build writes opts out of indexing:
+  `robots.txt` is a single `User-agent: *` / `Allow: /` with no `Disallow` rules
+  and no per-bot groups, and every page carries
+  `robots: index,follow,max-image-preview:large` plus a self-referencing
+  canonical — empty topic hubs and sort collections included (they carry their own
+  copy and links, and the catalogue rotates daily). The only `noindex` document is
+  `404.html`, the error page GitHub Pages serves for unknown URLs; it has no
+  canonical and still boots the app for client-side routes. Every route the app
+  links has a real static document and a sitemap entry:
+  - `/performers/` and `/performers/<slug>/` — the directory is prerendered, and
+    `scripts/fetch-content.mjs` captures three pages (300 names) of `/pornstars/`
+    so **every** listed performer gets a profile page. The top of the directory
+    gets full profiles baked from listings; the rest get static profile stubs
+    carrying the provider's own directory facts (name, stated gender, counts) and
+    a `ProfilePage`/`Person` JSON-LD block, so no directory link lands on
+    `404.html`. (The static documents are crawlable/no-JS pages, like every
+    generated `/category/*` and `/watch/*` page; inside the app, performer links
+    render `PerformerProfile` with the live listing grid.)
+  - `/browse/` and `/browse/<slug>/` — one self-canonical document per topic (plus
+    the snapshot/offline keyword list for topics the provider did not return)
+    with copy, any listings available at build time, and ItemList/Breadcrumb
+    JSON-LD.
+  - `/saved/` — a real document explaining the device-local library (the list
+    itself never leaves the browser).
+  - `/live/` and `/live/room/` — indexable app shells; added to the sitemap only
+    when the build configures the live directory.
+  - The SPA routes own their heads too (`src/head.js`): watch, topic, performer,
+    sort, browse, saved, performers and live update title, canonical, description,
+    robots and Open Graph tags on navigation and restore the previous head on exit.
+- **One sitemap for everything.** `generate-seo.mjs` lists the static pages, every
+  topic hub (empty or not), continuation pages, browse views, performer profiles
+  and watch pages; `prerender-shell.mjs` appends `/videos/<order>/` and (when
+  configured) the live pages, and `scripts/ping-indexnow.mjs` submits whatever the
+  sitemap holds after deploy.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
@@ -198,10 +232,13 @@ build, not the demo.
   restricted to `afterdark_home`, `afterdark_watch`, `afterdark_live` and
   `afterdark_player`, not user-generated IDs. No postbacks, tracking cookies or
   credentials are implemented by this adapter.
-- Both routes are built as `noindex` app shells, outside the sitemap. No live
-  snapshots or player recordings are generated. The client refreshes while visible,
-  drops unavailable data after errors and clears the selection when the page is
-  hidden. See `/privacy.html#live` and `/report.html#live`.
+- Both routes are built as indexable app shells (`index,follow`), with a
+  self-canonical and their own title/description; a build that configures the live
+  directory also lists them in the sitemap (an unconfigured build ships the
+  "unavailable" state and leaves them out). No live snapshots or player
+  recordings are generated. The client refreshes while visible, drops unavailable
+  data after errors and clears the selection when the page is hidden. See
+  `/privacy.html#live` and `/report.html#live`.
 
 ## Site verification tags
 

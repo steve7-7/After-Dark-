@@ -18,9 +18,18 @@ const API = "https://www.eporner.com/api/v2";
 
 const MAX_LISTINGS = 36;
 const MAX_CATEGORIES = 30;
-// Profiles are prerendered for the top of the directory only: each one costs a
-// listing request, and the build asks the provider for one request at a time.
+// Profiles with listings are prerendered for the top of the directory only: each
+// one costs a listing request, and the build asks the provider for one request
+// at a time.
 const MAX_PROFILES = 6;
+// The directory listing itself is cheap (one request per 100 names), so the
+// snapshot carries several pages of it: every one of those names gets a real
+// static /performers/<slug>/ page at build time. Thumbnails are only resolved
+// for the first directory page (MAX_PERFORMER_THUMBS), because each picture
+// costs a search request.
+const DIRECTORY_PAGES = 3;
+const DIRECTORY_PAGE_SIZE = 100;
+const MAX_PERFORMER_THUMBS = 60;
 const EXCLUDE_SLUGS = new Set(["teens", "teen"]);
 
 async function api(pathname, params = {}) {
@@ -51,25 +60,51 @@ const cleanListings = (payload) =>
       url: v.url || "",
     }));
 
-// The performer directory has no image field, so capture a representative
-// listing thumbnail per performer: search the performer's name, keep only rows
-// the provider actually ties to them, and store the first usable thumb.
-async function fetchPerformerThumbs(limit = 60) {
-  let directory = [];
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    try {
-      const d = await api("/pornstars/", { page: "1", per_page: String(limit), format: "json" });
-      directory = (d.pornstars || []).filter((p) => p && p.name && p.id !== undefined);
-      break;
-    } catch (err) {
-      console.warn(`snapshot: performer directory attempt ${attempt} failed (${err.message})`);
-      if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1500));
+// The directory as the provider publishes it: id, name, url, gender, videos,
+// photos. Several pages are captured so the build can give every listed name a
+// static profile page rather than only the handful with baked listings.
+async function fetchPerformerDirectory() {
+  const out = [];
+  const seen = new Set();
+  for (let page = 1; page <= DIRECTORY_PAGES; page += 1) {
+    let d = null;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        d = await api("/pornstars/", { page: String(page), per_page: String(DIRECTORY_PAGE_SIZE), format: "json" });
+        break;
+      } catch (err) {
+        console.warn(`snapshot: performer directory page ${page} attempt ${attempt} failed (${err.message})`);
+        if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1500));
+      }
     }
+    if (!d) break;
+    const rows = (d.pornstars || []).filter((p) => p && p.name && p.id !== undefined && !seen.has(String(p.name)));
+    for (const p of rows) {
+      seen.add(String(p.name));
+      out.push({
+        id: p.id,
+        name: String(p.name),
+        gender: p.gender || "",
+        videos: Number(p.videos) || 0,
+        photos: Number(p.photos) || 0,
+        url: p.url || "",
+      });
+    }
+    if ((d.pornstars || []).length < DIRECTORY_PAGE_SIZE) break;
+    if (Number(d.total_pages) && page >= Number(d.total_pages)) break;
   }
+  return out;
+}
+
+// The performer directory has no image field, so capture a representative
+// listing thumbnail for the first page of performers: search the performer's
+// name, keep only rows the provider actually ties to them, and store the first
+// usable thumb.
+async function fetchPerformerThumbs(directory, limit = MAX_PERFORMER_THUMBS) {
   if (!directory.length) return [];
 
   const out = [];
-  for (const p of directory) {
+  for (const p of directory.slice(0, limit)) {
     try {
       const s = await api("/video/search/", {
         query: p.name, page: "1", per_page: "6", order: "top-rated",
@@ -135,7 +170,8 @@ async function fetchPerformerProfiles(performers) {
       out.push({
         id: p.id ?? null,
         name: p.name,
-        slug: wanted.replace(/\s+/g, "-"),
+        // Same rule as performerSlugFor in src/content.js: truncated to 80 characters.
+        slug: wanted.replace(/\s+/g, "-").slice(0, 80),
         gender: p.gender || "",
         videos: Number(p.videos) || 0,
         photos: Number(p.photos) || 0,
@@ -168,6 +204,7 @@ async function main() {
   let listings = [];
   let categories = [];
   let performers = [];
+  let directory = [];
   let profiles = [];
 
   try {
@@ -201,7 +238,14 @@ async function main() {
   }
 
   try {
-    performers = await fetchPerformerThumbs();
+    directory = await fetchPerformerDirectory();
+    console.log(`snapshot: ${directory.length} performers in the directory snapshot`);
+  } catch (err) {
+    console.warn(`snapshot: performer directory skipped (${err.message})`);
+  }
+
+  try {
+    performers = await fetchPerformerThumbs(directory);
     console.log(`snapshot: ${performers.filter((p) => p.thumb).length}/${performers.length} performer thumbnails resolved`);
   } catch (err) {
     console.warn(`snapshot: performer thumbnails skipped (${err.message})`);
@@ -215,7 +259,7 @@ async function main() {
   }
 
   const withThumbs = performers.filter((p) => p.thumb);
-  if (!listings.length && !categories.length && !withThumbs.length) {
+  if (!listings.length && !categories.length && !withThumbs.length && !directory.length) {
     console.warn("snapshot: nothing fetched; leaving src/snapshot.js untouched");
     // A CI build can require a real snapshot: an empty one ships 108 empty hubs.
     if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
@@ -227,10 +271,10 @@ async function main() {
 
   const file = `// Generated by scripts/fetch-content.mjs — do not edit by hand.
 export const GENERATED_AT = ${JSON.stringify(new Date().toISOString())};
-export default ${JSON.stringify({ generatedAt: new Date().toISOString(), listings, categories, performers, performerProfiles: profiles }, null, 2)};
+export default ${JSON.stringify({ generatedAt: new Date().toISOString(), listings, categories, performers, directory, performerProfiles: profiles }, null, 2)};
 `;
   await writeFile(TARGET, file);
-  console.log(`snapshot: wrote src/snapshot.js (${listings.length} listings, ${categories.length} topics, ${performers.length} performer thumbnails, ${profiles.length} profiles)`);
+  console.log(`snapshot: wrote src/snapshot.js (${listings.length} listings, ${categories.length} topics, ${directory.length} directory performers, ${performers.length} performer thumbnails, ${profiles.length} profiles)`);
 }
 
 main().catch((err) => {

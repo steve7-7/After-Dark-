@@ -11,6 +11,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
+  snapshotCategories, snapshotPerformers, snapshotDirectory, performerSlugFor,
   isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotProfiles,
   rankTopicsForDepth, hubDepthTier,
 } from "../src/content.js";
@@ -74,6 +75,13 @@ const esc = (s = "") =>
 // JSON safe to embed inside <script type="application/ld+json">
 const ld = (obj) => JSON.stringify(obj).replace(/</g, "\\u003c");
 
+// BreadcrumbList JSON-LD for a chain of [name, url] crumbs.
+const breadcrumbScript = (crumbs) => `<script type="application/ld+json">${ld({
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: crumbs.map(([name, item], i) => ({ "@type": "ListItem", position: i + 1, name, item })),
+})}</script>`;
+
 const compact = (n = 0) =>
   Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -127,8 +135,8 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   };
 
   // Phase 1 — every topic gets its first page before any topic gets a second.
-  // A budget cut in this phase leaves some hubs empty, which is honest: those
-  // pages carry an explicit noindex rather than a wrong promise.
+  // A budget cut in this phase leaves some hubs empty; they stay real, indexable
+  // pages (with their own copy and links) and are reported rather than hidden.
   for (const cat of categories) {
     if (spent >= HUB_MAX_REQUESTS) {
       stopped = `request budget of ${HUB_MAX_REQUESTS} reached in the first round`;
@@ -194,7 +202,7 @@ async function mapConcurrent(items, limit, fn) {
  */
 function warnIfThinBuild(listings) {
   if (listings.length) return;
-  const message = "SEO: no listings in the snapshot — every topic hub will be empty and noindex. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
+  const message = "SEO: no listings in the snapshot — every topic hub will be empty until the provider answers. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
   if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
     console.error(`${message} AFTERDARK_REQUIRE_SNAPSHOT=1, so this build fails.`);
     process.exitCode = 1;
@@ -420,9 +428,9 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
         : "";
       const html = shell({
         title, description, canonical,
-        // An empty hub is thin content: keep it reachable for visitors, with an
-        // explicit noindex so it cannot drag the rest of the site down.
-        robots: videos.length ? "index,follow" : "noindex,follow",
+        // Every hub is indexable, empty or not: it carries its own copy, links
+        // to the topic index and the search, and the catalogue rotates daily.
+        robots: "index,follow,max-image-preview:large",
         body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings${pageNo > 1 ? ` <small>page ${pageNo}</small>` : ""}</h1>
@@ -532,40 +540,194 @@ ${sections}
   });
   await writeFile(path.join(catDir, "index.html"), indexHtml);
 
-  // 5) sitemap.xml — static + categories + watch pages.
+  // 4b) /browse/ and /browse/<slug>/ — the static twin of the app's dense
+  //     catalogue browser. The sidebar jump and the home page link these slugs
+  //     before any JavaScript runs, so each of them is a real document rather
+  //     than the 404 fallback. Topics the provider did not return but the home
+  //     page still links (the snapshot or the offline keyword list) get the same
+  //     treatment, matched from snapshot listings.
+  const browseTopics = new Map();
+  for (const cat of categories) {
+    browseTopics.set(cat.slug, {
+      slug: cat.slug,
+      name: cat.name,
+      listings: byCategory.get(cat.slug) || [],
+      count: totals.get(cat.slug) || 0,
+    });
+  }
+  const homeTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  for (const t of homeTopics) {
+    const slug = t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    if (!slug || browseTopics.has(slug)) continue;
+    const name = String(t.name);
+    const needle = name.toLowerCase();
+    const listings = snapshotListings
+      .filter((v) => `${v.keywords || ""} ${v.title || ""}`.toLowerCase().includes(needle))
+      .slice(0, 12);
+    browseTopics.set(slug, { slug, name, listings, count: Number(t.count) || 0 });
+  }
+  const browseList = [...browseTopics.values()].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  let browseWritten = 0;
+  for (const t of browseList) {
+    const canonical = `${BASE}/browse/${t.slug}/`;
+    const name = t.name;
+    const description = `Browse \u201c${name}\u201d listings in the AfterDark catalogue: the dense browser view with search, sort and production filters, starting on this topic. Adults only, 18+.`;
+    const html = shell({
+      title: `Browse \u201c${name}\u201d \u2014 the full catalogue \u2014 AfterDark`,
+      description,
+      canonical,
+      body: `<main class="wrap">
+<span class="eyebrow">Catalogue</span>
+<h1>Browse \u201c${esc(name)}\u201d</h1>
+<p class="sub">${esc(description)} The live view pulls the catalogue sixty listings at a time and keeps going, so you can move through every ${esc(name)} result quickly instead of paging one screen at a time.</p>
+<p class="sub">Search from the bar at the top of the live view, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Every card below opens a detail page on this site with the player, running time and related topics; the file itself stays with the original publisher.</p>
+<div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> \u00b7 <a href="/category/${esc(t.slug)}/">${esc(name)} topic hub</a> \u00b7 <a href="/browse/">All topics</a></div>
+<div class="grid">${t.listings.map(videoCard).join("\n") || `<p class="sub">No ${esc(name)} listings were available when this page was last built. The in-app catalogue browser queries the full catalogue as soon as it opens.</p>`}</div>
+<p class="sub" style="margin-top:20px"><a href="/browse/">\u2190 All topics</a> \u00b7 <a href="/category/${esc(t.slug)}/">${esc(name)} topic hub</a> \u00b7 <a href="/">Search the full catalogue in the app \u2192</a></p>
+<script type="application/ld+json">${ld({
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: `Browse ${name} listings`,
+        url: canonical,
+        description,
+        mainEntity: {
+          "@type": "ItemList",
+          numberOfItems: t.listings.length,
+          itemListElement: t.listings.map((v, i) => ({
+            "@type": "ListItem", position: i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+          })),
+        },
+      })}</script>
+<script type="application/ld+json">${ld({
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          { "@type": "ListItem", position: 1, name: "Home", item: `${BASE}/` },
+          { "@type": "ListItem", position: 2, name: "Browse", item: `${BASE}/browse/` },
+          { "@type": "ListItem", position: 3, name: `Browse ${name}`, item: canonical },
+        ],
+      })}</script>
+</main>`,
+    });
+    const dir = path.join(DIST, "browse", t.slug);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "index.html"), html);
+    browseWritten += 1;
+  }
+
+  const browseLinks = browseList.map((t) =>
+    `<li><a href="/browse/${esc(t.slug)}/">${esc(t.name)}${Number(t.count) ? `<small>${formatCount(t.count)}</small>` : ""}</a></li>`).join("\n        ");
+  const browseDescription = "Browse the whole AfterDark catalogue in a dense, fast view: sixty listings at a time, with search, sort and production filters. Adults only, 18+.";
+  const browseIndexHtml = shell({
+    title: "Browse every listing \u2014 the full catalogue \u2014 AfterDark",
+    description: browseDescription,
+    canonical: `${BASE}/browse/`,
+    body: `<main class="wrap">
+<span class="eyebrow">Catalogue</span>
+<h1>Browse every listing</h1>
+<p class="sub">The homepage shows a handful of results. This view pulls the catalogue sixty listings at a time and keeps going, so you can move through it quickly instead of paging one screen at a time.</p>
+<p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.</p>
+<div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> \u00b7 <a href="/">Back to discover</a></div>
+<h2 style="font-size:16px;margin:24px 0 6px">Start with a topic</h2>
+<ul class="cat-index" style="list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px">
+        ${browseLinks}
+</ul>
+<p class="sub" style="margin-top:20px">The dense catalogue browser is the in-app view of <a href="/browse/">/browse/</a> (it runs JavaScript); every topic link above is a crawlable static page that works without it.</p>
+<p class="sub"><a href="/">Search the full catalogue in the app</a> \u00b7 <a href="/category/">All topic hubs</a> \u00b7 <a href="/performers/">Pornstars</a></p>
+<script type="application/ld+json">${ld({
+      "@context": "https://schema.org",
+      "@type": "CollectionPage",
+      name: "Browse every listing",
+      url: `${BASE}/browse/`,
+      description: browseDescription,
+      hasPart: browseList.map((t) => ({
+        "@type": "CollectionPage", name: `Browse ${t.name}`, url: `${BASE}/browse/${t.slug}/`,
+      })),
+    })}</script>
+<script type="application/ld+json">${ld({
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: `${BASE}/` },
+        { "@type": "ListItem", position: 2, name: "Browse", item: `${BASE}/browse/` },
+      ],
+    })}</script>
+</main>`,
+  });
+  await mkdir(path.join(DIST, "browse"), { recursive: true });
+  await writeFile(path.join(DIST, "browse", "index.html"), browseIndexHtml);
+
+  // 4c) /saved/ — a real document for the device-local library. The saved list
+  //     itself never leaves the browser, but the route is a page on the site,
+  //     so it gets copy, a canonical URL and a place in the sitemap.
+  const savedDescription = "Saved listings on AfterDark: heart any listing and it stays in this browser on this device. No account, no login and nothing sent to the server. Adults only, 18+.";
+  await mkdir(path.join(DIST, "saved"), { recursive: true });
+  await writeFile(path.join(DIST, "saved", "index.html"), shell({
+    title: "Saved listings — your library — AfterDark",
+    description: savedDescription,
+    canonical: `${BASE}/saved/`,
+    body: `<main class="wrap">
+<span class="eyebrow">Your library</span>
+<h1>Saved listings</h1>
+<p class="sub">${esc(savedDescription)}</p>
+<p class="sub">Tap the heart on any listing card to add it here. The list is written into this browser's local storage, so it survives a reload and shows up again when you come back on the same device. Clearing site data, switching browsers or opening a private window starts an empty list; nothing is synced between devices.</p>
+<div class="notice">18+ adults only. Saved listings are metadata stored locally, not downloaded files. <a href="/report.html">Report content</a> · <a href="/">Discover listings →</a></div>
+<p class="sub">This static page explains the feature; your list itself is rendered by the app. Open AfterDark on this device and choose <strong>Saved</strong> in the sidebar or menu — the same browser storage holds your hearts, and every saved card opens the listing's detail page on this site.</p>
+<p class="sub"><a href="/">Open AfterDark and view your saved listings →</a> · <a href="/browse/">Browse the catalogue</a> · <a href="/category/">All topics</a></p>
+${breadcrumbScript([["Home", `${BASE}/`], ["Saved", `${BASE}/saved/`]])}
+</main>`,
+  }));
+
+  // 5) sitemap.xml — every canonical page the build wrote: static pages,
+  //    topic hubs (empty or not), their continuation pages, the catalogue
+  //    browser views, performer profiles and watch pages.
   //
   // Google's rules applied here:
-  //  * only canonical, 200-status URLs (a sitemap must not advertise empties);
+  //  * only canonical, 200-status URLs;
   //  * lastmod reflects real content change, not "now" on every deploy;
   //  * image entries for pages whose thumbnails are worth indexing;
   //  * changefreq/priority are ignored by Google, so they are kept minimal.
   const staticPages = [
-    "/", "/category/", "/performers", "/browse",
+    "/", "/category/", "/performers/", "/browse/", "/saved/",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
-  // A hub is only worth indexing when it has listings; an empty topic page is a
-  // soft 404 and thin content in Google's eyes.
   const hubsWithContent = generated.filter((g) => (byCategory.get(g.slug) || []).length > 0);
+  // Every performer that gets a static profile page: the full profiles baked
+  // from listings, plus the directory stubs written for everyone else listed.
+  const performerPages = new Map();
+  const performerThumbs = new Map(snapshotPerformers.map((p) => [p.name, p.thumb]));
+  for (const p of [...snapshotDirectory, ...snapshotPerformers]) {
+    const slug = performerSlugFor(p.name);
+    if (slug) performerPages.set(slug, { slug, image: performerThumbs.get(p.name) || p.thumb || undefined });
+  }
+  for (const p of snapshotProfiles) {
+    performerPages.set(p.slug, { slug: p.slug, image: p.listings[0]?.default_thumb?.src });
+  }
   const urls = [
     ...staticPages.map((p) => ({
       loc: `${BASE}${p}`,
-      priority: p === "/" ? "1.0" : p === "/browse" ? "0.9" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
-      freq: p === "/performers" || p === "/browse" ? "weekly" : "monthly",
+      priority: p === "/" ? "1.0" : p === "/browse/" ? "0.9" : p === "/category/" || p === "/performers/" ? "0.8" : p === "/saved/" ? "0.3" : "0.5",
+      freq: p === "/performers/" || p === "/browse/" ? "weekly" : "monthly",
     })),
-    ...hubsWithContent.map((g) => ({
+    ...generated.map((g) => ({
       loc: `${BASE}/category/${g.slug}/`,
       priority: "0.7",
       freq: "weekly",
       image: (byCategory.get(g.slug) || [])[0]?.default_thumb?.src,
     })),
-    // Performer profiles baked into this build. The live app serves any profile,
-    // but only these have a static document with real content, so only these are
-    // advertised here (a sitemap must not list JS-only shells).
-    ...snapshotProfiles.map((p) => ({
+    ...browseList.map((t) => ({
+      loc: `${BASE}/browse/${t.slug}/`,
+      priority: "0.5",
+      freq: "weekly",
+      image: t.listings[0]?.default_thumb?.src,
+    })),
+    // Performer profiles: a static document exists for every directory entry
+    // the build captured, so each one is a real, indexable URL.
+    ...[...performerPages.values()].map((p) => ({
       loc: `${BASE}/performers/${p.slug}/`,
       priority: "0.6",
       freq: "weekly",
-      image: p.listings[0]?.default_thumb?.src,
+      image: p.image,
     })),
     // Continuation pages. Only listed when they hold real listings, and they
     // reuse the hub's lastmod because they are rebuilt from the same fetch.
@@ -638,36 +800,14 @@ ${feedItems.map((v) => {
 `;
   await writeFile(path.join(DIST, "feed.xml"), feedXml);
 
-  // 7) robots.txt — point at the sitemap and keep facets/no-value routes out.
-  //    AI crawlers are named explicitly so the policy survives spec drift:
-  //    answer-engine retrieval bots get a documented yes (that is what makes
-  //    the site citable), and CCBot — the open-dataset scraper — gets a no
-  //    (blocking training does not affect retrieval-based citation).
-  //    Crawl-delay is not a Google directive and is deliberately omitted.
-  const aiAllow = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
-    "PerplexityBot", "Perplexity-User", "Google-Extended", "Bingbot", "Applebot"]
-    .map((bot) => `\nUser-agent: ${bot}\nAllow: /\n`).join("");
+  // 7) robots.txt — every page is crawlable and indexable, so the file states
+  //    one blanket allow and points at the sitemap. No Disallow rules and no
+  //    per-bot groups: a named group shadows `*` for that crawler under RFC 9309,
+  //    which is how a stale exclusion outlives a policy change. Crawl-delay is
+  //    not a Google directive and is deliberately omitted.
   await writeFile(path.join(DIST, "robots.txt"),
     `User-agent: *
 Allow: /
-
-# Search, sort and filter URLs are duplicates of the catalogue front page.
-Disallow: /?q=
-Disallow: /?sort=
-Disallow: /?page=
-Disallow: /performers?page=
-Disallow: /*?q=
-Disallow: /*&sort=
-Disallow: /*&duration=
-Disallow: /*?production=
-Disallow: /*&production=
-
-# AI answer-engine crawlers: explicitly allowed so they can cite these pages.
-${aiAllow}
-# Bulk open-dataset scraper: turned away. Citation runs through retrieval,
-# which the blocks above do not affect.
-User-agent: CCBot
-Disallow: /
 
 Sitemap: ${BASE}/sitemap.xml
 `);
@@ -680,20 +820,20 @@ Sitemap: ${BASE}/sitemap.xml
 
 ## Pages
 - [Home](${BASE}/): search the full catalogue
-- [All topics](${BASE}/category/): A–Z index of ${hubsWithContent.length} topic hubs
-- [Browse](${BASE}/browse): dense catalogue browser over every listing
-- [Pornstars](${BASE}/performers): the performer directory
+- [All topics](${BASE}/category/): A–Z index of ${generated.length} topic hubs
+- [Browse](${BASE}/browse/): dense catalogue browser over every listing
+- [Pornstars](${BASE}/performers/): the performer directory
 - [Newest listings](${BASE}/feed.xml): RSS feed of the latest additions
 - [About](${BASE}/about.html): what this site is and how the catalogue works
 - [Terms](${BASE}/terms.html): terms of use and content policy
 - [Report](${BASE}/report.html): report a mislabelled or violating listing
 
 ## Topic hubs
-${hubsWithContent.map((g) => `- [${g.name}](${BASE}/category/${g.slug}/)`).join("\n")}
+${generated.map((g) => `- [${g.name}](${BASE}/category/${g.slug}/) · [browse](${BASE}/browse/${g.slug}/)`).join("\n")}
 `;
   await writeFile(path.join(DIST, "llms.txt"), llmsTxt);
 
-  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs), feed.xml (${feedItems.length} items), llms.txt and robots.txt written to dist/`);
+  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${browseWritten} browse topic pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs), feed.xml (${feedItems.length} items), llms.txt and robots.txt written to dist/`);
 }
 
 main().catch((err) => {

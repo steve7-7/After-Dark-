@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, snapshotProfiles,
-  FALLBACK_CATEGORIES, formatCount,
+  snapshotDirectory, performerSlugFor, FALLBACK_CATEGORIES, formatCount,
 } from "../src/content.js";
 import { SORTS } from "../src/sorts.js";
 import { ensureVerificationTags } from "./lib/verification.mjs";
@@ -140,8 +140,8 @@ export function topicSidebarMarkup(topics) {
       </ul>
       <p class="sidebar-heading">More</p>
       <ul class="sidebar-list sidebar-links">
-        <li><a href="/browse">Browse all listings</a></li>
-        <li><a href="/performers">Pornstars</a></li>
+        <li><a href="/browse/">Browse all listings</a></li>
+        <li><a href="/performers/">Pornstars</a></li>
         <li><a href="/category/">All topics</a></li>
         <li><a href="/report.html">Report content</a></li>
       </ul>
@@ -188,10 +188,10 @@ function shellBody(listings) {
       <nav class="nav">
         <a href="/">Discover</a>
         ${liveNav}
-        <a href="/browse">Browse</a>
-        <a href="/performers">Pornstars</a>
+        <a href="/browse/">Browse</a>
+        <a href="/performers/">Pornstars</a>
         <a href="/category/">Topics</a>
-        <a href="/saved">Saved</a>
+        <a href="/saved/">Saved</a>
       </nav>
       <form class="searchbar" action="/" method="get" role="search">
         <label class="visually-hidden" for="prerender-search">Search videos</label>
@@ -284,55 +284,36 @@ export function performerGridMarkup(performers) {
       ${p.thumb
         ? `<img class="perf-img" src="${esc(p.thumb)}" alt="" loading="lazy" decoding="async">`
         : `<span class="perf-img perf-initials" style="background:linear-gradient(135deg,hsl(${hueOf(p.name)} 45% 32%),hsl(${(hueOf(p.name) + 40) % 360} 40% 20%))">${esc(initialsOf(p.name))}</span>`}
-      <a href="/performers/${esc(String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/">${esc(p.name)}</a>
+      <a href="/performers/${esc(performerSlugFor(p.name))}/">${esc(p.name)}</a>
       ${p.videos ? `<small>${compact(p.videos)} listings · videos and photos</small>` : `<small>videos and photos</small>`}
     </li>`).join("\n      ");
 }
 
-// /browse is a client-rendered catalogue view; without this it has no HTML at
-// all. The static page explains what the browser does and pre-links the
-// strongest topics, so it is indexable and useful with JavaScript off.
-async function writeBrowsePage(topics) {
-  const canonical = `${BASE}/browse`;
-  const byCount = [...topics].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
-  const links = (byCount.length ? byCount : topics).slice(0, 36).map((t) =>
-    `<li><a href="/browse/${esc(t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}/">${esc(t.name)}${Number(t.count) ? `<small>${formatCount(t.count)}</small>` : ""}</a></li>`).join("\n        ");
-
-  const html = shell({
-    title: "Browse every listing — the full catalogue — AfterDark",
-    description: "Browse the whole AfterDark catalogue in a dense, fast view: sixty listings at a time, with search, sort and production filters. Adults only, 18+.",
-    canonical,
-    body: `<main class="wrap">
-<span class="eyebrow">Catalogue</span>
-<h1>Browse every listing</h1>
-<p class="sub">The homepage shows a handful of results. This view pulls the catalogue sixty listings at a time and keeps going, so you can move through it quickly instead of paging one screen at a time.</p>
-<p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.</p>
-<div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> · <a href="/">Back to discover</a></div>
-<h2 style="font-size:16px;margin:24px 0 6px">Start with a topic</h2>
-<ul class="cat-index" style="list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px">
-        ${links}
-</ul>
-<p class="sub" style="margin-top:20px"><a href="/browse">Open the live catalogue browser →</a> — it needs JavaScript, the topic links above do not.</p>
-${breadcrumbScript([["Home", `${BASE}/`], ["Browse", canonical]])}
-</main>`,
-  });
-  await mkdir(path.join(DIST, "browse"), { recursive: true });
-  await writeFile(path.join(DIST, "browse", "index.html"), html);
-  return (byCount.length ? byCount : topics).slice(0, 36).length;
-}
-
-async function writePerformersPage(performers) {
-  const canonical = `${BASE}/performers`;
+async function writePerformersPage(performers, directory = []) {
+  const canonical = `${BASE}/performers/`;
   const known = performers.length;
   const copy = [
     "The performer directory is read from the provider's public index, ordered by popularity. It is a name list: the endpoint publishes no profile photos, so the pictures shown on this site are thumbnails taken from listings the provider ties to that performer, and a card falls back to an initials tile when nothing resolves.",
     "Each card opens that performer's profile on this site, with their listings and pictures, and the source page stays one clearly labelled tap away. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
     "Profiles for the top of the directory are baked into this build, so they carry their listings before any request is made. Every other profile is assembled the same way, live, from the listings the provider ties to that performer.",
   ];
+  // The directory snapshot carries several pages of the provider's index; the
+  // thumb-resolved entries are the first page of it. Merge so every name the
+  // static page lists has a picture where one resolved and a profile page.
+  const listed = [];
+  const seen = new Set();
+  for (const p of [...directory, ...performers]) {
+    const slug = performerSlugFor(p.name);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    const thumb = p.thumb || performers.find((x) => x.name === p.name)?.thumb || "";
+    listed.push({ name: p.name, thumb, videos: Number(p.videos) || 0, slug });
+  }
+  const totalListed = listed.length || known;
   const html = shell({
     title: "Pornstars — browse the adult performer directory — AfterDark",
-    description: known
-      ? `Browse ${known} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
+    description: totalListed
+      ? `Browse ${totalListed} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
       : "The performer directory for the AfterDark adults-only catalogue, most popular first. Adults only, 18+.",
     canonical,
     body: `<main class="wrap">
@@ -341,13 +322,18 @@ async function writePerformersPage(performers) {
 <p class="sub">The catalogue's performer index, most popular first.</p>
 ${copy.map((c) => `<p class="sub">${esc(c)}</p>`).join("\n")}
 <div class="notice">18+ adults only. Names and counts are third-party metadata; pictures are listing thumbnails, not official profile photos. <a href="/report.html">Report content</a> · <a href="/">Search the catalogue →</a></div>
-${known
+${listed.length
   ? `<h2 style="font-size:16px;margin:22px 0 4px">Most popular at build time</h2>
 <ul class="perf-grid">
+      ${performerGridMarkup(listed)}
+</ul>
+<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 60 at a time. <a href="/performers/">Open the live directory →</a></p>`
+  : known
+    ? `<ul class="perf-grid">
       ${performerGridMarkup(performers)}
 </ul>
-<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 60 at a time. <a href="/performers">Open the live directory →</a></p>`
-  : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers">Open the live directory →</a></p>`}
+<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment. <a href="/performers/">Open the live directory →</a></p>`
+    : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers/">Open the live directory →</a></p>`}
 <script type="application/ld+json">${ld({
     "@context": "https://schema.org",
     "@type": "CollectionPage",
@@ -357,12 +343,12 @@ ${known
     ...(known ? {
       mainEntity: {
         "@type": "ItemList",
-        numberOfItems: known,
-        itemListElement: performers.map((p, i) => ({
+        numberOfItems: (listed.length ? listed : performers).length,
+        itemListElement: (listed.length ? listed : performers).map((p, i) => ({
           "@type": "ListItem",
           position: i + 1,
           name: p.name,
-          url: `${BASE}/performers/${String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}/`,
+          url: `${BASE}/performers/${performerSlugFor(p.name)}/`,
         })),
       },
     } : {}),
@@ -372,7 +358,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", canonical]])}
   });
   await mkdir(path.join(DIST, "performers"), { recursive: true });
   await writeFile(path.join(DIST, "performers", "index.html"), html);
-  return known;
+  return listed.length || known;
 }
 
 // Static twin of a performer profile (/performers/<slug>/).
@@ -406,7 +392,7 @@ async function writeSortPages() {
     const canonical = `${BASE}/videos/${order}/`;
     const description = `${label} videos in the AfterDark catalogue. Browse listings, search this collection and explore related topics. Adults only, 18+.`;
     const html = shell({title: `${label} videos — AfterDark`, description, canonical,
-      robots: listings.length ? "index,follow" : "noindex,follow",
+      robots: "index,follow,max-image-preview:large",
       body: `<main class="wrap"><span class="eyebrow">Video collection</span><h1>${esc(label)}</h1><p class="sub">${esc(description)}</p>
       <nav class="cat-index" aria-label="Video collections">${SORTS.map(([v,l]) => `<a href="/videos/${v}/">${esc(l)}</a>`).join(" ")}</nav>
       <p class="sub">Ranked by the provider's ${esc(label.toLowerCase())} order. Live results refresh when you open the interactive catalogue.</p>
@@ -421,8 +407,61 @@ async function writeSortPages() {
   }));
 }
 
-async function writePerformerProfilePages(profiles) {
+// A profile for a directory entry whose listings were not baked into the
+// snapshot. It carries the provider's own directory facts (name, stated gender,
+// listing count, photo sets), the same copy and marked-up ProfilePage as a baked
+// profile, and links to the pages where the listings are listed. No listings
+// are invented: the live page assembles them from the same matching rules.
+//
+// Without these documents every name on /performers/ beyond the handful of
+// baked profiles pointed at 404.html, which is a soft 404 for a crawler.
+function directoryProfileCopy(p) {
+  const facts = [];
+  if (p.videos) facts.push(`${Number(p.videos).toLocaleString("en")} listing${Number(p.videos) === 1 ? "" : "s"}`);
+  if (p.photos) facts.push(`${Number(p.photos).toLocaleString("en")} photo set${Number(p.photos) === 1 ? "" : "s"}`);
+  return facts.length
+    ? `The source index counts ${facts.join(" and ")} for ${p.name}.`
+    : `The source index does not publish a count for ${p.name}.`;
+}
+
+function directoryProfileHtml(p) {
+  const slug = performerSlugFor(p.name);
+  const canonical = `${BASE}/performers/${slug}/`;
+  const facts = [
+    p.gender ? `${p.gender === "male" ? "Male" : "Female"} performer` : "",
+    p.videos ? `${compact(p.videos)} listings` : "",
+    p.photos ? `${compact(p.photos)} photo sets` : "",
+  ].filter(Boolean);
+  const title = `${p.name} — videos and photos — AfterDark`;
+  const description = `${p.name}: performer profile on AfterDark with listings, pictures and counts from the directory. ${facts.join(", ")}. Adults only, 18+.`.slice(0, 190);
+  return shell({
+    title, description, canonical,
+    body: `<main class="wrap">
+<p><a href="/performers/">← All performers</a></p>
+<span class="eyebrow">Performer profile</span>
+<h1>${esc(p.name)}</h1>
+<div class="meta-row">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</div>
+<div class="notice">18+ adults only. Names and counts are third-party metadata. Pictures are listing thumbnails and frames sampled from those listings, not official profile albums. <a href="/report.html">Report content</a> · <a href="/performers/">Back to the directory</a></div>
+<p class="sub">${esc(directoryProfileCopy(p))} This build-time page carries the directory facts; the listing grid for ${esc(p.name)} is assembled live inside the app from the listings the provider ties to that performer. Open ${esc(p.name)} from the <a href="/performers/">performer directory</a> in the app, or search the catalogue below, to load those listings.</p>
+<p class="sub">Looking for ${esc(p.name)}'s listings right now? <a href="/?q=${encodeURIComponent(p.name)}">Search the catalogue for ${esc(p.name)}</a>, or open the <a href="/performers/">full performer directory</a>.</p>
+${p.url ? `<p class="sub">The performer's <a href="${esc(p.url)}" rel="noreferrer nofollow">page at the source</a> is the one hand-off on this page.</p>` : ""}
+<script type="application/ld+json">${ld({
+      "@context": "https://schema.org",
+      "@type": "ProfilePage",
+      url: canonical,
+      name: title,
+      description,
+      about: { "@type": "Person", name: p.name },
+      isPartOf: { "@type": "WebSite", name: SITE.name, url: `${BASE}/` },
+    })}</script>
+${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers/`], [p.name, canonical]])}
+</main>`,
+  });
+}
+
+async function writePerformerProfilePages(profiles, directory = []) {
   let written = 0;
+  const baked = new Set();
   for (const p of profiles) {
     const canonical = `${BASE}/performers/${p.slug}/`;
     const listings = Array.isArray(p.listings) ? p.listings : [];
@@ -490,8 +529,45 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers`], [
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "index.html"), html);
     written += 1;
+    baked.add(p.slug);
+  }
+
+  // Every other directory name gets a real static profile document too, so no
+  // link on /performers/ or in a watch page's performer list lands on 404.html.
+  const extra = [];
+  const seen = new Set(baked);
+  for (const p of directory) {
+    const slug = performerSlugFor(p.name);
+    if (!slug || seen.has(slug)) continue;
+    seen.add(slug);
+    extra.push({ slug, p });
+  }
+  for (const { slug, p } of extra) {
+    const dir = path.join(DIST, "performers", slug);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "index.html"), directoryProfileHtml(p));
+    written += 1;
   }
   return written;
+}
+
+// 404.html: the built Vite document with a "not found" head and body. GitHub
+// Pages serves this file with status 404 for unknown URLs; the app bundle still
+// loads and client-side routes (watch, performer, topic) render normally over
+// the fallback content. A noindex on the error page is deliberate: it is not a
+// destination, and its canonical link is removed so it cannot claim to be "/".
+async function writeNotFoundPage(template) {
+  const title = "Page not found — AfterDark";
+  const description = "That address does not match a page on AfterDark. Use the search or the topic index to find listings. Adults only, 18+.";
+  const html = template
+    .replace(/<title>.*?<\/title>/, `<title>${title}</title>`)
+    .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}">`)
+    .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,follow">')
+    .replace(/<link rel="canonical"[^>]*>\s*/, "")
+    .replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${title}">`)
+    .replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}">`)
+    .replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${BASE}/">`);
+  await writeFile(path.join(DIST, "404.html"), html);
 }
 
 // Use the built Vite document, not the static-only catalogue shell. A direct
@@ -502,7 +578,7 @@ async function writeLivePages(template, rootPattern) {
     const canonical = BASE + route;
     const html = template
       .replace(/<title>.*?<\/title>/, `<title>${title} — AfterDark</title>`)
-      .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,follow"><meta name="rating" content="adult">')
+      .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="index,follow,max-image-preview:large"><meta name="rating" content="adult">')
       .replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${canonical}">`)
       .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}">`)
       .replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}">`)
@@ -564,30 +640,36 @@ async function main() {
 
   await writeFile(indexFile, html);
 
-  // 404 fallback: GitHub Pages serves 404.html for unknown paths. It must carry
-  // the same prerendered shell so SPA deep links still render something useful.
-  await writeFile(path.join(DIST, "404.html"), html);
+  // 404 fallback: GitHub Pages serves 404.html for unknown paths. It keeps the
+  // Vite document so client-side routes still boot (a performer, a watch page
+  // or a topic beyond the build), but its own head says what it is — the home
+  // page's canonical and indexable robots copied here was a soft 404 for every
+  // unknown URL.
+  await writeNotFoundPage(html);
 
   // Prerendered performer directory page: /performers is otherwise purely
   // client-rendered, so it needs its own static HTML to be indexable.
-  const browseTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
-  const browseLinks = await writeBrowsePage(browseTopics);
-  console.log(`prerender: /browse written with ${browseLinks} topic links`);
-
-  const performerCount = await writePerformersPage(snapshotPerformers);
+  const performerCount = await writePerformersPage(snapshotPerformers, snapshotDirectory);
   console.log(`prerender: /performers written with ${performerCount} performers`);
 
-  const profileCount = await writePerformerProfilePages(snapshotProfiles);
+  const profileCount = await writePerformerProfilePages(snapshotProfiles, [...snapshotDirectory, ...snapshotPerformers]);
   console.log(`prerender: ${profileCount} performer profile pages written`);
 
   // robots.txt is owned by generate-seo.mjs (which runs first); only report on
   // it here so the crawl directives cannot be clobbered by a later step.
   const sortUrls = (await writeSortPages()).filter(Boolean);
+  // /live/ and /live/room/ are real indexable pages now; advertise them only
+  // when the live directory is configured for this build (otherwise a visitor
+  // lands on an "unavailable" state).
+  const liveUrls = liveNav ? [LIVE_DIRECTORY, LIVE_ROOM].map((p) => `${BASE}${p.path}`) : [];
+  const sortEntries = sortUrls.map(url => ({ url, freq: "daily", priority: "0.8" }));
+  const liveEntries = liveUrls.map(url => ({ url, freq: "daily", priority: "0.6" }));
   const sitemapPath = path.join(DIST, "sitemap.xml");
   let sitemapUrls = [];
   try {
     let xml = await readFile(sitemapPath, "utf8");
-    xml = xml.replace("</urlset>", sortUrls.map(url => `<url><loc>${esc(url)}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`).join("\n") + "\n</urlset>");
+    xml = xml.replace("</urlset>", [...sortEntries, ...liveEntries]
+      .map(({ url, freq, priority }) => `<url><loc>${esc(url)}</loc><changefreq>${freq}</changefreq><priority>${priority}</priority></url>`).join("\n") + "\n</urlset>");
     await writeFile(sitemapPath, xml);
     sitemapUrls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   } catch {

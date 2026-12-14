@@ -23,7 +23,8 @@ import {
   hueOf, initialsOf, nameFromSlug, performerSlug, resolvePerformerImage, sourcePerformerUrl,
 } from "./performers";
 import { galleryFromVideos, loadFramesForVideos } from "./photos";
-import { snapshotProfiles } from "./content";
+import { SITE, snapshotProfiles } from "./content";
+import { applyHead } from "./head.js";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -206,20 +207,25 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
   const source = sourcePerformerUrl({ name, url: record?.url });
   const canLoadMore = page < totalPages && !loadingMore && videos.length > 0;
 
-  // A profile that is only reachable behind a JavaScript push should still say
-  // who it is in the tab title.
+  // A profile reached by a JavaScript push (or one the build did not bake) has
+  // no static head of its own; when a browser loads it directly, the served head
+  // still says the previous page. Give it the title, canonical, description and
+  // open-graph tags a static profile page carries, and restore them on unmount.
   useEffect(() => {
-    const previous = document.title;
-    document.title = `${name} — performer profile — AfterDark`;
-    return () => { document.title = previous; };
-  }, [name]);
+    const slugValue = performerSlug(initialName || name);
+    if (!slugValue) return undefined;
+    const title = `${name} — performer profile — AfterDark`;
+    const canonicalUrl = `${SITE.baseUrl}/performers/${slugValue}/`;
+    const description = `${name}: performer profile on AfterDark with listings, pictures and counts from the directory. Adults only, 18+.`;
+    return applyHead({ title, canonical: canonicalUrl, description });
+  }, [name, initialName]);
 
   if (!slug || !performerSlug(initialName)) {
-    return <main className="profile-page"><div className="empty-state"><ImageOff size={28}/><h2>Unknown performer</h2><p>That profile link is not valid.</p><a className="primary-btn" href="/performers">Back to performers</a></div></main>;
+    return <main className="profile-page"><div className="empty-state"><ImageOff size={28}/><h2>Unknown performer</h2><p>That profile link is not valid.</p><a className="primary-btn" href="/performers/">Back to performers</a></div></main>;
   }
 
   return <main className="profile-page">
-    <a className="back-link" href="/performers"><ArrowLeft size={16}/> All performers</a>
+    <a className="back-link" href="/performers/"><ArrowLeft size={16}/> All performers</a>
 
     {loading && !record && <div className="profile-loading">
       <div className="skeleton-profile-cover"/>
