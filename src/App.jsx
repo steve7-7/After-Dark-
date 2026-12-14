@@ -769,8 +769,11 @@ export default function App() {
   }, [ageOk, route.page]);
   // JuicyAds popunder: injected only once the visitor has
   // confirmed they are 18+, so the age gate stays the first thing they see and
-  // the "under 18" exit never carries an ad. Idempotent per page load; off in
-  // dev/test builds (see src/ads.js).
+  // the "under 18" exit never carries an ad. No window.juicy_tags trigger list
+  // is set (see src/ads.js), so the loader pops on a click anywhere on page
+  // content: a returning visitor has it on the page before their first click,
+  // and a new visitor on the first content click after accepting the gate.
+  // Idempotent per page load; off in dev/test builds (see src/ads.js).
   useEffect(()=>{if(ageOk)loadAds();},[ageOk]);
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
