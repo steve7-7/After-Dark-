@@ -15,6 +15,7 @@
 // does not repeat requests, and so a thumbnail is not re-fetched per render.
 
 import { searchVideos } from "./api";
+import { performerSlugFor } from "./content.js";
 
 const MEMORY = new Map();
 const STORAGE_KEY = "afterdark-performer-image:v1";
@@ -85,7 +86,7 @@ export function imageFromVideoRow(video, name) {
  * @returns {string} `ada-stone`, or "" when nothing usable is left
  */
 export function performerSlug(name = "") {
-  return norm(name).replace(/\s+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
+  return performerSlugFor(name);
 }
 
 /** Human-readable name from a profile slug (`ada-stone` -> `ada stone`). */

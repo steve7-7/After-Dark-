@@ -31,8 +31,8 @@ markup rather than an empty JavaScript shell:
 npm run build
 # 1. scripts/fetch-content.mjs   -> src/snapshot.js (listings + topics, best effort)
 # 2. vite build                  -> dist/ assets and the app shell
-# 3. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
-# 4. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
+# 3. scripts/generate-seo.mjs    -> /category/*/, /browse/*/, /saved/, /watch/*/, sitemap.xml, robots.txt
+# 4. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, /performers*, /videos/*, /live/*, JSON-LD
 npm run preview
 ```
 
@@ -76,6 +76,11 @@ Why this matters:
   the app (`src/TopicPage.jsx`). Homepage chips and sidebar rows are real links
   to it, so a topic can be opened in a new tab, shared and crawled. Only
   `/category/` (the A-Z index) stays static-only.
+- **A performer profile always exists.** `scripts/fetch-content.mjs` captures
+  three pages of the directory (`directory`) plus thumbnails for the first page;
+  `scripts/prerender-shell.mjs` writes a profile page for every captured name —
+  full listings where `performerProfiles` were baked, a directory-facts stub
+  otherwise — so a link from `/performers/` or a watch page never 404s.
 - **Editorial collections are planned, not built.** A collection is a curated
   union of provider keywords ("Latina" = latina + latin + spanish) — the one topic
   a keyword list cannot express. The design, the editorial decisions it needs from
@@ -94,16 +99,45 @@ Why this matters:
 
   `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only. It is
   deliberately not raised to cover everything the build does: `fetch-content.mjs`
-  makes about 21 of its own calls that the cap does not govern, so the real
-  per-deploy figure is budget + ~21. A malformed value falls back to the default
+  makes about 25 of its own calls that the cap does not govern (listings,
+  categories, three directory pages, up to 60 performer thumbnails and six
+  profiles), so the real per-deploy figure is budget + ~25. A malformed value falls back to the default
   with a warning rather than turning into `NaN`, which would disable the cap
   entirely.
-- **Indexable pages beyond the homepage.** `/performers` is prerendered with
-  directory copy and a performer grid (thumbnails where resolved, initials
-  tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
-  sitemap alongside every `/category/<slug>/`, `/performers/<slug>/` and
-  `/watch/<id>/` URL. Pass
-  `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
+- **Every page is indexable.** Nothing the build writes opts out of indexing:
+  `robots.txt` is a single `User-agent: *` / `Allow: /` with no `Disallow` rules
+  and no per-bot groups, and every page carries
+  `robots: index,follow,max-image-preview:large` plus a self-referencing
+  canonical — empty topic hubs and sort collections included (they carry their own
+  copy and links, and the catalogue rotates daily). The only `noindex` document is
+  `404.html`, the error page GitHub Pages serves for unknown URLs; it has no
+  canonical and still boots the app for client-side routes. Every route the app
+  links has a real static document and a sitemap entry:
+  - `/performers/` and `/performers/<slug>/` — the directory is prerendered, and
+    `scripts/fetch-content.mjs` captures three pages (300 names) of `/pornstars/`
+    so **every** listed performer gets a profile page. The top of the directory
+    gets full profiles baked from listings; the rest get static profile stubs
+    carrying the provider's own directory facts (name, stated gender, counts) and
+    a `ProfilePage`/`Person` JSON-LD block, so no directory link lands on
+    `404.html`. (The static documents are crawlable/no-JS pages, like every
+    generated `/category/*` and `/watch/*` page; inside the app, performer links
+    render `PerformerProfile` with the live listing grid.)
+  - `/browse/` and `/browse/<slug>/` — one self-canonical document per topic (plus
+    the snapshot/offline keyword list for topics the provider did not return)
+    with copy, any listings available at build time, and ItemList/Breadcrumb
+    JSON-LD.
+  - `/saved/` — a real document explaining the device-local library (the list
+    itself never leaves the browser).
+  - `/live/` and `/live/room/` — indexable app shells; added to the sitemap only
+    when the build configures the live directory.
+  - The SPA routes own their heads too (`src/head.js`): watch, topic, performer,
+    sort, browse, saved, performers and live update title, canonical, description,
+    robots and Open Graph tags on navigation and restore the previous head on exit.
+- **One sitemap for everything.** `generate-seo.mjs` lists the static pages, every
+  topic hub (empty or not), continuation pages, browse views, performer profiles
+  and watch pages; `prerender-shell.mjs` appends `/videos/<order>/` and (when
+  configured) the live pages, and `scripts/ping-indexnow.mjs` submits whatever the
+  sitemap holds after deploy.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
@@ -198,10 +232,13 @@ build, not the demo.
   restricted to `afterdark_home`, `afterdark_watch`, `afterdark_live` and
   `afterdark_player`, not user-generated IDs. No postbacks, tracking cookies or
   credentials are implemented by this adapter.
-- Both routes are built as `noindex` app shells, outside the sitemap. No live
-  snapshots or player recordings are generated. The client refreshes while visible,
-  drops unavailable data after errors and clears the selection when the page is
-  hidden. See `/privacy.html#live` and `/report.html#live`.
+- Both routes are built as indexable app shells (`index,follow`), with a
+  self-canonical and their own title/description; a build that configures the live
+  directory also lists them in the sitemap (an unconfigured build ships the
+  "unavailable" state and leaves them out). No live snapshots or player
+  recordings are generated. The client refreshes while visible, drops unavailable
+  data after errors and clears the selection when the page is hidden. See
+  `/privacy.html#live` and `/report.html#live`.
 
 ## Site verification tags
 
@@ -247,18 +284,13 @@ confirmation URL, match that path exactly and delete the other.
 
 ## Advertising (JuicyAds)
 
-Two units run, both from the JuicyAds dashboard. Each is a pair of tags: an
-inline config tag followed by a loader. Both pairs live in `src/ads.js` and are
-injected into the body by the `ageOk` effect in `src/App.jsx`.
+Two units run, both from the JuicyAds dashboard: the PopUnders v3 loader and
+the v3.0 display banners. They live in `src/ads.js` and are injected into the
+body by the `ageOk` effect in `src/App.jsx`.
 
 ```html
-<!-- PopUnders v3.2P: trigger list becomes window.juicy_tags -->
-<script>var juicy_tags = ["a", "img"];</script>
+<!-- PopUnders v3: no trigger list, so the first page click pops -->
 <script src="https://js.juicyads.com/jp.php?c=447403u2r244u4r2p2f4z2c484&u=https%3A%2F%2Fwww.juicyads.rocks"></script>
-
-<!-- Float Ad: zone id becomes window.juicy_adzone -->
-<script>juicy_adzone = '1139618';</script>
-<script src="https://poweredby.jads.co/js/jfc.js" charset="utf-8"></script>
 
 <!-- Display banners: slots the one loader fills in place -->
 <ins id="1139619" data-width="300" data-height="100"></ins>
@@ -268,13 +300,76 @@ injected into the body by the `ageOk` effect in `src/App.jsx`.
 <script>(adsbyjuicy = window.adsbyjuicy || []).push({'adzone': 1139624});</script>
 ```
 
-Both config globals are read when their loader executes, so `src/ads.js` assigns
-them *before* appending each script — the same order as the snippets. Miss one
-and the failure is silent: no `juicy_tags` and the popunder stops popping, no
-`juicy_adzone` and `jfc.js` has nothing to draw. They are set as window
-properties rather than inline `<script>`s, so a future CSP needs no allowance for
-them. `loadAds()` in `src/ads.js` is the single entry point for the page-level
-units; a new zone is added there, not at the call site.
+### Popunder: deliberately no `juicy_tags` trigger list
+
+The v3.2P snippet the JuicyAds panel hands out includes a trigger list:
+
+```html
+<script>var juicy_tags = ["a", "img"];</script>
+```
+
+Read from the shipped `jp.php` loader, that list is a **restriction**, not a
+requirement. The loader does (names aside):
+
+```js
+void 0 !== window.juicy_tags && Array.isArray(window.juicy_tags)
+  ? (JuicyPop.bindTo(window.juicy_tags), coverScrollbar = false)
+  : coverScrollbar = true;
+```
+
+With `window.juicy_tags` present, `bindTo(...)` makes the pop fire **only** on
+clicks whose target (or ancestor) matches one of the listed tags — `["a","img"]`
+means links and images, so a click on a button, a filter chip, a save icon or
+empty page space does nothing. With the global absent, `bindTo` is never called
+and the loader's default applies: a click anywhere on page content can pop.
+Absent also leaves `coverScrollbar: true` (clicks on the scrollbar count too);
+a trigger list flips that off as a side effect.
+
+This site therefore never sets `window.juicy_tags` — `src/ads.test.js` asserts
+it stays `undefined` — so the popunder is armed for the first click on the page
+after the age gate is accepted:
+
+- **Returning visitor** (`sessionStorage["adult-confirmed"] === "yes"`): the
+  loader is injected on mount, before any click, so that first click pops.
+- **New visitor**: the click on "I am 18 or older" happens before the loader
+  exists and cannot pop (the gate must stay ad-free for the "under 18" exit);
+  the first click on page content after accepting does.
+
+Do not add a trigger list back. PR #12 shipped `["a","img"]` plus a
+`setPopunderTriggerTags()` helper; PR #20 removed both. An older version of
+this README claimed that omitting `juicy_tags` stopped the popunder from
+popping — that was backwards.
+
+### What the popunder loader enforces itself
+
+The zone's `jp.php` is a BetterJsPop build (runtime version 2.11.28). Its own
+config sets the limits below; `src/ads.js` does not override them and should
+not try to:
+
+- `perpage: 1` — at most one popunder per page load. Client-side route changes
+  (the SPA does not reload) do not grant a second pop.
+- `cookieExpires: 10800` — a cookie on the network's domain suppresses another
+  pop for 3 hours per visitor, so someone who already popped will not pop again
+  on their next page inside that window. That is the network's frequency cap;
+  do not delete the cookie or call `window.JYWWRgFaKP.reset()` to defeat it.
+- `popFallbackOptions: { under: true, newTab: true }` — when a popunder cannot
+  be shown, the fallback is a tab-under rather than a popup. (In the JuicyAds
+  panel, keep "Fall Back to popup" off.)
+- `allowPopUnderTrick: false` — the loader's own setting; it does not use the
+  move-a-small-window trick, so the pop is opened straight from the click.
+- The pop only fires on a real click on page content. That is how the library
+  works and how browsers enforce `window.open`: a scripted `.click()` or a
+  programmatic route change carries no user gesture and never pops.
+- The loader has to finish downloading and executing first. A click that lands
+  before `js.juicyads.com` responds cannot pop — that is the one gap this repo
+  cannot close without loading the script before the gate.
+
+The display queue is read when `jads.js` executes, so `src/ads.js` queues each
+`adzone` *before* appending the loader — the same order as the snippet. The
+queue is a plain window array (`window.adsbyjuicy`) rather than an inline
+`<script>`, so a future CSP needs no allowance for it. `loadAds()` in
+`src/ads.js` is the single entry point for the page-level units; a new zone is
+added there, not at the call site.
 
 The display banners are the exception: they are **slots**, so each `<ins>` has to
 exist before the queue is processed. `src/AdBanner.jsx` renders a slot with the
@@ -312,10 +407,6 @@ Read from the shipped scripts, not guessed — each one breaks a slot if ignored
   If React owned that node, React's tree would point at an element the network
   removed; the next render could throw or resurrect a stale slot. So `AdBanner`
   owns an empty `<div>` and creates the `<ins>` imperatively inside it.
-- **`jfc.js` reads a global it never defines.** Its mobile branch evaluates
-  `adzone >= 678266`, but only `juicy_adzone` is ever set by the snippet — on a
-  phone that throws `ReferenceError` and the float never loads. `setFloatAdZone()`
-  publishes both names.
 
 Why this lives in `src/ads.js` instead of the HTML:
 
@@ -323,18 +414,19 @@ Why this lives in `src/ads.js` instead of the HTML:
   first thing a visitor sees; the "I am under 18" exit carries no ad at all.
 - **Once per page load, per unit.** A re-render, StrictMode's double effect or a
   route change cannot add a second copy — double-loading a zone is a policy
-  violation and draws two floats.
+  violation.
 - **Production builds only.** `npm run dev` and the test suite stay ad-free.
   `VITE_DISABLE_ADS=1 npm run build` produces an ad-free deploy for debugging.
 - **In the body**, where the network expects the tags.
 
-`src/ads.test.js` pins all three zone idents and the trigger list byte for byte
-(a dropped character kills a zone silently; an extra trigger turns ordinary
-buttons into popunder clicks), proves each config global exists before its loader
-is appended, and covers one-shot/duplicate behaviour for every unit.
-`src/AdBanner.test.jsx` checks each slot's id and size, the viewport guard, and
-that nothing renders (and no bid is queued) when ads are off. `src/App.test.jsx` asserts nothing loads before the
-gate is accepted.
+`src/ads.test.js` pins every zone ident byte for byte (a dropped character kills
+a zone silently), proves the popunder is injected once at the start of the body
+with no `window.juicy_tags` trigger list and no inline config script, proves the
+display queue is populated before `jads.js` is appended, and covers
+one-shot/duplicate behaviour for every unit. `src/AdBanner.test.jsx` checks each
+slot's id and size, the viewport guard, and that nothing renders (and no bid is
+queued) when ads are off. `src/App.test.jsx` asserts nothing loads before the
+gate is accepted, and that `loadAds` runs on mount for a returning visitor.
 
 Ad code belongs on catalogue pages only — keep the hand-written policy pages in
 `public/` (`about`, `privacy`, `terms`, `contact`, `report`) ad-free. If JuicyAds

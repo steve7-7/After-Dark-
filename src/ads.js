@@ -28,7 +28,17 @@
 //   * in the body — that is where the network expects it, and where React is
 //     already rendering, so no hydration or head-parsing surprises.
 
-/** PopUnders v3 loader. */
+/** PopUnders v3 loader.
+ *
+ * Deliberately shipped without the dashboard snippet's
+ * `var juicy_tags = ["a", "img"];` trigger list. jp.php treats that array as a
+ * restriction: when `window.juicy_tags` is an array it calls
+ * `bindTo(window.juicy_tags)`, so only clicks on those tags pop (and it turns
+ * its scrollbar cover off as a side effect). With the global absent, `bindTo`
+ * is never called and any click on page content can pop — the popunder is
+ * armed for the first click on the page after the age gate. Do not add the
+ * list back; ads.test.js pins `window.juicy_tags` to undefined.
+ */
 export const JUICYADS_POPUNDER_SRC =
   "https://js.juicyads.com/jp.php?c=447403u2r244u4r2p2f4z2c484&u=https%3A%2F%2Fwww.juicyads.rocks";
 
@@ -81,7 +91,27 @@ function injectScript(doc, { src, marker, charset, dataCfasync, atBodyStart = fa
 }
 
 /**
+ * Ensure no trigger list is waiting for the loader. jp.php reads
+ * `window.juicy_tags` when it executes; an array there narrows the popunder to
+ * clicks on those tags. Nothing in this app sets it — this only clears a stray
+ * list (a hand-pasted tag, a cached shell) so the popunder stays armed for any
+ * click on the page, starting with the visitor's first.
+ */
+function clearPopunderTriggerList(doc) {
+  const view = windowOf(doc);
+  if (!view || !Array.isArray(view.juicy_tags)) return;
+  try {
+    delete view.juicy_tags;
+  } catch { /* non-configurable: fall through to the assignment below */ }
+  if (Array.isArray(view.juicy_tags)) view.juicy_tags = undefined;
+}
+
+/**
  * Inject the supplied v3 popunder loader once, at the start of the body.
+ * No `window.juicy_tags` is set here on purpose: an absent trigger list is
+ * what lets the loader pop on a click anywhere on the page, and it is injected
+ * before the visitor's first click whenever the age gate was already accepted
+ * this session.
  * @returns the created <script>, or null when nothing was added.
  */
 export function loadPopunderAds({
@@ -90,6 +120,9 @@ export function loadPopunderAds({
   src = JUICYADS_POPUNDER_SRC,
 } = {}) {
   if (!enabled || !doc || !doc.body) return null;
+  // Before the loader exists, and even when a hand-pasted copy is present: a
+  // trigger list must never be on the page when jp.php reads it.
+  clearPopunderTriggerList(doc);
   if (alreadyInjected(doc, { src, marker: POPUNDER_MARKER })) return null;
 
   return injectScript(doc, { src, marker: POPUNDER_MARKER, atBodyStart: true });

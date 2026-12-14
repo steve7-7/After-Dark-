@@ -317,6 +317,27 @@ describe("core discovery flows", () => {
     expect(exit.textContent).toContain("Source page");
   });
 
+  it("gives a client-rendered performer profile its own indexable head and restores it on exit", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers/ada-stone/");
+    document.head.innerHTML = `<title>AfterDark — Video Discovery</title>
+      <link rel="canonical" href="https://afterdark.hyper.co.ke/">
+      <meta name="robots" content="index,follow,max-image-preview:large">
+      <meta name="description" content="Home description"><meta property="og:title" content="AfterDark — Video Discovery">`;
+    getPerformers.mockResolvedValue({ pornstars: [], total_pages: 1 });
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Ada Stone" });
+    await waitFor(() => expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/performers/ada-stone/"));
+    expect(document.title).toBe("Ada Stone — performer profile — AfterDark");
+    expect(document.head.querySelector('meta[name="robots"]').content).toMatch(/^index,/);
+    expect(document.head.querySelector('meta[property="og:url"]').content).toBe("https://afterdark.hyper.co.ke/performers/ada-stone/");
+    // Leaving for the home page restores the home head.
+    await userEvent.click(container.querySelector(".brand"));
+    await waitFor(() => expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/"));
+    expect(document.title).toBe("AfterDark — Video Discovery");
+  });
+
   it("links performer cards and watch-page performer tags to the in-site profile", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/performers");
@@ -410,7 +431,7 @@ describe("topic sidebar", () => {
     expect(sidebar.textContent).toContain("Gay");
     // Sort doorways and the static links are present.
     expect(sidebar.textContent).toContain("Most popular");
-    expect(sidebar.querySelector('a[href="/performers"]')).toBeTruthy();
+    expect(sidebar.querySelector('a[href="/performers/"]')).toBeTruthy();
     expect(sidebar.querySelector('a[href="/category/"]')).toBeTruthy();
   });
 
