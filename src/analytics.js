@@ -26,8 +26,14 @@
 // build sets it, like VITE_DISABLE_ADS), so local and preview traffic never
 // pollutes the property.
 
-/** Set this to the property's measurement ID (Google Analytics → Admin → Data streams). */
-export const DEFAULT_GA_MEASUREMENT_ID = "";
+/**
+ * The property's measurement ID (Google Analytics → Admin → Data streams → the
+ * web stream → "Measurement ID"). Committed on purpose: a measurement ID is
+ * public — it is readable in the page source of every site that uses it — and
+ * putting it here means the nightly deploy and a hand-triggered rebuild tag
+ * themselves without anyone remembering to set an environment variable first.
+ */
+export const DEFAULT_GA_MEASUREMENT_ID = "G-JJ5G9EVD9W";
 
 // GA4 measurement IDs are `G-` plus an uppercase alphanumeric suffix. Keep the
 // check permissive about length (Google has used several) but strict about the

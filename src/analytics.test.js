@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ANALYTICS_ENABLED,
+  DEFAULT_GA_MEASUREMENT_ID,
   GA_MEASUREMENT_ID,
   analyticsSnippet,
   normaliseMeasurementId,
@@ -63,6 +64,13 @@ describe("this build", () => {
   it("reports whether analytics is on, and the ID when it is", () => {
     if (ANALYTICS_ENABLED) expect(normaliseMeasurementId(GA_MEASUREMENT_ID)).toBe(GA_MEASUREMENT_ID);
     else expect(GA_MEASUREMENT_ID).toBe("");
+  });
+
+  it("commits a usable measurement ID, not a placeholder", () => {
+    // The deploy tags itself from this constant, so an empty or malformed value
+    // means GA4 silently receives nothing — the exact bug this file replaces.
+    expect(normaliseMeasurementId(DEFAULT_GA_MEASUREMENT_ID)).toBe(DEFAULT_GA_MEASUREMENT_ID);
+    expect(DEFAULT_GA_MEASUREMENT_ID).not.toBe("");
   });
 
   it("index.html no longer hand-rolls the tag", () => {
@@ -123,9 +131,14 @@ describe("SPA page views", () => {
     expect(analytics.trackPageView("/watch/abcdefghijk/")).toBe(false);
   });
 
-  it("stays quiet when analytics is unconfigured", () => {
+  it("stays quiet when the deploy opts out with VITE_DISABLE_ANALYTICS=1", async () => {
+    vi.stubEnv("VITE_DISABLE_ANALYTICS", "1");
+    vi.resetModules();
+    const analytics = await import("./analytics.js");
     window.gtag = vi.fn();
-    expect(trackPageView("/watch/abcdefghijk/")).toBe(false);
+
+    expect(analytics.ANALYTICS_ENABLED).toBe(false);
+    expect(analytics.trackPageView("/watch/abcdefghijk/")).toBe(false);
     expect(window.gtag).not.toHaveBeenCalled();
   });
 });

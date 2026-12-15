@@ -453,8 +453,10 @@ One measurement ID (`G-…`) reaches every document the build writes:
   warns loudly when no ID is configured (a silent no-data property is the exact
   failure this replaces).
 
-Set the ID in `DEFAULT_GA_MEASUREMENT_ID` (`src/analytics.js`) so any build picks
-it up, or override it per deploy with `VITE_GA_MEASUREMENT_ID`. Anything that is
+The property is committed in `DEFAULT_GA_MEASUREMENT_ID` (`src/analytics.js`),
+currently `G-JJ5G9EVD9W`, so any build — the nightly cron, a push, a manual
+dispatch — tags itself with no host configuration, or override it per deploy with
+`VITE_GA_MEASUREMENT_ID`. Anything that is
 not a `G-` measurement ID is dropped rather than shipped — a mistyped ID 404s in
 the browser and reports nowhere. `VITE_DISABLE_ANALYTICS=1` blanks the tag (the
 `live` preview build sets it), so local and preview traffic never pollutes the

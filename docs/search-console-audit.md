@@ -72,7 +72,9 @@ The old head carried a hand-rolled `gtm.js?id=GTM-55L5ZM7C` loader plus a
 `gtag()` shim that pushed into a `dataLayer` nothing was reading: no `gtag.js`,
 no `config` call, so **no pageviews were ever sent** to GA4 or to that
 container. That is fixed — see the "Analytics (Google Analytics 4)" section in
-the README (`src/analytics.js`, `scripts/lib/analytics.mjs`).
+the README (`src/analytics.js`, `scripts/lib/analytics.mjs`). The property is
+`G-JJ5G9EVD9W`, committed as the default so every deploy is tagged, overridable
+with `VITE_GA_MEASUREMENT_ID`, and blanked with `VITE_DISABLE_ANALYTICS=1`.
 
 Two things follow from it:
 
