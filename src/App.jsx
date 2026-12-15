@@ -490,6 +490,16 @@ function PerformersPage() {
 // does not mean paging one screen at a time.
 const HOME_PAGE_SIZE = 48;
 const BROWSE_PAGE_SIZE = 60;
+
+// The homepage grid the build wrote into dist/index.html comes from
+// snapshotListings (scripts/prerender-shell.mjs). createRoot replaces that
+// markup on mount, and the live request only starts once the age gate is
+// accepted, so without this seed the served page becomes "0 listings available"
+// / "No listings found" the moment JavaScript runs — which is exactly what a
+// rendering crawler such as Googlebot indexes, and what a first-time visitor
+// sees behind the notice. Seeding the same rows keeps the catalogue in the DOM
+// before (and without) that request; a live response still replaces it.
+const BAKED_HOME = snapshotListings.slice(0, HOME_PAGE_SIZE);
 const BROWSE_ORDERS = SORTS;
 
 function BrowsePage({ initialTopic, initialSort = DEFAULT_SORT, sortPage = false, savedIds, toggleSave, ageOk }) {
@@ -672,9 +682,9 @@ export default function App() {
     const next = canonicalPath(pathname);
     if (next !== pathname) window.history.replaceState(window.history.state, "", `${next}${search}${hash}`);
   }, []);
-  const [videos,setVideos]=useState([]),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
+  const [videos,setVideos]=useState(BAKED_HOME),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
-  const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(0);
+  const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(BAKED_HOME.length);
   const [production,setProduction]=useState(PRODUCTION.ALL);
   const [hiddenByProduction,setHiddenByProduction]=useState(0);
   const [loading,setLoading]=useState(false),[error,setError]=useState(""),[mobileMenu,setMobileMenu]=useState(false);
