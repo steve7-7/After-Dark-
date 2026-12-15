@@ -16,6 +16,7 @@ import VideoCard from "./VideoCard";
 import ListingCreatives from "./ListingCreatives";
 import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
+import { trackPageView } from "./analytics";
 import LiveCams, { LiveEntry } from "./LiveCams";
 import { LIVE_DIRECTORY, LIVE_PATH, placement } from "./live.js";
 
@@ -695,6 +696,13 @@ export default function App() {
   const requestId = useRef(0);
   const [saved, setSaved] = useState(readSavedListings);
   const savedIds=useMemo(()=>saved.map(v=>v.id),[saved]);
+
+  // GA4: the head snippet already sent the first page_view. Every in-app
+  // navigation after it is reported here. Keyed on the state the router changes
+  // rather than on a click handler, because load() writes the address bar with
+  // replaceState() once the fetch resolves — by then the URL is the one to log.
+  // trackPageView() ignores repeats, so a re-render is not a second view.
+  useEffect(() => { trackPageView(); }, [route, activeQuery, page, sort, duration, production]);
 
   useEffect(()=>{
     // One-time redirect for legacy hash links

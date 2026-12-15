@@ -66,6 +66,22 @@ the snapshot once accepted. Regression test: `src/home-catalogue.test.jsx`.
 5. **No links.** sitemap + IndexNow tell engines a URL exists; they do not
    confer the trust that makes Google index it. Nothing currently links here.
 
+## Analytics is not Search Console
+
+The old head carried a hand-rolled `gtm.js?id=GTM-55L5ZM7C` loader plus a
+`gtag()` shim that pushed into a `dataLayer` nothing was reading: no `gtag.js`,
+no `config` call, so **no pageviews were ever sent** to GA4 or to that
+container. That is fixed — see the "Analytics (Google Analytics 4)" section in
+the README (`src/analytics.js`, `scripts/lib/analytics.mjs`).
+
+Two things follow from it:
+
+- GA4 traffic data and GSC impressions will not agree, and neither one explains
+  the other. Empty GSC with working GA4 means "Google is not showing you";
+  working GSC with empty GA4 means "people arrive and the tag is broken".
+- Fixing analytics does **not** put a single URL in the index. It only makes the
+  next question — did anyone arrive? — answerable.
+
 ## How to confirm in Search Console (2 minutes)
 
 1. **Settings → Ownership verification.** Is it *verified*, and for which
