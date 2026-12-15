@@ -17,6 +17,7 @@ import {
 } from "../src/content.js";
 import { SORTS } from "../src/sorts.js";
 import { ensureVerificationTags } from "./lib/verification.mjs";
+import { ensureAnalytics } from "./lib/analytics.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
@@ -613,6 +614,22 @@ async function main() {
     console.warn(
       "prerender: restored missing verification tag(s) in dist/index.html: " +
         guarded.added.map((tag) => tag.name).join(", "),
+    );
+  }
+
+  // Google Analytics: the same measurement ID the generated pages carry, added
+  // to the head Vite emitted (this document's head does not come from
+  // page-shell.mjs, so it needs its own guarantee). A silent no-op when no ID is
+  // configured — and loud about it, because "GA4 shows nothing" is the whole
+  // failure this replaces.
+  const tracked = ensureAnalytics(html);
+  html = tracked.html;
+  if (tracked.added) {
+    console.log("prerender: added the Google Analytics tag to dist/index.html");
+  } else if (!/googletagmanager\.com\/gtag\/js\?id=G-/.test(html)) {
+    console.warn(
+      "prerender: no GA4 measurement ID configured — analytics will receive nothing. " +
+        "Set DEFAULT_GA_MEASUREMENT_ID in src/analytics.js or VITE_GA_MEASUREMENT_ID.",
     );
   }
 

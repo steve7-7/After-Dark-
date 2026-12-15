@@ -30,12 +30,12 @@
     <link rel="apple-touch-icon" href="/og-cover.jpg" />
     <link rel="alternate" type="application/rss+xml" title="AfterDark — newest listings" href="/feed.xml" />
     <title>AfterDark — Video Discovery</title>
-    <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-55L5ZM7C"></script>
-<script>
-  window.dataLayer = window.dataLayer || [];
-  function gtag(){dataLayer.push(arguments);}
-  gtag('js', new Date());
-</script>
+    <!-- Google Analytics (gtag.js) is injected into this head at build time by
+         scripts/lib/analytics.mjs, from the same measurement ID that every
+         generated page uses. It is not hand-written here: an inline tag drifts
+         from the ID the static pages carry, and moving it into a React
+         component would put it somewhere the browser loads late and scanners
+         miss. Set the ID in src/analytics.js or VITE_GA_MEASUREMENT_ID. -->
   </head>
   <body>
     <div id="root"></div>

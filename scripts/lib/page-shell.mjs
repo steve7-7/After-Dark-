@@ -7,6 +7,7 @@ import { loadEnv } from "vite";
 import { liveConfig } from "../../src/chaturbate.js";
 import { LIVE_DIRECTORY } from "../../src/live.js";
 import { verificationMetaTags } from "./verification.mjs";
+import { analyticsHeadSnippet } from "./analytics.mjs";
 
 // Like the production React nav, do not advertise an unconfigured directory.
 export const liveNav = liveConfig(loadEnv("production", process.cwd(), "CHATURBATE_"))
@@ -17,6 +18,11 @@ export const liveNav = liveConfig(loadEnv("production", process.cwd(), "CHATURBA
 // exists on "/" fails that check. Rendered once here so every generated page
 // carries the same head.
 const VERIFICATION_META = verificationMetaTags().join("\n");
+
+// Google Analytics (gtag.js). Resolved once per build from the same measurement
+// ID the SPA bundle uses, so a hub page and the homepage can never report to
+// different properties. Empty string when analytics is unconfigured or disabled.
+const ANALYTICS = analyticsHeadSnippet();
 
 // `base` defaults to the live origin; callers pass SITE.baseUrl when they have it.
 const esc = (value = "") =>
@@ -103,7 +109,7 @@ aside.topic-sidebar-wrap{display:none}
 .perf-card small{font-size:10px;color:var(--muted);padding:0 9px}
 </style>
 <link rel="alternate" type="application/rss+xml" title="AfterDark — newest listings" href="/feed.xml">
-</head>
+${ANALYTICS ? `${ANALYTICS}\n` : ""}</head>
 <body>
 <header class="site">
   <a class="brand" href="/">AFTER<span>DARK</span></a>

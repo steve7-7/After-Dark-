@@ -433,6 +433,40 @@ Ad code belongs on catalogue pages only — keep the hand-written policy pages i
 gives you an `ads.txt` line, drop `public/ads.txt` in so the file is served from
 the site root.
 
+## Analytics (Google Analytics 4)
+
+Search Console reports what Google *showed*; GA4 reports what visitors *did*.
+Neither feeds the other, so a site can be fully crawlable and still have an
+empty GA property — that is what this section is for.
+
+One measurement ID (`G-…`) reaches every document the build writes:
+
+- **Browser half — `src/analytics.js`.** Normalises and validates the ID,
+  builds the `gtag.js` snippet, and sends a `page_view` for each in-app
+  navigation (`trackPageView`, called from `App.jsx` on route changes; the
+  first view comes from `gtag('config', …)`). Repeated paths are ignored, so a
+  re-render is not a second view, and a blocked tag never affects the site.
+- **Static pages — `scripts/lib/page-shell.mjs`.** Every `/category/`, `/browse/`,
+  `/watch/`, `/performers/` document gets the same snippet in its `<head>`.
+- **Homepage — `scripts/prerender-shell.mjs`.** `dist/index.html` has its head
+  from Vite, not from the shell, so `ensureAnalytics()` adds the tag there and
+  warns loudly when no ID is configured (a silent no-data property is the exact
+  failure this replaces).
+
+The property is committed in `DEFAULT_GA_MEASUREMENT_ID` (`src/analytics.js`),
+currently `G-JJ5G9EVD9W`, so any build — the nightly cron, a push, a manual
+dispatch — tags itself with no host configuration, or override it per deploy with
+`VITE_GA_MEASUREMENT_ID`. Anything that is
+not a `G-` measurement ID is dropped rather than shipped — a mistyped ID 404s in
+the browser and reports nowhere. `VITE_DISABLE_ANALYTICS=1` blanks the tag (the
+`live` preview build sets it), so local and preview traffic never pollutes the
+property. If analytics is enabled, `public/privacy.html` must describe it — the
+Analytics section there is written for exactly this configuration.
+
+`src/analytics.test.js` pins ID normalisation (GTM-, UA- and bare values are
+rejected), the snippet shape, the single-tag guarantee on `dist/index.html`, and
+the one-event-per-route behaviour of `trackPageView`.
+
 ## API methods used
 - `GET /video/search/`
 - `GET /categories/`
