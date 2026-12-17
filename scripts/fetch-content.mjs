@@ -50,7 +50,7 @@ const cleanListings = (payload) =>
     .map((v) => ({
       id: v.id,
       title: String(v.title).slice(0, 160),
-      // keywords drive topic-hub matching; `added` drives sitemap lastmod.
+      // keywords drive topic-hub matching; `added` orders the RSS feed's pubDate.
       keywords: String(v.keywords || "").slice(0, 400),
       added: String(v.added || "").slice(0, 19),
       length_min: v.length_min || "",

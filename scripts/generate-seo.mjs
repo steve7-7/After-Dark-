@@ -16,6 +16,9 @@ import {
   rankTopicsForDepth, hubDepthTier,
 } from "../src/content.js";
 import { shell } from "./lib/page-shell.mjs";
+// The snapshot's own refresh timestamp — the only date a build can trust when
+// the provider is unreachable (see contentLastChanged below).
+import { GENERATED_AT } from "../src/snapshot.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // DIST and API are overridable so the generator can be exercised against a
@@ -245,8 +248,19 @@ async function main() {
   categories = categories.filter((c) => (seenSlugs.has(c.slug) ? false : seenSlugs.add(c.slug)));
   console.log(`SEO: ${categories.length} safe categories after topic moderation`);
 
-  // Build date, used by the hub copy and the sitemap lastmod fallback.
+  // Build date, used by the hub copy.
   const today = new Date().toISOString().slice(0, 10);
+  // The date the catalogue inputs last actually changed. Every generated page
+  // is a pure function of (a) this build's provider fetch — `providerAvailable`
+  // is the categories probe above — and (b) the build-time snapshot, so:
+  //  - a reachable provider refreshed the inputs today -> today;
+  //  - otherwise the snapshot's own GENERATED_AT is the last real change;
+  //  - with neither, the date is unknown and the sitemap omits <lastmod>
+  //    instead of inventing one. A fabricated or frozen lastmod is worse than
+  //    no lastmod: Google treats a signal that never moves as worthless and
+  //    stops using it for crawl prioritisation.
+  const snapshotDay = GENERATED_AT ? String(GENERATED_AT).slice(0, 10) : null;
+  const contentLastChanged = providerAvailable ? today : snapshotDay;
   const catDir = path.join(DIST, "category");
   const watchDir = path.join(DIST, "watch");
   await rm(catDir, { recursive: true, force: true });
@@ -684,13 +698,22 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Saved", `${BASE}/saved/`]])}
   //
   // Google's rules applied here:
   //  * only canonical, 200-status URLs;
-  //  * lastmod reflects real content change, not "now" on every deploy;
+  //  * lastmod is written only when the build can date a real content change
+  //    (contentLastChanged above) and is omitted when the date is unknown —
+  //    never faked with the build date, never left frozen on an old date;
   //  * image entries for pages whose thumbnails are worth indexing;
   //  * changefreq/priority are ignored by Google, so they are kept minimal.
   const staticPages = [
     "/", "/category/", "/performers/", "/browse/", "/saved/",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
+  // Fixed-copy pages: their HTML changes only when the repository edits them,
+  // which a build cannot date, so they carry no <lastmod> at all rather than a
+  // build-date fiction. (The others in staticPages render catalogue data and
+  // are dated like every other content-derived page.)
+  const STATIC_COPY_PAGES = new Set([
+    "/saved/", "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
+  ]);
   const hubsWithContent = generated.filter((g) => (byCategory.get(g.slug) || []).length > 0);
   // Every performer that gets a static profile page: the full profiles baked
   // from listings, plus the directory stubs written for everyone else listed.
@@ -708,18 +731,21 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Saved", `${BASE}/saved/`]])}
       loc: `${BASE}${p}`,
       priority: p === "/" ? "1.0" : p === "/browse/" ? "0.9" : p === "/category/" || p === "/performers/" ? "0.8" : p === "/saved/" ? "0.3" : "0.5",
       freq: p === "/performers/" || p === "/browse/" ? "weekly" : "monthly",
+      lastmod: STATIC_COPY_PAGES.has(p) ? undefined : (contentLastChanged || undefined),
     })),
     ...generated.map((g) => ({
       loc: `${BASE}/category/${g.slug}/`,
       priority: "0.7",
       freq: "weekly",
       image: (byCategory.get(g.slug) || [])[0]?.default_thumb?.src,
+      lastmod: contentLastChanged || undefined,
     })),
     ...browseList.map((t) => ({
       loc: `${BASE}/browse/${t.slug}/`,
       priority: "0.5",
       freq: "weekly",
       image: t.listings[0]?.default_thumb?.src,
+      lastmod: contentLastChanged || undefined,
     })),
     // Performer profiles: a static document exists for every directory entry
     // the build captured, so each one is a real, indexable URL.
@@ -728,22 +754,26 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Saved", `${BASE}/saved/`]])}
       priority: "0.6",
       freq: "weekly",
       image: p.image,
+      lastmod: contentLastChanged || undefined,
     })),
     // Continuation pages. Only listed when they hold real listings, and they
-    // reuse the hub's lastmod because they are rebuilt from the same fetch.
+    // share the hub's content date because they are rebuilt from the same fetch.
     ...extraPages.map((p) => ({
       loc: `${BASE}/category/${p.slug}/page/${p.page}/`,
       priority: "0.5",
       freq: "weekly",
       image: (byCategory.get(p.slug) || [])[0]?.default_thumb?.src,
+      lastmod: contentLastChanged || undefined,
     })),
     ...[...videoIndex.values()].map(({ video: v }) => ({
       loc: watchUrl(v.id),
       priority: "0.6",
       freq: "monthly",
-      // Last real change, not the build time: Google ignores lastmod when it
-      // moves on every deploy.
-      lastmod: String(v.added || "").slice(0, 10) || today,
+      // Dated by content refresh, never by the video's publish date: the page
+      // renders view counts and provider metadata that change between builds,
+      // so `added` here would report a months-old change on a page rebuilt
+      // nightly — the exact staleness that made Google distrust lastmod.
+      lastmod: contentLastChanged || undefined,
       image: v.default_thumb?.src,
     })),
   ];
@@ -752,7 +782,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Saved", `${BASE}/saved/`]])}
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
 ${urls
-    .map((u) => `  <url><loc>${esc(u.loc)}</loc><lastmod>${u.lastmod || today}</lastmod><changefreq>${u.freq}</changefreq><priority>${u.priority}</priority>${
+    .map((u) => `  <url><loc>${esc(u.loc)}</loc>${u.lastmod ? `<lastmod>${u.lastmod}</lastmod>` : ""}<changefreq>${u.freq}</changefreq><priority>${u.priority}</priority>${
       u.image ? img(u.image) : ""
     }</url>`)
     .join("\n")}

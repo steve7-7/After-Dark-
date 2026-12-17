@@ -148,6 +148,24 @@ describe("every page is indexable and crawlable", () => {
     expect(await read("sitemap.xml")).toContain("<loc>https://afterdark.hyper.co.ke/saved/</loc>");
   });
 
+  it("dates only real content changes in the sitemap — never a frozen or faked lastmod", async () => {
+    const sitemap = await read("sitemap.xml");
+    const today = new Date().toISOString().slice(0, 10);
+    // The fixture provider answers every request, so this build's catalogue
+    // inputs genuinely refreshed today: every written lastmod must be today.
+    // A stale date — /watch/ entries used to carry the video's publish month
+    // on a page rebuilt nightly — is the defect this test exists to prevent.
+    const lastmods = [...sitemap.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
+    expect(lastmods.length).toBeGreaterThan(0);
+    expect(lastmods.every((d) => d === today)).toBe(true);
+    // Fixed copy pages cannot be dated by a build: their entry carries no
+    // <lastmod> at all rather than a fabricated one.
+    const entry = (loc) => sitemap.match(new RegExp(`<url><loc>${loc}<\\/loc>[\\s\\S]*?<\\/url>`))?.[0] ?? "";
+    expect(entry("https://afterdark\\.hyper\\.co\\.ke/saved/")).not.toContain("<lastmod>");
+    expect(entry("https://afterdark\\.hyper\\.co\\.ke/about\\.html")).not.toContain("<lastmod>");
+    expect(entry("https://afterdark\\.hyper\\.co\\.ke/category/amateur/")).toContain(`<lastmod>${today}</lastmod>`);
+  });
+
   it("keeps the sort collection pages indexable even when the provider returns nothing", async () => {
     for (const order of ["latest", "most-popular", "top-weekly"]) {
       const html = await read(`videos/${order}/index.html`);
