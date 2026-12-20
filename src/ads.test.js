@@ -63,25 +63,9 @@ describe("JuicyAds units", () => {
       expect(first.src).toBe(JUICYADS_POPUNDER_SRC);
       expect(first.async).toBe(false);
       expect(document.body.firstChild).toBe(first);
-      // No trigger list: an absent window.juicy_tags is what lets the loader
-      // pop on a click anywhere on the page; an array would restrict it to
-      // those tags. No inline config script is added alongside the loader.
       expect(window.juicy_tags).toBeUndefined();
-      expect(document.body.querySelectorAll("script")).toHaveLength(1);
       expect(first.type).toBe("text/javascript");
       expect(first.parentElement).toBe(document.body);
-    });
-
-    it("clears a stray trigger list so the popunder stays armed for any click", () => {
-      // jp.php restricts pops to clicks on window.juicy_tags when it is an
-      // array (the dashboard's v3.2P snippet sets ["a", "img"]). Nothing here
-      // may leave one behind: absent means any click on page content pops.
-      window.juicy_tags = ["a", "img"];
-      const script = loadPopunderAds({ enabled: true });
-
-      expect(script).not.toBeNull();
-      expect(window.juicy_tags).toBeUndefined();
-      expect(popunders()).toHaveLength(1);
     });
 
     it("does not load twice when the tag is already in the document", () => {

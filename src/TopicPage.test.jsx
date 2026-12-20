@@ -72,21 +72,6 @@ describe("topic page routing", () => {
     expect(new URLSearchParams(window.location.search).get("page")).toBe("2");
   });
 
-  it("points the canonical at the topic while it is open and restores it on exit", async () => {
-    document.head.innerHTML = `<title>AfterDark — Video Discovery</title>
-      <link rel="canonical" href="https://afterdark.hyper.co.ke/">
-      <meta name="robots" content="index,follow,max-image-preview:large">
-      <meta name="description" content="Home description">`;
-    window.history.replaceState({}, "", "/category/amateur/");
-    const { container } = render(<App />);
-    await screen.findByRole("heading", { level: 1, name: "Amateur" });
-    await waitFor(() => expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/category/amateur/"));
-    expect(document.title).toBe("Amateur listings — AfterDark");
-    expect(document.head.querySelector('meta[name="robots"]').content).toMatch(/^index,/);
-    await userEvent.click(container.querySelector(".back-link"));
-    await waitFor(() => expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/"));
-  });
-
   it("keeps the page useful when the live request fails, instead of emptying it", async () => {
     // No snapshot listings for this topic in a clean checkout, so the failure is
     // reported rather than silently swallowed.

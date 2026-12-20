@@ -7,7 +7,6 @@ import { loadEnv } from "vite";
 import { liveConfig } from "../../src/chaturbate.js";
 import { LIVE_DIRECTORY } from "../../src/live.js";
 import { verificationMetaTags } from "./verification.mjs";
-import { analyticsHeadSnippet } from "./analytics.mjs";
 
 // Like the production React nav, do not advertise an unconfigured directory.
 export const liveNav = liveConfig(loadEnv("production", process.cwd(), "CHATURBATE_"))
@@ -19,21 +18,12 @@ export const liveNav = liveConfig(loadEnv("production", process.cwd(), "CHATURBA
 // carries the same head.
 const VERIFICATION_META = verificationMetaTags().join("\n");
 
-// Google Analytics (gtag.js). Resolved once per build from the same measurement
-// ID the SPA bundle uses, so a hub page and the homepage can never report to
-// different properties. Empty string when analytics is unconfigured or disabled.
-const ANALYTICS = analyticsHeadSnippet();
-
 // `base` defaults to the live origin; callers pass SITE.baseUrl when they have it.
 const esc = (value = "") =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-// Every page the build writes is indexable; `robots` stays overridable for an
-// error document, but no generated page opts out.
-export const DEFAULT_ROBOTS = "index,follow,max-image-preview:large";
-
-export const shell = ({ title, description, canonical, image, body, robots = DEFAULT_ROBOTS, base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
+export const shell = ({ title, description, canonical, image, body, robots = "index,follow", base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -42,7 +32,7 @@ ${VERIFICATION_META}
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="rating" content="adult">
-<meta name="robots" content="${robots || DEFAULT_ROBOTS}">
+<meta name="robots" content="${robots || "index,follow"}">
 <meta name="theme-color" content="#111016">
 <link rel="canonical" href="${esc(canonical)}">
 <meta property="og:type" content="video.other">
@@ -109,7 +99,7 @@ aside.topic-sidebar-wrap{display:none}
 .perf-card small{font-size:10px;color:var(--muted);padding:0 9px}
 </style>
 <link rel="alternate" type="application/rss+xml" title="AfterDark — newest listings" href="/feed.xml">
-${ANALYTICS ? `${ANALYTICS}\n` : ""}</head>
+</head>
 <body>
 <header class="site">
   <a class="brand" href="/">AFTER<span>DARK</span></a>

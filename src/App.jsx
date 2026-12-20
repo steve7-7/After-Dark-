@@ -10,13 +10,11 @@ import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown 
 import { SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES, filterSafeTopics, formatCount } from "./content";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
 import { loadAds } from "./ads.js";
-import { applyHead } from "./head.js";
 import AdBanner from "./AdBanner.jsx";
 import VideoCard from "./VideoCard";
 import ListingCreatives from "./ListingCreatives";
 import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
-import { trackPageView } from "./analytics";
 import LiveCams, { LiveEntry } from "./LiveCams";
 import { LIVE_DIRECTORY, LIVE_PATH, placement } from "./live.js";
 
@@ -24,18 +22,6 @@ const LIVE_AVAILABLE = import.meta.env.DEV || import.meta.env.LIVE_CAMS_CONFIGUR
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
-// Every generated document is a directory index (…/index.html), so its canonical
-// URL ends in "/". Route patterns below accept both forms; the app normalises the
-// address bar to the canonical form the static document declares, so the URL a
-// visitor sees always matches the canonical link.
-function canonicalPath(pathname) {
-  if (pathname === "/" || pathname.endsWith("/")) return pathname;
-  if (pathname === "/performers" || pathname === "/browse" || pathname === "/saved" || pathname === "/live") return `${pathname}/`;
-  if (/^\/live\/room$/.test(pathname)) return `${pathname}/`;
-  if (/^\/(?:performers|browse|category|videos)\/[a-z0-9-]+$/.test(pathname)) return `${pathname}/`;
-  if (/^\/watch\/[A-Za-z0-9]{11}$/.test(pathname)) return `${pathname}/`;
-  return pathname;
-}
 // /browse and /browse/<slug>/ are dense catalogue views over the search endpoint.
 const SPA_PATH = /^\/watch\/[A-Za-z0-9]{11}\/?$/;
 const BROWSE_PATH = /^\/browse(?:\/[a-z0-9-]+)?\/?$/;
@@ -48,7 +34,7 @@ const PERFORMER_PROFILE_PATH = /^\/performers\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
 const TOPIC_PATH = /^\/category\/([a-z0-9][a-z0-9-]{0,79})\/?$/;
 const SORT_PATH = /^\/videos\/([a-z-]+)\/?$/;
 function isSpaPath(pathname) {
-  return pathname === "/" || pathname === "/performers" || pathname === "/performers/" || pathname === "/saved" || pathname === "/saved/"
+  return pathname === "/" || pathname === "/performers" || pathname === "/saved"
     || (SORT_PATH.test(pathname) && SORTS.some(([v]) => v === pathname.match(SORT_PATH)[1])) || SPA_PATH.test(pathname) || BROWSE_PATH.test(pathname)
     || PERFORMER_PROFILE_PATH.test(pathname) || TOPIC_PATH.test(pathname) || LIVE_PATH.test(pathname);
 }
@@ -117,10 +103,10 @@ function Header({ mobileMenu, setMobileMenu, query, setQuery, submitSearch, save
       <nav className={mobileMenu ? "nav open" : "nav"}>
         <a href="/" onClick={() => setMobileMenu(false)}><Flame size={16}/> Discover</a>
         {LIVE_AVAILABLE && <a className="live-nav" href={LIVE_DIRECTORY.path} aria-current={live ? "page" : undefined} onClick={() => setMobileMenu(false)}><Radio size={16}/> Live Cams</a>}
-        <a href="/performers/" onClick={() => setMobileMenu(false)}><Users size={15}/> Pornstars</a>
-        <a href="/browse/" onClick={() => setMobileMenu(false)}><Grid3x3 size={15}/> Browse</a>
+        <a href="/performers" onClick={() => setMobileMenu(false)}><Users size={15}/> Pornstars</a>
+        <a href="/browse" onClick={() => setMobileMenu(false)}><Grid3x3 size={15}/> Browse</a>
         <a href="/category/" onClick={() => setMobileMenu(false)}><LayoutGrid size={15}/> Topics</a>
-        <a href="/saved/" onClick={() => setMobileMenu(false)}><Heart size={15}/> Saved ({savedCount})</a>
+        <a href="/saved" onClick={() => setMobileMenu(false)}><Heart size={15}/> Saved ({savedCount})</a>
       </nav>
       <form className="searchbar" onSubmit={submitSearch}><Search size={18}/><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search videos..." aria-label="Search videos"/><button type="submit">Search</button></form>
       <button className="mobile-menu" onClick={() => setMobileMenu(v => !v)} aria-label="Toggle menu" aria-expanded={mobileMenu}>{mobileMenu ? <X/> : <Menu/>}</button>
@@ -215,8 +201,8 @@ function TopicSidebar({ topics, counts, current, onPick, open, setOpen, producti
 
       <p className="sidebar-heading">More</p>
       <ul className="sidebar-list sidebar-links">
-        <li><a href="/browse/"><Grid3x3 size={12}/> Browse all listings</a></li>
-        <li><a href="/performers/"><Users size={12}/> Pornstars</a></li>
+        <li><a href="/browse"><Grid3x3 size={12}/> Browse all listings</a></li>
+        <li><a href="/performers"><Users size={12}/> Pornstars</a></li>
         <li><a href="/category/"><LayoutGrid size={12}/> All topics</a></li>
         <li><a href="/report.html"><Flag size={12}/> Report content</a></li>
       </ul>
@@ -305,7 +291,7 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
         <h2 id="related-title">{query?`More in “${query}”`:"More listings"}</h2>
         <p className="subtle">{loading?"Loading…":`${compact(totalCount)} listings in this thread. Showing ${videos.length} on this page, ${RELATED_PAGE_SIZE} per batch.`}</p>
       </div>
-      <a className="related-browse-link" href={query?`/browse/${(categories.find(c=>c.name===query)?.slug)||""}/`:"/browse/"}>Browse the full catalogue →</a>
+      <a className="related-browse-link" href={query?`/browse/${(categories.find(c=>c.name===query)?.slug)||""}`:"/browse"}>Browse the full catalogue →</a>
     </div>
 
     <div className="related-controls">
@@ -320,7 +306,7 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
     {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>setRetry(v=>v+1)}>Try again</button></div>}
     {loading&&<div className="loading-grid dense">{Array.from({length:18}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
     {!loading&&videos.length>0&&<div className="video-grid dense">{videos.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>}
-    {!loading&&videos.length===0&&!error&&<div className="empty-state"><h3>No related listings found</h3><p>Try another category above, or open the full catalogue.</p><a className="primary-btn" href="/browse/">Browse all listings</a></div>}
+    {!loading&&videos.length===0&&!error&&<div className="empty-state"><h3>No related listings found</h3><p>Try another category above, or open the full catalogue.</p><a className="primary-btn" href="/browse">Browse all listings</a></div>}
 
     {canLoadMore&&<div className="browse-more">
       <button className="primary-btn" disabled={loadingMore} onClick={()=>fetchPage(page+1,{append:true})}>{loadingMore?"Loading…":`Load ${RELATED_PAGE_SIZE} more`}</button>
@@ -357,15 +343,39 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   const [video,setVideo]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState("");
   useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
   useEffect(() => {
-    if (!video) return undefined;
+    if (!video) return;
     const title = `${video.title || "Video"} — AfterDark`;
     const description = `${video.title || "Video"}. ${compact(video.views)} views${video.length_min ? ` · ${video.length_min}` : ""}. Adults only, 18+.`.slice(0,190);
     const canonical = `${SITE.baseUrl}/watch/${video.id}/`;
-    return applyHead({
-      title, canonical, description,
-      ogTitle: title, ogDescription: description, ogUrl: canonical,
-      image: video.default_thumb?.src,
-    });
+    const previousTitle = document.title;
+    const changes = [];
+    const update = (selector, attribute, value) => {
+      let node = document.head.querySelector(selector);
+      const created = !node;
+      if (!node) {
+        node = document.createElement(selector.startsWith("link") ? "link" : "meta");
+        const match = selector.match(/\[(name|property|rel)="([^"]+)"\]/);
+        if (match) node.setAttribute(match[1], match[2]);
+        document.head.appendChild(node);
+      }
+      changes.push({node, attribute, old:node.getAttribute(attribute), created});
+      node.setAttribute(attribute, value);
+    };
+    document.title = title;
+    update('link[rel="canonical"]', 'href', canonical);
+    update('meta[name="description"]', 'content', description);
+    update('meta[property="og:title"]', 'content', title);
+    update('meta[property="og:description"]', 'content', description);
+    update('meta[property="og:url"]', 'content', canonical);
+    if (video.default_thumb?.src) update('meta[property="og:image"]', 'content', video.default_thumb.src);
+    return () => {
+      document.title = previousTitle;
+      changes.forEach(({node,attribute,old,created}) => {
+        if (created) node.remove();
+        else if (old == null) node.removeAttribute(attribute);
+        else node.setAttribute(attribute,old);
+      });
+    };
   }, [video]);
   if(loading) return <div className="detail-loading"><div className="skeleton-player"/><p>Loading listing details…</p></div>;
   if(error || !video) return <div className="detail-empty"><a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a><h2>Listing unavailable</h2><p>{error || "This listing could not be found."}</p></div>;
@@ -449,16 +459,6 @@ function PerformersPage() {
   const [items,setItems]=useState([]),[page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const [names,setNames]=useState({}),[count,setCount]=useState(0);
   const [reload,setReload]=useState(0);
-  useEffect(() => {
-    const title = "Pornstars — browse the adult performer directory — AfterDark";
-    const description = count
-      ? `Browse ${count} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
-      : "The performer directory for the AfterDark adults-only catalogue, most popular first. Adults only, 18+.";
-    return applyHead({
-      title, canonical: `${SITE.baseUrl}/performers/`, description,
-      ogTitle: title, ogDescription: description, ogUrl: `${SITE.baseUrl}/performers/`,
-    });
-  }, [count]);
   function loadPage(next){setPage(next);setReload(n=>n+1);}
   // Build-time thumbnails and misses are seeded once, before the first request.
   const primed=useRef(false);
@@ -491,53 +491,26 @@ function PerformersPage() {
 // does not mean paging one screen at a time.
 const HOME_PAGE_SIZE = 48;
 const BROWSE_PAGE_SIZE = 60;
-
-// The homepage grid the build wrote into dist/index.html comes from
-// snapshotListings (scripts/prerender-shell.mjs). createRoot replaces that
-// markup on mount, and the live request only starts once the age gate is
-// accepted, so without this seed the served page becomes "0 listings available"
-// / "No listings found" the moment JavaScript runs — which is exactly what a
-// rendering crawler such as Googlebot indexes, and what a first-time visitor
-// sees behind the notice. Seeding the same rows keeps the catalogue in the DOM
-// before (and without) that request; a live response still replaces it.
-const BAKED_HOME = snapshotListings.slice(0, HOME_PAGE_SIZE);
 const BROWSE_ORDERS = SORTS;
 
 function BrowsePage({ initialTopic, initialSort = DEFAULT_SORT, sortPage = false, savedIds, toggleSave, ageOk }) {
   const sortLabel = SORTS.find(([v]) => v === initialSort)?.[1];
-  const topicSlug = String(initialTopic || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   useEffect(() => {
-    if (sortPage) {
-      const description = `${sortLabel} videos in the AfterDark catalogue. Browse listings and search this collection. Adults only, 18+.`;
-      return applyHead({
-        title: `${sortLabel} videos — AfterDark`,
-        canonical: `${SITE.baseUrl}/videos/${initialSort}/`,
-        description,
-        ogTitle: `${sortLabel} videos — AfterDark`,
-        ogDescription: description,
-        ogUrl: `${SITE.baseUrl}/videos/${initialSort}/`,
-      });
-    }
-    if (topicSlug) {
-      const name = String(initialTopic).replace(/-/g, " ");
-      const title = `Browse “${name}” — the full catalogue — AfterDark`;
-      const description = `Browse “${name}” listings in the AfterDark catalogue: the dense browser view with search, sort and production filters, starting on this topic. Adults only, 18+.`;
-      const canonicalUrl = `${SITE.baseUrl}/browse/${topicSlug}/`;
-      return applyHead({
-        title, canonical: canonicalUrl, description,
-        ogTitle: title, ogDescription: description, ogUrl: canonicalUrl,
-      });
-    }
-    const description = "Browse the whole AfterDark catalogue in a dense, fast view: sixty listings at a time, with search, sort and production filters. Adults only, 18+.";
-    return applyHead({
-      title: "Browse every listing — the full catalogue — AfterDark",
-      canonical: `${SITE.baseUrl}/browse/`,
-      description,
-      ogTitle: "Browse every listing — the full catalogue — AfterDark",
-      ogDescription: description,
-      ogUrl: `${SITE.baseUrl}/browse/`,
-    });
-  }, [sortPage, sortLabel, initialSort, initialTopic, topicSlug]);
+    if (!sortPage) return;
+    const previous = document.title;
+    document.title = `${sortLabel} videos — AfterDark`;
+    const canonical = document.querySelector('link[rel="canonical"]');
+    const description = document.querySelector('meta[name="description"]');
+    const oldCanonical = canonical?.getAttribute("href");
+    const oldDescription = description?.getAttribute("content");
+    canonical?.setAttribute("href", `${SITE.baseUrl}/videos/${initialSort}/`);
+    description?.setAttribute("content", `${sortLabel} videos in the AfterDark catalogue. Browse listings and search this collection. Adults only, 18+.`);
+    return () => {
+      document.title = previous;
+      if (oldCanonical != null) canonical?.setAttribute("href", oldCanonical);
+      if (oldDescription != null) description?.setAttribute("content", oldDescription);
+    };
+  }, [sortPage, sortLabel]);
   const [videos,setVideos]=useState([]);
   const [page,setPage]=useState(1);
   const [totalPages,setTotalPages]=useState(1);
@@ -634,17 +607,6 @@ function BrowsePage({ initialTopic, initialSort = DEFAULT_SORT, sortPage = false
 }
 
 function SavedPage({ saved, savedIds, toggleSave, ageOk }) {
-  useEffect(() => {
-    const description = "Saved listings on AfterDark: heart any listing and it stays in this browser on this device. No account, no login and nothing sent to the server. Adults only, 18+.";
-    return applyHead({
-      title: "Saved listings — your library — AfterDark",
-      canonical: `${SITE.baseUrl}/saved/`,
-      description,
-      ogTitle: "Saved listings — your library — AfterDark",
-      ogDescription: description,
-      ogUrl: `${SITE.baseUrl}/saved/`,
-    });
-  }, []);
   return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">YOUR LIBRARY</span><h1>Saved listings</h1><p className="subtle">Saved locally in this browser on this device.</p></div></div>
     {saved.length ? <div className="video-grid">{saved.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div> : <div className="empty-state"><BookmarkCheck size={28}/><h3>No saved listings yet</h3><p>Use the heart icon on any listing to add it here.</p><a className="primary-btn" href="/">Explore listings</a></div>}
     <ListingCreatives enabled={ageOk && saved.length > 0}/>
@@ -675,17 +637,9 @@ export default function App() {
     catch { /* Ask again on the next page load. */ }
   }
   const [route,setRoute]=useState(routeFromPath);
-  // Point the address bar at the canonical, trailing-slash URL of the static
-  // document that was served, so a visitor who dropped the slash ends up on the
-  // same URL the canonical link and sitemap name.
-  useEffect(() => {
-    const { pathname, search, hash } = window.location;
-    const next = canonicalPath(pathname);
-    if (next !== pathname) window.history.replaceState(window.history.state, "", `${next}${search}${hash}`);
-  }, []);
-  const [videos,setVideos]=useState(BAKED_HOME),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
+  const [videos,setVideos]=useState([]),[categories,setCategories]=useState([]),[categoriesError,setCategoriesError]=useState("");
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
-  const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(BAKED_HOME.length);
+  const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(0);
   const [production,setProduction]=useState(PRODUCTION.ALL);
   const [hiddenByProduction,setHiddenByProduction]=useState(0);
   const [loading,setLoading]=useState(false),[error,setError]=useState(""),[mobileMenu,setMobileMenu]=useState(false);
@@ -696,13 +650,6 @@ export default function App() {
   const requestId = useRef(0);
   const [saved, setSaved] = useState(readSavedListings);
   const savedIds=useMemo(()=>saved.map(v=>v.id),[saved]);
-
-  // GA4: the head snippet already sent the first page_view. Every in-app
-  // navigation after it is reported here. Keyed on the state the router changes
-  // rather than on a click handler, because load() writes the address bar with
-  // replaceState() once the fetch resolves — by then the URL is the one to log.
-  // trackPageView() ignores repeats, so a re-render is not a second view.
-  useEffect(() => { trackPageView(); }, [route, activeQuery, page, sort, duration, production]);
 
   useEffect(()=>{
     // One-time redirect for legacy hash links
@@ -820,28 +767,10 @@ export default function App() {
     setQuery(term); setDuration(initialDuration); setProduction(initialProduction);
     load({ query: term || "all", page: initialPage, sort: initialSort, duration: initialDuration, production: initialProduction });
   }, [ageOk, route.page]);
-  // The home view is the one route whose head ships in index.html, but the app
-  // can also boot from 404.html (a client route reached before the build knew
-  // it). Apply the home metadata explicitly so every route owns its head and
-  // restores it when the visitor moves on.
-  useEffect(() => {
-    if (route.page !== "home") return undefined;
-    return applyHead({
-      title: `${SITE.name} — Video Discovery`,
-      canonical: `${SITE.baseUrl}/`,
-      description: SITE.description,
-      ogTitle: `${SITE.name} — Video Discovery`,
-      ogDescription: SITE.description,
-      ogUrl: `${SITE.baseUrl}/`,
-    });
-  }, [route.page]);
   // JuicyAds popunder: injected only once the visitor has
   // confirmed they are 18+, so the age gate stays the first thing they see and
-  // the "under 18" exit never carries an ad. No window.juicy_tags trigger list
-  // is set (see src/ads.js), so the loader pops on a click anywhere on page
-  // content: a returning visitor has it on the page before their first click,
-  // and a new visitor on the first content click after accepting the gate.
-  // Idempotent per page load; off in dev/test builds (see src/ads.js).
+  // the "under 18" exit never carries an ad. Idempotent per page load; off in
+  // dev/test builds (see src/ads.js).
   useEffect(()=>{if(ageOk)loadAds();},[ageOk]);
   function submitSearch(e){e.preventDefault();const term=query.trim()||"all";const alreadyHome=window.location.pathname==="/";if(!alreadyHome){window.history.pushState({},"","/");setRoute({page:"home"});}load({query:term,page:1,pushHistory:alreadyHome});}
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
