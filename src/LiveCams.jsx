@@ -5,7 +5,6 @@ import {
   Signal, Users, VideoOff, X,
 } from "lucide-react";
 import { SITE } from "./content.js";
-import { applyHead } from "./head.js";
 import { LIVE_DIRECTORY, LIVE_PATH, LIVE_ROOM, ROOM_NAME, liveLink } from "./live.js";
 import { roomFeedUrl } from "./chaturbate.js";
 import useLiveRooms from "./useLiveRooms.js";
@@ -232,22 +231,26 @@ export default function LiveCams({ username, via, ageOk, enabled, check = false 
   useEffect(() => {
     const canonical = document.head.querySelector('link[rel="canonical"]');
     // When arriving via a built /live/ document the initial head belongs to
-    // Live Cams, not Discover. On unmount the head returns to Discover's.
+    // Live Cams, not Discover. Don't leave its noindex on the rest of the app.
     const direct = canonical && LIVE_PATH.test(new URL(canonical.href, document.baseURI).pathname);
+    const homeTitle = `${SITE.name} — Video Discovery`;
     const title = `${page.title} — ${SITE.name}`;
     const url = SITE.baseUrl + page.path;
-    // Live pages are indexable like every other page: the static shells carry
-    // index,follow and the client keeps it that way.
-    const restore = direct ? {
-      title: `${SITE.name} — Video Discovery`,
-      canonical: `${SITE.baseUrl}/`,
-      description: SITE.description,
-      robots: "index,follow,max-image-preview:large",
-      ogTitle: `${SITE.name} — Video Discovery`,
-      ogUrl: `${SITE.baseUrl}/`,
-      ogDescription: SITE.description,
-    } : undefined;
-    return applyHead({ title, canonical: url, description: page.description, ogTitle: title, ogUrl: url, ogDescription: page.description, restore });
+    const changes = [];
+    function update(node, key, value, home) {
+      if (!node) return;
+      const previous = direct ? home : node[key];
+      changes.push(() => { node[key] = previous; });
+      node[key] = value;
+    }
+    update(document, "title", title, homeTitle);
+    update(canonical, "href", url, `${SITE.baseUrl}/`);
+    update(document.head.querySelector('meta[name="robots"]'), "content", "noindex,follow", "index,follow,max-image-preview:large");
+    update(document.head.querySelector('meta[name="description"]'), "content", page.description, SITE.description);
+    update(document.head.querySelector('meta[property="og:title"]'), "content", title, homeTitle);
+    update(document.head.querySelector('meta[property="og:url"]'), "content", url, `${SITE.baseUrl}/`);
+    update(document.head.querySelector('meta[property="og:description"]'), "content", page.description, SITE.description);
+    return () => changes.forEach(restore => restore());
   }, [page]);
 
   return <main className="live-page">

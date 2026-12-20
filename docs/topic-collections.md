@@ -108,9 +108,7 @@ for each collection:
 - **Snapshot fallback:** when the provider is unreachable, a collection page is
   built from snapshot listings matching *any* of its keywords — the same
   honest-empty rule as hubs (`generate-seo.mjs` §"No live feed"). No provider
-  data means thin pages are still published but never padded (the site-wide
-  policy is that every published page is indexable; see README "Every page is
-  indexable").
+  data means thin pages stay `noindex`, never padded.
 
 ---
 
@@ -132,9 +130,8 @@ Reuse the hub template. Differences:
   latina · latin · spanish". Honesty requirement: a reader must be able to see
   why a listing is on the page.
 - `ItemList` JSON-LD as hubs already emit.
-- **Threshold (D3):** fewer than 12 merged listings → the page is still written
-  and indexable, like an empty hub today, but flagged in the build log as thin.
-  (Superseded: the site moved to "every page is indexable" — see README.)
+- **Threshold (D3):** fewer than 12 merged listings → `robots: "noindex,follow"`,
+  exactly like an empty hub today, and **not** added to `sitemap.xml`.
 - Above the threshold → `index,follow`, added to the sitemap with the same
   `priority: "0.7"`, `freq: "weekly"` entry hubs use.
 
@@ -174,8 +171,7 @@ the merge logic in one tested place.
    collection may imply an identity claim about a listed person.
 2. **Moderation.** Name, slug, blurb and every keyword pass `isExcludedTopic`.
    Add a test that runs the *whole* array through it, not just samples.
-3. **Threshold.** Under 12 listings → flagged in the build log as thin; the page
-   is still published and indexable (superseded by the site-wide policy).
+3. **Threshold.** Under 12 listings → `noindex` and absent from the sitemap.
 4. **No padding.** Never fill a collection page from an unrelated query to reach
    the threshold. Thin is acceptable; wrong is not.
 5. **Budget.** Collections are fetched after every hub's first page, and count
@@ -229,8 +225,8 @@ collection only uses `GET /video/search/`.
 - A build against the fixture provider (`AFTERDARK_API=…`, as in
   `src/pagination.test.js`) produces:
   - `/category/<slug>/` for every collection,
-  - thin collections below 12 listings flagged in the log (still indexable),
-  - `index,follow` + sitemap entry for every collection,
+  - `noindex` + no sitemap entry for any collection below 12 listings,
+  - `index,follow` + sitemap entry for those above,
   - a "Built from:" line naming every keyword on each page,
   - total provider requests still bounded by `AFTERDARK_MAX_REQUESTS`.
 - The app route renders the merged list, pages with `?page=N`, and matches the
