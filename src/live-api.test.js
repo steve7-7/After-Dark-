@@ -62,6 +62,7 @@ describe("Users Online v2 bridge", () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.headers["Cache-Control"]).toContain("no-store");
+    expect(res.headers["X-Robots-Tag"]).toBeUndefined();
     expect(fetch).toHaveBeenCalledTimes(1);
     const [address, options] = fetch.mock.calls[0];
     const endpoint = new URL(address);

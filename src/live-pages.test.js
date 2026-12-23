@@ -77,14 +77,20 @@ it.each([
       const html = await readFile(path.join(dist, route, "index.html"), "utf8");
       expect(html).toContain(`<h1>${title}</h1>`);
       expect(html).toContain(`rel="canonical" href="https://afterdark.hyper.co.ke${route}"`);
-      expect(html).toContain('name="robots" content="noindex,follow"');
+      expect(html).toContain('name="robots" content="index,follow,max-image-preview:large"');
       expect(html).toContain('id="root"');
       expect(html).toContain('src="/assets/app.js"');
       expect(html).not.toMatch(/TestCampaign|chaturbate\.com|<iframe|<img|mira_fm|Popular topics/);
     }
     const home = await readFile(path.join(dist, "index.html"), "utf8");
     expect(home.includes('href="/live/"')).toBe(enabled);
-    expect(await readFile(path.join(dist, "sitemap.xml"), "utf8")).not.toContain("/live/");
+    const sitemap = await readFile(path.join(dist, "sitemap.xml"), "utf8");
+    for (const route of [LIVE_DIRECTORY.path, LIVE_ROOM.path]) {
+      expect(sitemap.split(`<loc>https://afterdark.hyper.co.ke${route}</loc>`)).toHaveLength(2);
+    }
+    expect(sitemap).toContain('<loc>https://afterdark.hyper.co.ke/videos/latest/</loc>');
+    const emptySort = await readFile(path.join(dist, "videos", "latest", "index.html"), "utf8");
+    expect(emptySort).toContain('name="robots" content="index,follow"');
   } finally {
     await rm(dist, { recursive: true, force: true });
   }

@@ -135,8 +135,8 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   };
 
   // Phase 1 — every topic gets its first page before any topic gets a second.
-  // A budget cut in this phase leaves some hubs empty, which is honest: those
-  // pages carry an explicit noindex rather than a wrong promise.
+  // A budget cut in this phase leaves some hubs empty. They remain indexable
+  // with an honest empty state rather than inventing listings.
   for (const cat of categories) {
     if (spent >= HUB_MAX_REQUESTS) {
       stopped = `request budget of ${HUB_MAX_REQUESTS} reached in the first round`;
@@ -195,14 +195,15 @@ async function mapConcurrent(items, limit, fn) {
 }
 
 /**
- * A build with no listings and no provider writes 108 correctly-labelled empty
- * hubs: honest, but nothing to index. Say so once, here, instead of leaving it to
- * be discovered in Search Console later. `AFTERDARK_REQUIRE_SNAPSHOT=1` turns it
- * into a failure for CI that must not ship an empty site.
+ * A build with no listings and no provider writes 108 honestly labelled empty
+ * hubs; they remain indexable but have no catalogue results. Say so once here
+ * instead of leaving it to be discovered in Search Console later.
+ * `AFTERDARK_REQUIRE_SNAPSHOT=1` turns it into a failure for CI that must not
+ * ship an empty site.
  */
 function warnIfThinBuild(listings) {
   if (listings.length) return;
-  const message = "SEO: no listings in the snapshot — every topic hub will be empty and noindex. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
+  const message = "SEO: no listings in the snapshot — topic hubs will be empty but remain indexable. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
   if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
     console.error(`${message} AFTERDARK_REQUIRE_SNAPSHOT=1, so this build fails.`);
     process.exitCode = 1;
@@ -432,9 +433,8 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
         : "";
       const html = shell({
         title, description, canonical,
-        // An empty hub is thin content: keep it reachable for visitors, with an
-        // explicit noindex so it cannot drag the rest of the site down.
-        robots: videos.length ? "index,follow" : "noindex,follow",
+        // Empty hubs are real documents with honest copy and remain indexable.
+        robots: "index,follow",
         body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings${pageNo > 1 ? ` <small>page ${pageNo}</small>` : ""}</h1>
@@ -547,7 +547,7 @@ ${sections}
   // 5) sitemap.xml — static + categories + watch pages.
   //
   // Google's rules applied here:
-  //  * only canonical, 200-status URLs (a sitemap must not advertise empties);
+  //  * only canonical, 200-status URLs (generated empty hubs are real pages);
   //  * lastmod reflects real content change, not "now" on every deploy;
   //  * image entries for pages whose thumbnails are worth indexing;
   //  * changefreq/priority are ignored by Google, so they are kept minimal.
@@ -555,8 +555,9 @@ ${sections}
     "/", "/category/", "/performers", "/browse",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
-  // A hub is only worth indexing when it has listings; an empty topic page is a
-  // soft 404 and thin content in Google's eyes.
+  // Every generated hub has a real document and is advertised, even when the
+  // provider returned no listings for this build. Keep the populated count for
+  // reporting without using it as an indexing gate.
   const hubsWithContent = generated.filter((g) => (byCategory.get(g.slug) || []).length > 0);
   const urls = [
     ...staticPages.map((p) => ({
@@ -564,7 +565,7 @@ ${sections}
       priority: p === "/" ? "1.0" : p === "/browse" ? "0.9" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
       freq: p === "/performers" || p === "/browse" ? "weekly" : "monthly",
     })),
-    ...hubsWithContent.map((g) => ({
+    ...generated.map((g) => ({
       loc: `${BASE}/category/${g.slug}/`,
       priority: "0.7",
       freq: "weekly",
@@ -650,36 +651,12 @@ ${feedItems.map((v) => {
 `;
   await writeFile(path.join(DIST, "feed.xml"), feedXml);
 
-  // 7) robots.txt — point at the sitemap and keep facets/no-value routes out.
-  //    AI crawlers are named explicitly so the policy survives spec drift:
-  //    answer-engine retrieval bots get a documented yes (that is what makes
-  //    the site citable), and CCBot — the open-dataset scraper — gets a no
-  //    (blocking training does not affect retrieval-based citation).
-  //    Crawl-delay is not a Google directive and is deliberately omitted.
-  const aiAllow = ["GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
-    "PerplexityBot", "Perplexity-User", "Google-Extended", "Bingbot", "Applebot"]
-    .map((bot) => `\nUser-agent: ${bot}\nAllow: /\n`).join("");
+  // 7) robots.txt — all crawlers may access every path, including query URLs.
+  //    The wildcard covers search engines and AI crawlers alike; no crawler or
+  //    page is excluded here. The sitemap remains a discovery hint.
   await writeFile(path.join(DIST, "robots.txt"),
     `User-agent: *
 Allow: /
-
-# Search, sort and filter URLs are duplicates of the catalogue front page.
-Disallow: /?q=
-Disallow: /?sort=
-Disallow: /?page=
-Disallow: /performers?page=
-Disallow: /*?q=
-Disallow: /*&sort=
-Disallow: /*&duration=
-Disallow: /*?production=
-Disallow: /*&production=
-
-# AI answer-engine crawlers: explicitly allowed so they can cite these pages.
-${aiAllow}
-# Bulk open-dataset scraper: turned away. Citation runs through retrieval,
-# which the blocks above do not affect.
-User-agent: CCBot
-Disallow: /
 
 Sitemap: ${BASE}/sitemap.xml
 `);
@@ -692,16 +669,17 @@ Sitemap: ${BASE}/sitemap.xml
 
 ## Pages
 - [Home](${BASE}/): search the full catalogue
-- [All topics](${BASE}/category/): A–Z index of ${hubsWithContent.length} topic hubs
+- [All topics](${BASE}/category/): A–Z index of ${generated.length} topic hubs
 - [Browse](${BASE}/browse): dense catalogue browser over every listing
 - [Pornstars](${BASE}/performers): the performer directory
+- [Live Cams](${BASE}/live/): public live room directory
 - [Newest listings](${BASE}/feed.xml): RSS feed of the latest additions
 - [About](${BASE}/about.html): what this site is and how the catalogue works
 - [Terms](${BASE}/terms.html): terms of use and content policy
 - [Report](${BASE}/report.html): report a mislabelled or violating listing
 
 ## Topic hubs
-${hubsWithContent.map((g) => `- [${g.name}](${BASE}/category/${g.slug}/)`).join("\n")}
+${generated.map((g) => `- [${g.name}](${BASE}/category/${g.slug}/)`).join("\n")}
 `;
   await writeFile(path.join(DIST, "llms.txt"), llmsTxt);
 

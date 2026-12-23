@@ -107,8 +107,10 @@ Why this matters:
   Known watch URLs that must survive rotating provider results can be pinned in
   `src/watch-index.js` with verified provider metadata; they are generated and
   included in the sitemap even if that listing is absent from today's feeds.
-  The generic GitHub Pages 404 shell remains usable by the app but is `noindex`
-  and does not claim the homepage as its canonical.
+  All generated category and sort pages remain indexable and in the sitemap even
+  when the provider returns no listings. `robots.txt` allows all crawlers and
+  paths. The generic GitHub Pages 404 shell remains usable by the app but does
+  not claim the homepage as its canonical; it is not listed in the sitemap.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
@@ -203,10 +205,11 @@ build, not the demo.
   restricted to `afterdark_home`, `afterdark_watch`, `afterdark_live` and
   `afterdark_player`, not user-generated IDs. No postbacks, tracking cookies or
   credentials are implemented by this adapter.
-- Both routes are built as `noindex` app shells, outside the sitemap. No live
-  snapshots or player recordings are generated. The client refreshes while visible,
-  drops unavailable data after errors and clears the selection when the page is
-  hidden. See `/privacy.html#live` and `/report.html#live`.
+- Both routes are built as indexable app shells and included in the sitemap.
+  Individual room query URLs are not snapshotted. No live snapshots or player
+  recordings are generated. The client refreshes while visible, drops unavailable
+  data after errors and clears the selection when the page is hidden. See
+  `/privacy.html#live` and `/report.html#live`.
 
 ## Site verification tags
 

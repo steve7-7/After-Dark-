@@ -146,11 +146,12 @@ suite("resolveCollectionPage", () => {
     expect(result.countsBelowThreshold).toBe(false);
   });
 
-  it("flags a collection below the indexing threshold", async () => {
+  it("flags a collection below the quality threshold without blocking indexing", async () => {
     searchVideos.mockReset();
     searchVideos.mockResolvedValue({ videos: [listing("aaaaaaaaaaa", 5)], total_count: 1 });
     const result = await resolveCollectionPage(collection, { page: 1 });
-    // One unique listing: far below MIN_LISTINGS_TO_INDEX.
+    // One unique listing: far below the quality threshold. This is diagnostic,
+    // not a crawler directive; the page remains indexable.
     expect(result.videos).toHaveLength(1);
     expect(result.countsBelowThreshold).toBe(true);
     expect(MIN_LISTINGS_TO_INDEX).toBe(12);

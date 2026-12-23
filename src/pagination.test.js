@@ -149,7 +149,7 @@ describe("listing-request budget", () => {
     const pageOne = await Promise.all(["amateur", "anal", "asian", "bbw", "babe", "bikini"]
       .map((slug) => read(dist, `category/${slug}/index.html`)));
     expect(pageOne.every((html) => html.includes("listings"))).toBe(true);
-    expect(pageOne.every((html) => !html.includes('content="noindex,follow"'))).toBe(true);
+    expect(pageOne.every((html) => html.includes('content="index,follow"'))).toBe(true);
     // ...and the 3 left over deepen the head of the ranked list instead of
     // being spread one page each across it.
     await expect(read(dist, "category/amateur/page/2/index.html")).resolves.toContain("Page 2");

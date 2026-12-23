@@ -406,7 +406,7 @@ async function writeSortPages() {
     const canonical = `${BASE}/videos/${order}/`;
     const description = `${label} videos in the AfterDark catalogue. Browse listings, search this collection and explore related topics. Adults only, 18+.`;
     const html = shell({title: `${label} videos — AfterDark`, description, canonical,
-      robots: listings.length ? "index,follow" : "noindex,follow",
+      robots: "index,follow",
       body: `<main class="wrap"><span class="eyebrow">Video collection</span><h1>${esc(label)}</h1><p class="sub">${esc(description)}</p>
       <nav class="cat-index" aria-label="Video collections">${SORTS.map(([v,l]) => `<a href="/videos/${v}/">${esc(l)}</a>`).join(" ")}</nav>
       <p class="sub">Ranked by the provider's ${esc(label.toLowerCase())} order. Live results refresh when you open the interactive catalogue.</p>
@@ -417,7 +417,7 @@ async function writeSortPages() {
     const dir = path.join(DIST, "videos", order);
     await mkdir(dir, {recursive:true});
     await writeFile(path.join(dir, "index.html"), html);
-    return listings.length ? canonical : null;
+    return canonical;
   }));
 }
 
@@ -502,7 +502,7 @@ async function writeLivePages(template, rootPattern) {
     const canonical = BASE + route;
     const html = template
       .replace(/<title>.*?<\/title>/, `<title>${title} — AfterDark</title>`)
-      .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="noindex,follow"><meta name="rating" content="adult">')
+      .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="index,follow,max-image-preview:large"><meta name="rating" content="adult">')
       .replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${canonical}">`)
       .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}">`)
       .replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}">`)
@@ -518,11 +518,11 @@ async function writeLivePages(template, rootPattern) {
 }
 
 // GitHub Pages serves this document with a real 404 status for unknown paths.
-// Keep the SPA shell for visitors, but never tell search engines that an
-// arbitrary missing URL is the homepage (or that it is indexable).
+// Keep the SPA shell for visitors without claiming that an arbitrary missing
+// URL is the homepage. The HTTP 404 still distinguishes it from real pages.
 function notFoundShell(html) {
   const robots = /<meta\b[^>]*\bname=["']robots["'][^>]*>/i;
-  const tag = '<meta name="robots" content="noindex,follow">';
+  const tag = '<meta name="robots" content="index,follow,max-image-preview:large">';
   const fallback = html
     .replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi, "")
     .replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi, "")
@@ -579,7 +579,7 @@ async function main() {
 
   // 404 fallback: GitHub Pages serves 404.html for unknown paths. It must carry
   // the same prerendered shell so SPA deep links still render something useful,
-  // but not the homepage's indexing signals.
+  // but not the homepage's canonical or structured data.
   await writeFile(path.join(DIST, "404.html"), notFoundShell(html));
 
   // Prerendered performer directory page: /performers is otherwise purely
@@ -596,14 +596,22 @@ async function main() {
 
   // robots.txt is owned by generate-seo.mjs (which runs first); only report on
   // it here so the crawl directives cannot be clobbered by a later step.
-  const sortUrls = (await writeSortPages()).filter(Boolean);
+  const sortUrls = await writeSortPages();
+  const liveUrls = [LIVE_DIRECTORY, LIVE_ROOM].map((page) => `${BASE}${page.path}`);
+  const extraUrls = [
+    ...sortUrls.map((url) => ({ url, freq: "daily", priority: "0.8" })),
+    ...liveUrls.map((url) => ({ url, freq: "daily", priority: "0.6" })),
+  ];
   const sitemapPath = path.join(DIST, "sitemap.xml");
   let sitemapUrls = [];
   try {
     let xml = await readFile(sitemapPath, "utf8");
-    xml = xml.replace("</urlset>", sortUrls.map(url => `<url><loc>${esc(url)}</loc><changefreq>daily</changefreq><priority>0.8</priority></url>`).join("\n") + "\n</urlset>");
+    const pageLocs = () => [...xml.matchAll(/<url>\s*<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    const existing = new Set(pageLocs());
+    const additions = extraUrls.filter(({ url }) => !existing.has(url));
+    xml = xml.replace("</urlset>", additions.map(({ url, freq, priority }) => `<url><loc>${esc(url)}</loc><changefreq>${freq}</changefreq><priority>${priority}</priority></url>`).join("\n") + "\n</urlset>");
     await writeFile(sitemapPath, xml);
-    sitemapUrls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
+    sitemapUrls = pageLocs();
   } catch {
     sitemapUrls = [`${BASE}/`];
   }

@@ -103,6 +103,20 @@ describe("persistent watch URLs", () => {
     expect(sitemap).toContain(`<loc>${URL}</loc><lastmod>2025-12-25</lastmod>`);
   });
 
+  it("allows every crawler and keeps empty category hubs indexable in the sitemap", async () => {
+    const dist = await generate("empty");
+    const robots = await read(dist, "robots.txt");
+    expect(robots).toContain("User-agent: *\nAllow: /");
+    expect(robots).not.toMatch(/^Disallow:/mi);
+    expect(robots).toContain("Sitemap: https://afterdark.hyper.co.ke/sitemap.xml");
+    const sitemap = await read(dist, "sitemap.xml");
+    for (const category of categories) {
+      const html = await read(dist, `category/${category.slug}/index.html`);
+      expect(html).toContain('name="robots" content="index,follow"');
+      expect(sitemap).toContain(`<loc>https://afterdark.hyper.co.ke/category/${category.slug}/</loc>`);
+    }
+  });
+
   it("retains richer fallback fields when a live search returns the same ID", async () => {
     const dist = await generate("sparse");
     const html = await read(dist, `watch/${ID}/index.html`);
@@ -136,7 +150,7 @@ describe("persistent watch URLs", () => {
     expect(home).toContain('<link rel="canonical" href="https://afterdark.hyper.co.ke/"');
     expect(home).toContain('name="robots" content="index,follow,max-image-preview:large"');
     expect(home).toContain('type="application/ld+json"');
-    expect(fallback).toContain('name="robots" content="noindex,follow"');
+    expect(fallback).toContain('name="robots" content="index,follow,max-image-preview:large"');
     expect(fallback).not.toContain('rel="canonical"');
     expect(fallback).not.toContain('property="og:url"');
     expect(fallback).not.toContain('application/ld+json');
