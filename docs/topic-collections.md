@@ -27,7 +27,7 @@ against the defaults below, but each line is a decision to confirm.
 |---|---|---|---|
 | D1 | Who authors the list | A repo file (`src/collections.js`), reviewed in the PR | The names and blurbs are editorial voice; auto-deriving them is how you get slurs |
 | D2 | Which groupings are allowed | Nationality/ethnicity **only** as self-identified-adjacent catalogue terms that already exist as provider keywords; no new adjectives about bodies | This is exactly where an auto-generated taxonomy turns ugly; needs an explicit policy |
-| D3 | Minimum listings to publish | 12 (see §4 threshold) | Thin pages compete with real hubs for crawl budget |
+| D3 | Minimum listings before a collection is considered populated | 12 (see §4 threshold) | Thin pages remain indexable but can be flagged for editorial review |
 | D4 | Excerpt on `/category/` and homepage | Collections listed, capped at 12, clearly marked "collection" | Changes the index page's copy |
 
 **Recommended first batch** (each ≥3 keywords, each already a provider tag or a
@@ -108,7 +108,7 @@ for each collection:
 - **Snapshot fallback:** when the provider is unreachable, a collection page is
   built from snapshot listings matching *any* of its keywords — the same
   honest-empty rule as hubs (`generate-seo.mjs` §"No live feed"). No provider
-  data means thin pages stay `noindex`, never padded.
+  data means thin pages remain indexable, never padded.
 
 ---
 
@@ -130,10 +130,10 @@ Reuse the hub template. Differences:
   latina · latin · spanish". Honesty requirement: a reader must be able to see
   why a listing is on the page.
 - `ItemList` JSON-LD as hubs already emit.
-- **Threshold (D3):** fewer than 12 merged listings → `robots: "noindex,follow"`,
-  exactly like an empty hub today, and **not** added to `sitemap.xml`.
-- Above the threshold → `index,follow`, added to the sitemap with the same
-  `priority: "0.7"`, `freq: "weekly"` entry hubs use.
+- **Threshold (D3):** fewer than 12 merged listings is a quality signal only;
+  the page remains `index,follow` and is still added to `sitemap.xml`.
+- Every collection is included in the sitemap with the same `priority: "0.7"`,
+  `freq: "weekly"` entry hubs use, regardless of listing count.
 
 ### 4.2 App route
 
@@ -171,7 +171,8 @@ the merge logic in one tested place.
    collection may imply an identity claim about a listed person.
 2. **Moderation.** Name, slug, blurb and every keyword pass `isExcludedTopic`.
    Add a test that runs the *whole* array through it, not just samples.
-3. **Threshold.** Under 12 listings → `noindex` and absent from the sitemap.
+3. **Threshold.** Under 12 listings is flagged for review but remains indexable
+   and in the sitemap.
 4. **No padding.** Never fill a collection page from an unrelated query to reach
    the threshold. Thin is acceptable; wrong is not.
 5. **Budget.** Collections are fetched after every hub's first page, and count
@@ -191,7 +192,7 @@ the merge logic in one tested place.
 | `src/collections.js` | **new** — `COLLECTIONS`, `collectionBySlug`, `isCollectionSlug`, `resolveCollectionPage` (merge logic) |
 | `src/collections.test.js` | **exists now** — the contract this PR must satisfy |
 | `src/content.js` | export a `topicCopy` variant that accepts a `blurb`, or compose it in the generator |
-| `scripts/generate-seo.mjs` | fetch collections inside the budget (§3); write `/category/<slug>/` documents (§4.1); add a Collections section to the index; threshold-gated sitemap entries |
+| `scripts/generate-seo.mjs` | fetch collections inside the budget (§3); write `/category/<slug>/` documents (§4.1); add a Collections section to the index; sitemap entries for every collection |
 | `scripts/prerender-shell.mjs` | homepage chip row gains curated collections; static `topicLinksMarkup` kept in sync |
 | `src/App.jsx` | chip row + sidebar group; route already exists, so only the `isCollectionSlug` branch |
 | `src/TopicPage.jsx` | accept a collection (merged fetch) instead of a single query |
@@ -225,8 +226,8 @@ collection only uses `GET /video/search/`.
 - A build against the fixture provider (`AFTERDARK_API=…`, as in
   `src/pagination.test.js`) produces:
   - `/category/<slug>/` for every collection,
-  - `noindex` + no sitemap entry for any collection below 12 listings,
-  - `index,follow` + sitemap entry for those above,
+  - `index,follow` + a sitemap entry for every collection, including those below
+    12 listings,
   - a "Built from:" line naming every keyword on each page,
   - total provider requests still bounded by `AFTERDARK_MAX_REQUESTS`.
 - The app route renders the merged list, pages with `?page=N`, and matches the

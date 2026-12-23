@@ -20,7 +20,6 @@ function viewerIp(req, env) {
 export default async function handler(req, res, env = process.env) {
   res.setHeader("Content-Type", "application/json; charset=utf-8");
   res.setHeader("Cache-Control", "private, no-store");
-  res.setHeader("X-Robots-Tag", "noindex");
   res.setHeader("X-Content-Type-Options", "nosniff");
   function send(status, body) {
     res.statusCode = status;

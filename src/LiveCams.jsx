@@ -231,7 +231,7 @@ export default function LiveCams({ username, via, ageOk, enabled, check = false 
   useEffect(() => {
     const canonical = document.head.querySelector('link[rel="canonical"]');
     // When arriving via a built /live/ document the initial head belongs to
-    // Live Cams, not Discover. Don't leave its noindex on the rest of the app.
+    // Live Cams, not Discover. Restore Discover's metadata when leaving it.
     const direct = canonical && LIVE_PATH.test(new URL(canonical.href, document.baseURI).pathname);
     const homeTitle = `${SITE.name} — Video Discovery`;
     const title = `${page.title} — ${SITE.name}`;
@@ -245,7 +245,7 @@ export default function LiveCams({ username, via, ageOk, enabled, check = false 
     }
     update(document, "title", title, homeTitle);
     update(canonical, "href", url, `${SITE.baseUrl}/`);
-    update(document.head.querySelector('meta[name="robots"]'), "content", "noindex,follow", "index,follow,max-image-preview:large");
+    update(document.head.querySelector('meta[name="robots"]'), "content", "index,follow,max-image-preview:large", "index,follow,max-image-preview:large");
     update(document.head.querySelector('meta[name="description"]'), "content", page.description, SITE.description);
     update(document.head.querySelector('meta[property="og:title"]'), "content", title, homeTitle);
     update(document.head.querySelector('meta[property="og:url"]'), "content", url, `${SITE.baseUrl}/`);
