@@ -17,6 +17,7 @@ import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
 import LiveCams, { LiveEntry } from "./LiveCams";
 import { LIVE_DIRECTORY, LIVE_PATH, placement } from "./live.js";
+import { pinnedWatchListing, mergeWatchListing } from "./watch-index.js";
 
 const LIVE_AVAILABLE = import.meta.env.DEV || import.meta.env.LIVE_CAMS_CONFIGURED;
 
@@ -239,7 +240,7 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
 const RELATED_PAGE_SIZE = 48;
 
 function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
-  const categories=video.categories||[];
+  const categories=filterSafeTopics(video.categories || []);
   const [category,setCategory]=useState(categories[0]?.name||"");
   const [query,setQuery]=useState(categories[0]?.name||"");
   const [order,setOrder]=useState("most-popular");
@@ -296,7 +297,7 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
 
     <div className="related-controls">
       <div className="category-row related-category-picks" aria-label="Choose a related category">
-        {categories.map(c=><button key={c.id} className={`category-chip ${category===c.name?"active-chip":""}`} onClick={()=>pick(c.name)}>{c.name}</button>)}
+        {categories.map(c=><button key={c.id ?? c.slug ?? c.name} className={`category-chip ${category===c.name?"active-chip":""}`} onClick={()=>pick(c.name)}>{c.name}</button>)}
         <button className={`category-chip ${category==="all"?"active-chip":""}`} onClick={()=>{setCategory("all");setQuery("all");}}>Everything</button>
         {video.pornstars?.length>0&&<button className={`category-chip ${category===video.pornstars[0].name?"active-chip":""}`} onClick={()=>pick(video.pornstars[0].name)}>{video.pornstars[0].name}</button>}
       </div>
@@ -340,8 +341,21 @@ function WatchCreative() {
 }
 
 function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
-  const [video,setVideo]=useState(null), [loading,setLoading]=useState(true), [error,setError]=useState("");
-  useEffect(()=>{let active=true; setLoading(true);setVideo(null);getVideoById(id).then(v=>{if(active){setVideo(v);setError(v?"":"This listing is unavailable or has been removed.");}}).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false)); return ()=>{active=false;};},[id]);
+  const fallback = pinnedWatchListing(id);
+  const [video,setVideo]=useState(fallback), [loading,setLoading]=useState(!fallback), [error,setError]=useState("");
+  useEffect(() => {
+    let active = true;
+    setLoading(!fallback); setVideo(fallback); setError("");
+    getVideoById(id).then((v) => {
+      if (!active) return;
+      const listing = v?.id === id && v.title ? mergeWatchListing(fallback, v) : fallback;
+      setVideo(listing);
+      setError(listing ? "" : "This listing is unavailable or has been removed.");
+    }).catch((e) => {
+      if (active && !fallback) setError(e.message);
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [id, fallback]);
   useEffect(() => {
     if (!video) return;
     const title = `${video.title || "Video"} — AfterDark`;
@@ -380,6 +394,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   if(loading) return <div className="detail-loading"><div className="skeleton-player"/><p>Loading listing details…</p></div>;
   if(error || !video) return <div className="detail-empty"><a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a><h2>Listing unavailable</h2><p>{error || "This listing could not be found."}</p></div>;
   const saved=savedIds.includes(video.id);
+  const categories = filterSafeTopics(video.categories || []);
   return <main className="detail-page">
     <a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a>
     <div className="detail-layout">
@@ -390,7 +405,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
         <div className="detail-actions"><span><Eye size={15}/> {compact(video.views)} views</span><span><Star size={15}/> {video.rate || "—"}</span><span><Clock3 size={15}/> {video.length_min || "—"}</span><button className={saved?"is-saved":""} onClick={()=>toggleSave(video)}><Heart size={15} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save listing"}</button></div>
         <section className="detail-panel"><h3>Listing information</h3><p><CalendarDays size={15}/> Added: {video.added || "Not provided"}</p><p><Film size={15}/> ID: {video.id}</p>{video.quality && <p><Star size={15}/> Quality: {video.quality.hd ? "HD" : "Standard"}{video.quality.fps ? ` · ${video.quality.fps} FPS` : ""}</p>}
         </section>
-        {video.categories?.length>0 && <section className="detail-panel"><h3>Appears in</h3><div className="category-row">{video.categories.map(c=><a className="category-chip" key={c.id} href={c.slug?`/category/${encodeURIComponent(c.slug)}/`:`/?q=${encodeURIComponent(c.name)}`}>{c.name}</a>)}</div></section>}
+        {categories.length>0 && <section className="detail-panel"><h3>Appears in</h3><div className="category-row">{categories.map(c=><a className="category-chip" key={c.id ?? c.slug ?? c.name} href={c.slug?`/category/${encodeURIComponent(c.slug)}/`:`/?q=${encodeURIComponent(c.name)}`}>{c.name}</a>)}</div></section>}
         {video.pornstars?.length>0 && <section className="detail-panel"><h3>Performers</h3><div className="performer-tags">{video.pornstars.map(p=><a key={p.id||p.name} href={performerPath(p.name)} title={`Open ${p.name}'s profile on this site`}>{p.name}</a>)}</div></section>}
       </div>
       {ageOk && <WatchCreative/>}
@@ -798,7 +813,7 @@ export default function App() {
     {ageOk&&<AdBanner/>}
     {!ageOk&&<AgeGate live={route.page === "live"} check={route.check} onAccept={confirmAge}/>}
     {route.page === "live" && <LiveCams username={route.username} via={route.via} check={route.check} ageOk={ageOk} enabled={LIVE_AVAILABLE}/>}
-    {route.page==="video"&&<VideoDetail id={route.id} savedIds={savedIds} toggleSave={toggleSave} ageOk={ageOk} showLive={ageOk && LIVE_AVAILABLE}/>}
+    {route.page==="video"&&<VideoDetail key={route.id} id={route.id} savedIds={savedIds} toggleSave={toggleSave} ageOk={ageOk} showLive={ageOk && LIVE_AVAILABLE}/>}
     {route.page==="performers"&&<PerformersPage/>}
     {route.page==="topic"&&<TopicPage key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave} ageOk={ageOk}/>}
     {route.page==="performer"&&<PerformerProfile key={route.slug} slug={route.slug} savedIds={savedIds} toggleSave={toggleSave} ageOk={ageOk}/>}

@@ -76,6 +76,18 @@ describe("core discovery flows", () => {
     await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Amateur", page: 1 })));
   });
 
+  it("keeps a pinned watch listing and its canonical when the detail API fails", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/x5qpFrPD4CZ/");
+    getVideoById.mockRejectedValue(new Error("Catalogue offline"));
+    const { container } = render(<App />);
+    const heading = await screen.findByRole("heading", { level: 1, name: /ADN-639 English Subtitle/ });
+    expect(heading).toBeTruthy();
+    expect(container.querySelector('.player-frame iframe').getAttribute('src')).toBe('https://www.eporner.com/embed/x5qpFrPD4CZ/');
+    expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/');
+    expect(screen.queryByText("Catalogue offline")).toBeNull();
+  });
+
   it("never repeats the current listing in its related grid", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/abcdefghijk/");

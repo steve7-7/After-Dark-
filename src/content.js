@@ -175,9 +175,11 @@ export const snapshotListings = (SNAPSHOT.listings || [])
     keywords: v.keywords || "",
     added: v.added || "",
     length_min: v.length_min || "",
+    length_sec: Number(v.length_sec) || 0,
     views: Number(v.views) || 0,
     rate: v.rate || "",
     url: v.url || "",
+    embed: v.embed || "",
     default_thumb: v.thumb ? { src: v.thumb } : undefined,
   }));
 
@@ -220,10 +222,14 @@ export const snapshotProfiles = (SNAPSHOT.performerProfiles || [])
       .map((v) => ({
         id: v.id,
         title: v.title || "Untitled listing",
+        keywords: v.keywords || "",
         views: Number(v.views) || 0,
         rate: v.rate || "",
         length_min: v.length_min || "",
+        length_sec: Number(v.length_sec) || 0,
         added: v.added || "",
+        url: v.url || "",
+        embed: v.embed || "",
         default_thumb: v.thumb ? { src: v.thumb } : undefined,
       })),
   }))

@@ -15,6 +15,7 @@ import {
   rankTopicsForDepth, hubDepthTier,
 } from "../src/content.js";
 import { shell } from "./lib/page-shell.mjs";
+import { PINNED_WATCH_LISTINGS, mergeWatchListing } from "../src/watch-index.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // DIST and API are overridable so the generator can be exercised against a
@@ -80,6 +81,13 @@ const compact = (n = 0) =>
 const isoDuration = (sec = 0) => {
   const s = Math.max(0, Math.floor(Number(sec) || 0));
   return `PT${Math.floor(s / 3600) ? `${Math.floor(s / 3600)}H` : ""}${Math.floor((s % 3600) / 60)}M${s % 60}S`;
+};
+
+const listingDate = (value) => {
+  const date = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : "";
 };
 
 async function api(pathname, params = {}) {
@@ -251,22 +259,32 @@ async function main() {
   //    so pages and /watch routes are built from it rather than skipped: the
   //    snapshot is what the app itself falls back to on a failed request.
   const videoIndex = new Map(); // id -> { video, cats: Set<slug> }
+  const registerVideo = (video, slugs = []) => {
+    if (!video?.title || !/^[A-Za-z0-9]{11}$/.test(String(video.id || ""))) return;
+    const previous = videoIndex.get(video.id);
+    const cats = previous?.cats || new Set();
+    for (const slug of slugs) cats.add(slug);
+    videoIndex.set(video.id, { video: mergeWatchListing(previous?.video, video), cats });
+  };
+  // Pinned URLs must not depend on today's popularity results or on the
+  // provider answering at build time. Their known topics are linked only when
+  // the corresponding hub is actually being generated.
+  const availableSlugs = new Set(categories.map((cat) => cat.slug));
+  for (const video of PINNED_WATCH_LISTINGS) {
+    const slugs = filterSafeTopics(video.categories || [])
+      .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
+    registerVideo(video, slugs);
+  }
   // Every video linked by the baked homepage or performer profiles deserves a
   // real title-bearing watch document, even when the live provider is down.
-  for (const video of [...snapshotListings, ...snapshotProfiles.flatMap(p => p.listings || [])]) {
-    if (video?.title && /^[A-Za-z0-9]{11}$/.test(video.id)) {
-      videoIndex.set(video.id, {video, cats: new Set()});
-    }
-  }
+  for (const video of [...snapshotListings, ...snapshotProfiles.flatMap(p => p.listings || [])]) registerVideo(video);
   const byCategory = new Map(); // slug -> videos[] (page 1 + page 2, up to 48)
   const totals = new Map();     // slug -> provider total_count, for honest copy
   const extraPages = [];        // { slug, name, page } for /category/<slug>/page/<n>/
   const usingArchive = !providerAvailable && snapshotListings.length > 0;
   if (usingArchive) {
     console.warn(`SEO: provider unavailable; building from the ${snapshotListings.length}-listing snapshot instead of skipping.`);
-    for (const video of snapshotListings) {
-      videoIndex.set(video.id, { video, cats: new Set() });
-    }
+    for (const video of snapshotListings) registerVideo(video);
   }
   for (const cat of categories) {
     let videos = [];
@@ -287,10 +305,7 @@ async function main() {
     // Page 1 is fetched for every hub by the round loop below; nothing to do
     // here beyond registering the hub.
     byCategory.set(cat.slug, videos);
-    for (const v of videos) {
-      if (!videoIndex.has(v.id)) videoIndex.set(v.id, { video: v, cats: new Set() });
-      videoIndex.get(v.id).cats.add(cat.slug);
-    }
+    for (const v of videos) registerVideo(v, [cat.slug]);
   }
   // Rank before fetching: the request budget is spent in list order, so the
   // topics that earn the most pages must be at the front of the queue.
@@ -301,10 +316,7 @@ async function main() {
     await fetchHubRounds({ categories, byCategory, totals, log: console.log });
   }
   for (const [slug, videos] of byCategory) {
-    for (const v of videos) {
-      if (!videoIndex.has(v.id)) videoIndex.set(v.id, { video: v, cats: new Set() });
-      videoIndex.get(v.id).cats.add(slug);
-    }
+    for (const v of videos) registerVideo(v, [slug]);
   }
   console.log(`SEO: ${videoIndex.size} unique videos to prerender`);
 
@@ -315,7 +327,7 @@ async function main() {
     const title = `${v.title || "Untitled"} — AfterDark`;
     const kw = String(v.keywords || "").split(",").map((s) => s.trim()).filter(Boolean);
     const description = `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 190);
-    const uploadDate = String(v.added || "").slice(0, 10) || undefined;
+    const uploadDate = listingDate(v.added) || undefined;
     const catLinks = [...cats].map((s) => `<a class="pill" href="/category/${esc(s)}/">${esc(s)}</a>`).join(" ");
     // Breadcrumb: Home > first topic the listing appears under > the listing.
     // The lead topic is what the crawler saw first, so it is the honest crumb.
@@ -342,7 +354,7 @@ async function main() {
       image: v.default_thumb?.src,
       body: `<main class="wrap">
 <p><a href="/">← Back to discover</a></p>
-${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${esc(v.title || "Video player")}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="lazy"></iframe></div>` : ""}
+${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${esc(v.title || "Video player")}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="eager"></iframe></div>` : ""}
 <h1>${esc(v.title || "Untitled")}</h1>
 <div class="meta-row">
   <span>${compact(v.views)} views</span>
@@ -581,7 +593,7 @@ ${sections}
       freq: "monthly",
       // Last real change, not the build time: Google ignores lastmod when it
       // moves on every deploy.
-      lastmod: String(v.added || "").slice(0, 10) || today,
+      lastmod: listingDate(v.added) || today,
       image: v.default_thumb?.src,
     })),
   ];

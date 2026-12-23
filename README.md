@@ -104,6 +104,11 @@ Why this matters:
   sitemap alongside every `/category/<slug>/`, `/performers/<slug>/` and
   `/watch/<id>/` URL. Pass
   `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
+  Known watch URLs that must survive rotating provider results can be pinned in
+  `src/watch-index.js` with verified provider metadata; they are generated and
+  included in the sitemap even if that listing is absent from today's feeds.
+  The generic GitHub Pages 404 shell remains usable by the app but is `noindex`
+  and does not claim the homepage as its canonical.
 - **One canonical domain.** `afterdark.hyper.co.ke` lives in `src/content.js`
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.

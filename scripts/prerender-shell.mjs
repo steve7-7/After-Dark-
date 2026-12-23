@@ -517,6 +517,19 @@ async function writeLivePages(template, rootPattern) {
   }
 }
 
+// GitHub Pages serves this document with a real 404 status for unknown paths.
+// Keep the SPA shell for visitors, but never tell search engines that an
+// arbitrary missing URL is the homepage (or that it is indexable).
+function notFoundShell(html) {
+  const robots = /<meta\b[^>]*\bname=["']robots["'][^>]*>/i;
+  const tag = '<meta name="robots" content="noindex,follow">';
+  const fallback = html
+    .replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi, "")
+    .replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi, "")
+    .replace(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, "");
+  return robots.test(fallback) ? fallback.replace(robots, tag) : fallback.replace("</head>", `${tag}</head>`);
+}
+
 async function main() {
   const indexFile = path.join(DIST, "index.html");
   let html;
@@ -565,8 +578,9 @@ async function main() {
   await writeFile(indexFile, html);
 
   // 404 fallback: GitHub Pages serves 404.html for unknown paths. It must carry
-  // the same prerendered shell so SPA deep links still render something useful.
-  await writeFile(path.join(DIST, "404.html"), html);
+  // the same prerendered shell so SPA deep links still render something useful,
+  // but not the homepage's indexing signals.
+  await writeFile(path.join(DIST, "404.html"), notFoundShell(html));
 
   // Prerendered performer directory page: /performers is otherwise purely
   // client-rendered, so it needs its own static HTML to be indexable.

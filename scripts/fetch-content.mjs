@@ -45,10 +45,12 @@ const cleanListings = (payload) =>
       keywords: String(v.keywords || "").slice(0, 400),
       added: String(v.added || "").slice(0, 19),
       length_min: v.length_min || "",
+      length_sec: Number(v.length_sec) || 0,
       views: Number(v.views) || 0,
       rate: v.rate || "",
       thumb: v.default_thumb?.src || "",
       url: v.url || "",
+      embed: v.embed || "",
     }));
 
 // The performer directory has no image field, so capture a representative
@@ -147,11 +149,15 @@ async function fetchPerformerProfiles(performers) {
           .map((v) => ({
             id: v.id,
             title: String(v.title || "").slice(0, 160),
+            keywords: String(v.keywords || "").slice(0, 400),
             views: Number(v.views) || 0,
             rate: v.rate || "",
             length_min: v.length_min || "",
+            length_sec: Number(v.length_sec) || 0,
             added: String(v.added || "").slice(0, 19),
             thumb: v.default_thumb?.src || "",
+            url: v.url || "",
+            embed: v.embed || "",
           })),
         topics: [...topics.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 8),
         generatedAt: Date.now(),
