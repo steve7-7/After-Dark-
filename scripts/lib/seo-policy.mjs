@@ -1,0 +1,168 @@
+// Shared SEO policy helpers for the build-time generators (generate-seo.mjs and
+// prerender-shell.mjs). Keep these rules in one place so sitemap.xml, static
+// pages and the homepage enforce the same standards everywhere.
+
+export const ADULT_RATING_TAG = '<meta name="rating" content="adult">';
+
+const escapeXml = (value = "") =>
+  String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+
+const escapeAttr = (value = "") =>
+  String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;");
+
+const attrPattern = (attr, value) =>
+  new RegExp(`\\b${attr}\\s*=\\s*["']${String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`, "i");
+
+/** True when `<meta name="rating" content="adult">` (in any quote/attr order) is present. */
+export function hasAdultRating(html = "") {
+  const metas = String(html).match(/<meta\b[^>]*>/gi) || [];
+  const nameRe = attrPattern("name", "rating");
+  const contentRe = attrPattern("content", "adult");
+  return metas.some((meta) => nameRe.test(meta) && contentRe.test(meta));
+}
+
+/** Ensure `<meta name="rating" content="adult">` is in `<head>` without duplicating it. */
+export function ensureAdultRating(html = "") {
+  if (hasAdultRating(html)) return { html, added: false };
+  const tag = ADULT_RATING_TAG;
+  if (/<head[^>]*>/i.test(html)) {
+    return { html: html.replace(/<head[^>]*>/i, (open) => `${open}\n${tag}`), added: true };
+  }
+  return { html: `${tag}\n${html}`, added: true };
+}
+
+// Unfinished legal/contact templates contain explicit placeholder prompts that
+// must never be advertised to search engines as finished policy pages.
+const PLACEHOLDER_PATTERNS = [
+  /\[Insert\b/i,
+  /\bstarter template\b/i,
+  /This template describes possible data practices/i,
+  /These draft terms must be adapted/i,
+  /Replace the placeholder contact details/i,
+];
+
+/** True when a static HTML document still contains unfinished template placeholders. */
+export function hasTemplatePlaceholders(html = "") {
+  const text = String(html);
+  return PLACEHOLDER_PATTERNS.some((re) => re.test(text));
+}
+
+/** Read the robots directive from an HTML document's `<head>`, or null if absent. */
+export function getRobotsDirective(html = "") {
+  const head = String(html).includes("</head>")
+    ? String(html).slice(0, String(html).indexOf("</head>"))
+    : String(html);
+  const match = head.match(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i);
+  if (!match) return null;
+  const content = match[0].match(/\bcontent\s*=\s*["']([^"']*)["']/i);
+  return content ? content[1].trim().toLowerCase() : null;
+}
+
+/** Replace or insert `<meta name="robots" content="...">` in `<head>`. */
+export function setRobotsMeta(html = "", content = "index,follow") {
+  const tag = `<meta name="robots" content="${escapeAttr(content)}">`;
+  const robots = /<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i;
+  if (robots.test(html)) {
+    return html.replace(robots, tag);
+  }
+  if (/<\/head>/i.test(html)) {
+    return html.replace(/<\/head>/i, `${tag}\n</head>`);
+  }
+  return `${tag}\n${html}`;
+}
+
+/**
+ * True only when a static HTML page has no unfilled template placeholders and
+ * is not explicitly marked `noindex`.
+ */
+export function isIndexableStaticPage(html = "") {
+  if (hasTemplatePlaceholders(html)) return false;
+  const robots = getRobotsDirective(html);
+  if (robots && /\bnoindex\b/.test(robots)) return false;
+  return true;
+}
+
+const VALID_LASTMOD = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
+const HAS_TIMEZONE = /(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** Validate a W3C Datetime `<lastmod>` value; returns "" if missing or malformed. */
+export function normaliseLastmod(value) {
+  const s = String(value || "").trim();
+  if (!VALID_LASTMOD.test(s)) return "";
+  const datePart = s.slice(0, 10);
+  const parsed = new Date(`${datePart}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart) return "";
+  // Keep date-only YYYY-MM-DD unless an explicit timezone offset is present.
+  if (s.length === 10 || !HAS_TIMEZONE.test(s)) return datePart;
+  return s.replace(" ", "T");
+}
+
+/**
+ * Build a modern Sitemaps 0.9 XML document:
+ *  - only canonical `<loc>` URLs (deduplicated)
+ *  - `<lastmod>` only when a verified W3C Datetime value is provided (never fake build dates)
+ *  - no `<changefreq>`, no `<priority>`, no cross-domain `<image:image>`
+ */
+export function buildSitemapXml(entries = [], { rootLoc = "" } = {}) {
+  const seen = new Set();
+  const normalisedRoot = String(rootLoc || "").trim();
+  const lines = [];
+  for (const entry of entries) {
+    const loc = String(entry?.loc || entry || "").trim();
+    if (!loc || seen.has(loc)) continue;
+    seen.add(loc);
+    const lastmod = normalisedRoot && loc === normalisedRoot ? "" : normaliseLastmod(entry?.lastmod);
+    lines.push(`  <url><loc>${escapeXml(loc)}</loc>${lastmod ? `<lastmod>${escapeXml(lastmod)}</lastmod>` : ""}</url>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join("\n")}\n</urlset>\n`;
+}
+
+/**
+ * Append canonical URLs to an existing sitemap.xml string, avoiding duplicates
+ * and never injecting ignored tags (`changefreq`, `priority`) or fake `lastmod`.
+ */
+export function appendSitemapUrls(xml = "", additions = []) {
+  const base = String(xml || "");
+  const existing = new Set(
+    [...base.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1].trim()),
+  );
+  const fresh = [];
+  for (const item of additions) {
+    const loc = String(item?.loc || item?.url || item || "").trim();
+    if (!loc || existing.has(loc)) continue;
+    existing.add(loc);
+    const lastmod = normaliseLastmod(item?.lastmod);
+    fresh.push(`  <url><loc>${escapeXml(loc)}</loc>${lastmod ? `<lastmod>${escapeXml(lastmod)}</lastmod>` : ""}</url>`);
+  }
+  if (!fresh.length) return base;
+  if (base.includes("</urlset>")) {
+    return base.replace(/<\/urlset>\s*$/, `${fresh.join("\n")}\n</urlset>\n`);
+  }
+  return buildSitemapXml([
+    ...[...existing].map((loc) => ({ loc })),
+  ]);
+}
+
+/** Remove specific `<url><loc>...</loc>...</url>` entries from an existing sitemap.xml string. */
+export function removeSitemapUrls(xml = "", locsToRemove = []) {
+  const removeSet = new Set(locsToRemove.map((loc) => String(loc).trim()).filter(Boolean));
+  if (!removeSet.size || !xml) return xml;
+  return String(xml).replace(/[ \t]*<url>\s*<loc>([^<]+)<\/loc>[\s\S]*?<\/url>\r?\n?/g, (match, loc) => {
+    const decoded = String(loc)
+      .replace(/&amp;/g, "&")
+      .replace(/&apos;|&#39;/g, "'")
+      .replace(/&quot;/g, '"')
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .trim();
+    return removeSet.has(decoded) || removeSet.has(String(loc).trim()) ? "" : match;
+  });
+}

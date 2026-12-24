@@ -6,16 +6,20 @@
 // Plus a fresh sitemap.xml (home + static + categories + watch pages) and robots.txt.
 // Usage: node scripts/generate-seo.mjs   (runs after `vite build`)
 
-import { mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
-  isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotProfiles,
-  rankTopicsForDepth, hubDepthTier,
+  isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotPerformers, snapshotProfiles,
+  rankTopicsForDepth, hubDepthTier, relatedTopicsFor,
 } from "../src/content.js";
+import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
 import { PINNED_WATCH_LISTINGS, mergeWatchListing } from "../src/watch-index.js";
+import {
+  buildSitemapXml, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, setRobotsMeta,
+} from "./lib/seo-policy.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // DIST and API are overridable so the generator can be exercised against a
@@ -135,8 +139,9 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   };
 
   // Phase 1 — every topic gets its first page before any topic gets a second.
-  // A budget cut in this phase leaves some hubs empty. They remain indexable
-  // with an honest empty state rather than inventing listings.
+  // A budget cut in this phase leaves some hubs empty; those pages stay
+  // reachable with noindex,follow and stay out of sitemap.xml rather than
+  // inventing listings.
   for (const cat of categories) {
     if (spent >= HUB_MAX_REQUESTS) {
       stopped = `request budget of ${HUB_MAX_REQUESTS} reached in the first round`;
@@ -195,15 +200,15 @@ async function mapConcurrent(items, limit, fn) {
 }
 
 /**
- * A build with no listings and no provider writes 108 honestly labelled empty
- * hubs; they remain indexable but have no catalogue results. Say so once here
+ * A build with no listings and no provider writes 108 empty hubs marked
+ * noindex,follow and omitted from sitemap.xml. Say so once here
  * instead of leaving it to be discovered in Search Console later.
  * `AFTERDARK_REQUIRE_SNAPSHOT=1` turns it into a failure for CI that must not
  * ship an empty site.
  */
 function warnIfThinBuild(listings) {
   if (listings.length) return;
-  const message = "SEO: no listings in the snapshot — topic hubs will be empty but remain indexable. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
+  const message = "SEO: no listings in the snapshot — empty topic hubs will be marked noindex,follow and omitted from sitemap.xml. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
   if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
     console.error(`${message} AFTERDARK_REQUIRE_SNAPSHOT=1, so this build fails.`);
     process.exitCode = 1;
@@ -246,8 +251,6 @@ async function main() {
   categories = categories.filter((c) => (seenSlugs.has(c.slug) ? false : seenSlugs.add(c.slug)));
   console.log(`SEO: ${categories.length} safe categories after topic moderation`);
 
-  // Build date, used by the hub copy and the sitemap lastmod fallback.
-  const today = new Date().toISOString().slice(0, 10);
   const catDir = path.join(DIST, "category");
   const watchDir = path.join(DIST, "watch");
   await rm(catDir, { recursive: true, force: true });
@@ -270,7 +273,10 @@ async function main() {
   // Pinned URLs must not depend on today's popularity results or on the
   // provider answering at build time. Their known topics are linked only when
   // the corresponding hub is actually being generated.
-  const availableSlugs = new Set(categories.map((cat) => cat.slug));
+  const availableSlugs = new Set([
+    ...categories.map((cat) => cat.slug),
+    ...COLLECTIONS.map((col) => col.slug),
+  ]);
   for (const video of PINNED_WATCH_LISTINGS) {
     const slugs = filterSafeTopics(video.categories || [])
       .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
@@ -313,11 +319,46 @@ async function main() {
   categories = rankTopicsForDepth(categories, snapshotListings);
   categories.sort((a, b) => (a.rank || 0) - (b.rank || 0));
   console.log(`SEO: depth plan — ${categories.slice(0, 3).map((c) => `${c.name} (${c.depthPages}p)`).join(", ")}, ${categories.filter((c) => c.depthPages === 1).length} single-page topics`);
+  let hubBudget = { spent: 0, stopped: "" };
   if (providerAvailable) {
-    await fetchHubRounds({ categories, byCategory, totals, log: console.log });
+    hubBudget = await fetchHubRounds({ categories, byCategory, totals, log: console.log });
   }
   for (const [slug, videos] of byCategory) {
     for (const v of videos) registerVideo(v, [slug]);
+  }
+
+  // Editorial topic collections — fetched only from remaining request budget so
+  // they never starve plain category hubs, and backed by the build-time snapshot
+  // when the provider is unreachable.
+  const byCollection = new Map();
+  for (const col of COLLECTIONS) {
+    if (!providerAvailable) {
+      const matched = snapshotListings.filter((v) => {
+        const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
+        return col.keywords.some((kw) => haystack.includes(kw));
+      });
+      byCollection.set(col.slug, mergeCollectionResults([matched]).slice(0, 24));
+      continue;
+    }
+    const lists = [];
+    let colTotal = 0;
+    for (const kw of col.keywords) {
+      if (hubBudget.spent >= HUB_MAX_REQUESTS) break;
+      hubBudget.spent += 1;
+      try {
+        const d = await api("/video/search/", {
+          query: kw, page: "1", per_page: "24", order: "most-popular", thumbsize: "big", thumbs: "default",
+        });
+        if (Number(d.total_count) > colTotal) colTotal = Number(d.total_count);
+        const rows = (d.videos || []).filter((v) => v && v.id && /^[A-Za-z0-9]{11}$/.test(v.id));
+        lists.push(rows);
+      } catch (err) {
+        console.warn(`SEO: collection fetch failed for ${col.slug} (${kw}): ${err.message}`);
+      }
+    }
+    const merged = mergeCollectionResults(lists).slice(0, 24);
+    byCollection.set(col.slug, merged);
+    if (colTotal) totals.set(col.slug, colTotal);
   }
   console.log(`SEO: ${videoIndex.size} unique videos to prerender`);
 
@@ -379,12 +420,36 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
   });
   console.log(`SEO: wrote ${watchWritten} /watch/<id>/ pages`);
 
-  // 3) prerender /category/<slug>/ pages (linking to /watch/<id>/), and one
-  //    extra page per hub that has more listings than fit on the first one.
+  // 3) prerender /category/<slug>/ pages (linking to /watch/<id>/ and related
+  //    topic hubs), plus editorial topic collections and hub continuation pages.
   //    Each page is a real, self-canonical document with its own title,
   //    description and ItemList — not a JS-driven "page 2" that Google sees as
   //    a duplicate of page 1.
-  const generated = [];
+  const generated = categories.map((cat) => ({ slug: cat.slug, name: cat.name }));
+  const populatedHubSlugs = new Set(
+    generated.filter((g) => (byCategory.get(g.slug) || []).length > 0).map((g) => g.slug),
+  );
+  const collectionsWithContent = COLLECTIONS.filter((c) => (byCollection.get(c.slug) || []).length > 0);
+
+  const buildRelatedTopicsNav = (currentSlug) => {
+    const related = relatedTopicsFor(currentSlug, generated, populatedHubSlugs, 8);
+    const relatedLinks = related
+      .map((t) => `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`)
+      .join(" ");
+    const collectionLinks = collectionsWithContent
+      .filter((c) => c.slug !== currentSlug)
+      .map((c) => `<a href="/category/${esc(c.slug)}/">${esc(c.name)}</a>`)
+      .join(" ");
+    const collectionBlock = collectionLinks
+      ? `<p class="sub" style="margin:8px 0 6px"><strong>Curated collections:</strong> ${collectionLinks}</p>`
+      : "";
+    return `<nav class="related-topics" aria-label="Related topics">
+<h2 style="font-size:15px;margin:22px 0 8px">Related topics</h2>
+<div class="cat-index" style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px">${relatedLinks}<a href="/category/">All topics A–Z</a><a href="/browse/">Browse catalogue</a><a href="/performers/">Pornstars</a></div>
+${collectionBlock}
+</nav>`;
+  };
+
   for (const cat of categories) {
     const all = byCategory.get(cat.slug) || [];
     const total = totals.get(cat.slug) || all.length;
@@ -431,10 +496,12 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
               ? `<span aria-current="page">${n}</span>`
               : `<a href="${esc(hubCanonical(n).replace(BASE, ""))}">${n}</a>`)).join(" ")}</nav>`
         : "";
+      const hubPopulated = all.length > 0;
       const html = shell({
         title, description, canonical,
-        // Empty hubs are real documents with honest copy and remain indexable.
-        robots: "index,follow",
+        // Empty hubs remain reachable so internal links never 404, but carry
+        // noindex,follow and stay out of sitemap.xml until they hold listings.
+        robots: hubPopulated ? "index,follow" : "noindex,follow",
         body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings${pageNo > 1 ? ` <small>page ${pageNo}</small>` : ""}</h1>
@@ -448,7 +515,6 @@ ${(() => {
     totalViews: videos.reduce((sum, v) => sum + (Number(v.views) || 0), 0),
     longest,
     leadTitle: lead?.title,
-    builtISO: today,
   });
   // Page 1 carries the hub prose; later pages add their own line so they are
   // not near-duplicates of page 1 with a different grid.
@@ -464,6 +530,7 @@ ${(() => {
 <div class="notice">18+ adults only. Third-party metadata and thumbnails; listings may be mismatched, mislabeled or low quality. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
 ${pager}
+${buildRelatedTopicsNav(cat.slug)}
 <script type="application/ld+json">${ld(itemList)}</script>
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
@@ -472,7 +539,6 @@ ${pager}
       await mkdir(dir, { recursive: true });
       await writeFile(path.join(dir, "index.html"), html);
       if (pageNo === 1) {
-        generated.push({ slug: cat.slug, name: cat.name });
         firstPageVideos = videos;
       } else {
         extraPages.push({ slug: cat.slug, name: cat.name, page: pageNo });
@@ -481,8 +547,63 @@ ${pager}
     byCategory.set(cat.slug, firstPageVideos);
   }
 
-  // 4) /category/ index hub — a real directory: a jump bar, letter sections,
-  //    counts, and a short description per topic so the page is more than links.
+  // 3b) editorial topic collections (/category/<collection-slug>/).
+  //     Each collection unions a bounded set of safe keywords with an authored
+  //     blurb and transparent "Built from" attribution. Like plain hubs,
+  //     populated collections are index,follow and enter sitemap.xml; empty
+  //     collections stay reachable with noindex,follow and stay out of sitemap.
+  let collectionsWritten = 0;
+  for (const col of COLLECTIONS) {
+    const videos = byCollection.get(col.slug) || [];
+    const colPopulated = videos.length > 0;
+    const total = totals.get(col.slug) || videos.length;
+    const canonical = `${BASE}/category/${col.slug}/`;
+    const title = `${col.name} Videos — Curated Collection — AfterDark`;
+    const description = `${col.blurb} Built from ${col.keywords.join(", ")}. Adults only, 18+.`.slice(0, 190);
+    const builtFrom = col.keywords.map((k) => `<code>${esc(k)}</code>`).join(" · ");
+    const itemList = {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      name: `${col.name} — curated collection`,
+      url: canonical,
+      numberOfItems: videos.length,
+      itemListElement: videos.map((v, i) => ({
+        "@type": "ListItem", position: i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+      })),
+    };
+    const breadcrumbLd = {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        { "@type": "ListItem", position: 1, name: "Home", item: `${BASE}/` },
+        { "@type": "ListItem", position: 2, name: "All topics", item: `${BASE}/category/` },
+        { "@type": "ListItem", position: 3, name: col.name, item: canonical },
+      ],
+    };
+    const html = shell({
+      title, description, canonical,
+      robots: colPopulated ? "index,follow" : "noindex,follow",
+      body: `<main class="wrap">
+<span class="eyebrow">Curated collection</span>
+<h1>${esc(col.name)}</h1>
+<p class="sub">${esc(col.blurb)}</p>
+<p class="sub"><strong>Built from:</strong> ${builtFrom}${colPopulated ? ` · ${videos.length} listing${videos.length === 1 ? "" : "s"} at build time${total > videos.length ? ` (from ${compact(total)} provider matches)` : ""}` : ""}</p>
+<div class="notice">18+ adults only. Curated keyword union drawn from third-party catalogue metadata. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
+<div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings matched this collection when the page was last built. The collection refreshes automatically when the catalogue updates.</p>"}</div>
+${buildRelatedTopicsNav(col.slug)}
+<script type="application/ld+json">${ld(itemList)}</script>
+<script type="application/ld+json">${ld(breadcrumbLd)}</script>
+</main>`,
+    });
+    const dir = path.join(catDir, col.slug);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, "index.html"), html);
+    collectionsWritten += 1;
+  }
+
+  // 4) /category/ index hub — a real directory: featured populated hubs (so
+  //    link equity flows straight into indexable pages), curated collections,
+  //    a jump bar, letter sections, and counts.
   const groups = groupTopicsByLetter(generated);
   const totalTopics = generated.length;
   const counts = new Map(generated.map((g) => [g.slug, (byCategory.get(g.slug) || []).length]));
@@ -507,6 +628,32 @@ ${pager}
     "These are keyword matches, not a verified category taxonomy: a listing can appear under several topics, and a topic can be thin on a given day. Pages exclude keywords that would suggest minors, and every listing must involve consenting adults. If something is mislabelled, use the report page.",
   ];
 
+  // Every generated hub has a real HTML document so internal links never break,
+  // while empty hubs carry noindex,follow and stay out of sitemap.xml until
+  // they hold real listings.
+  const hubsWithContent = generated.filter((g) => (byCategory.get(g.slug) || []).length > 0);
+  const indexableHubs = [...hubsWithContent, ...collectionsWithContent];
+  const featuredBlock = hubsWithContent.length
+    ? `<section aria-labelledby="featured-hubs-heading" style="margin:22px 0">
+  <h2 id="featured-hubs-heading" style="font-size:17px;margin:0 0 10px">Featured topic hubs</h2>
+  <ul class="topic-list">
+    ${hubsWithContent.map((g) => {
+      const count = counts.get(g.slug) || 0;
+      return `<li><a href="/category/${esc(g.slug)}/"><strong>${esc(g.name)}</strong><small>${count} listing${count === 1 ? "" : "s"} at build time</small></a></li>`;
+    }).join("\n    ")}
+  </ul>
+</section>`
+    : "";
+  const collectionsBlock = `<section aria-labelledby="curated-collections-heading" style="margin:22px 0">
+  <h2 id="curated-collections-heading" style="font-size:17px;margin:0 0 8px">Curated collections</h2>
+  <p class="sub">Editorial shelves that combine related catalogue keywords into one deduplicated view.</p>
+  <ul class="topic-list">
+    ${COLLECTIONS.map((c) => {
+      const count = (byCollection.get(c.slug) || []).length;
+      return `<li><a href="/category/${esc(c.slug)}/"><strong>${esc(c.name)}</strong><small>${count ? `${count} listing${count === 1 ? "" : "s"} · ` : ""}${esc(c.keywords.slice(0, 4).join(", "))}</small></a></li>`;
+    }).join("\n    ")}
+  </ul>
+</section>`;
   const indexHtml = shell({
     title: `All Topics — ${totalTopics} Categories A–Z — AfterDark`,
     description: `Browse all ${totalTopics} AfterDark topic hubs A–Z, from Amateur to Yoga. Each hub lists the provider's most-watched listings for that keyword. Adults only, 18+.`,
@@ -515,8 +662,18 @@ ${pager}
 <span class="eyebrow">Index</span>
 <h1>All topics</h1>
 <p class="sub"><strong>${totalTopics} topic hubs</strong>, A–Z. Each one is a saved keyword search over the catalogue, rebuilt with every deployment.</p>
+<nav class="cat-index" aria-label="Explore AfterDark" style="display:flex;flex-wrap:wrap;gap:8px;margin:14px 0">
+  <a href="/browse/">Full catalogue</a>
+  <a href="/performers/">Pornstars</a>
+  <a href="/videos/latest/">Newest videos</a>
+  <a href="/videos/most-popular/">Most popular</a>
+  <a href="/live/">Live Cams</a>
+  <a href="/about.html">About &amp; linking</a>
+</nav>
+${featuredBlock}
+${collectionsBlock}
 <nav class="jump-bar" aria-label="Jump to letter">${jumpBar}</nav>
-<div class="notice">18+ adults only. Topics are keyword matches supplied by a third-party provider, not a curated or verified category feed. <a href="/report.html">Report content</a> · <a href="/">Search the full catalogue →</a></div>
+<div class="notice">18+ adults only. Topics are keyword matches supplied by a third-party provider, not a verified category feed. <a href="/report.html">Report content</a> · <a href="/">Search the full catalogue →</a></div>
 ${hubCopy.map((p) => `<p class="sub">${esc(p)}</p>`).join("\n")}
 ${sections}
 <p class="sub" style="margin-top:26px">Not seeing what you want? <a href="/">Search the catalogue</a> instead — the search covers every listing the provider returns, not just these hubs.</p>
@@ -526,7 +683,7 @@ ${sections}
   name: "All topics on AfterDark",
   description: `Index of ${totalTopics} topic hubs.`,
   url: `${BASE}/category/`,
-    hasPart: generated.map((g) => ({
+    hasPart: indexableHubs.map((g) => ({
       "@type": "CollectionPage",
       name: `${g.name} listings`,
       url: `${BASE}/category/${g.slug}/`,
@@ -544,71 +701,70 @@ ${sections}
   });
   await writeFile(path.join(catDir, "index.html"), indexHtml);
 
-  // 5) sitemap.xml — static + categories + watch pages.
-  //
-  // Google's rules applied here:
-  //  * only canonical, 200-status URLs (generated empty hubs are real pages);
-  //  * lastmod reflects real content change, not "now" on every deploy;
-  //  * image entries for pages whose thumbnails are worth indexing;
-  //  * changefreq/priority are ignored by Google, so they are kept minimal.
-  const staticPages = [
+  // 5) sitemap.xml — clean Sitemaps 0.9 XML aligned with modern Google rules:
+  //  * only canonical, indexable, populated 200-status URLs (no empty hubs, no unfinished templates);
+  //  * <lastmod> only when we have a verified content date (e.g. listing publish date on /watch/<id>/),
+  //    never stamped to "today" on every nightly build;
+  //  * no <changefreq>, no <priority>, and no cross-domain <image:image> entries.
+  const staticPageCandidates = [
     "/", "/category/", "/performers", "/browse",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
-  // Every generated hub has a real document and is advertised, even when the
-  // provider returned no listings for this build. Keep the populated count for
-  // reporting without using it as an indexing gate.
-  const hubsWithContent = generated.filter((g) => (byCategory.get(g.slug) || []).length > 0);
+  const staticPages = [];
+  for (const pagePath of staticPageCandidates) {
+    if (pagePath === "/performers") {
+      if (snapshotPerformers.length > 0) staticPages.push(pagePath);
+      continue;
+    }
+    if (!pagePath.endsWith(".html")) {
+      staticPages.push(pagePath);
+      continue;
+    }
+    const fileName = pagePath.slice(1);
+    const distPath = path.join(DIST, fileName);
+    const publicPath = path.join(ROOT, "public", fileName);
+    let distHtml = null;
+    let sourceHtml = null;
+    try { distHtml = await readFile(distPath, "utf8"); } catch { /* may not exist in isolated tests */ }
+    try { sourceHtml = await readFile(publicPath, "utf8"); } catch { /* optional */ }
+    const activeHtml = distHtml ?? sourceHtml;
+    if (!activeHtml) continue;
+
+    if (distHtml !== null) {
+      let updated = ensureAdultRating(distHtml).html;
+      if (hasTemplatePlaceholders(updated)) {
+        updated = setRobotsMeta(updated, "noindex,follow");
+      }
+      if (updated !== distHtml) await writeFile(distPath, updated);
+    }
+
+    if (isIndexableStaticPage(activeHtml)) {
+      staticPages.push(pagePath);
+    } else {
+      console.log(`SEO: excluding ${pagePath} from sitemap.xml (unfinished template placeholders or noindex)`);
+    }
+  }
+
   const urls = [
-    ...staticPages.map((p) => ({
-      loc: `${BASE}${p}`,
-      priority: p === "/" ? "1.0" : p === "/browse" ? "0.9" : p === "/category/" || p === "/performers" ? "0.8" : "0.5",
-      freq: p === "/performers" || p === "/browse" ? "weekly" : "monthly",
-    })),
-    ...generated.map((g) => ({
-      loc: `${BASE}/category/${g.slug}/`,
-      priority: "0.7",
-      freq: "weekly",
-      image: (byCategory.get(g.slug) || [])[0]?.default_thumb?.src,
-    })),
+    ...staticPages.map((p) => ({ loc: `${BASE}${p}` })),
+    ...hubsWithContent.map((g) => ({ loc: `${BASE}/category/${g.slug}/` })),
+    // Curated collections — listed only when they actually hold listings (same
+    // thin-page sitemap rule as plain hubs).
+    ...collectionsWithContent.map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
     // Performer profiles baked into this build. The live app serves any profile,
     // but only these have a static document with real content, so only these are
     // advertised here (a sitemap must not list JS-only shells).
-    ...snapshotProfiles.map((p) => ({
-      loc: `${BASE}/performers/${p.slug}/`,
-      priority: "0.6",
-      freq: "weekly",
-      image: p.listings[0]?.default_thumb?.src,
-    })),
-    // Continuation pages. Only listed when they hold real listings, and they
-    // reuse the hub's lastmod because they are rebuilt from the same fetch.
-    ...extraPages.map((p) => ({
-      loc: `${BASE}/category/${p.slug}/page/${p.page}/`,
-      priority: "0.5",
-      freq: "weekly",
-      image: (byCategory.get(p.slug) || [])[0]?.default_thumb?.src,
-    })),
+    ...snapshotProfiles.map((p) => ({ loc: `${BASE}/performers/${p.slug}/` })),
+    // Continuation pages. Only listed when they hold real listings.
+    ...extraPages.map((p) => ({ loc: `${BASE}/category/${p.slug}/page/${p.page}/` })),
     ...[...videoIndex.values()].map(({ video: v }) => ({
       loc: watchUrl(v.id),
-      priority: "0.6",
-      freq: "monthly",
-      // Last real change, not the build time: Google ignores lastmod when it
-      // moves on every deploy.
-      lastmod: listingDate(v.added) || today,
-      image: v.default_thumb?.src,
+      // Emit lastmod only when the provider supplies a valid calendar publish date;
+      // otherwise omit rather than faking today's build date.
+      lastmod: listingDate(v.added),
     })),
   ];
-  const img = (src) => (src ? `<image:image><image:loc>${esc(src)}</image:loc></image:image>` : "");
-  const sitemap = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
-${urls
-    .map((u) => `  <url><loc>${esc(u.loc)}</loc><lastmod>${u.lastmod || today}</lastmod><changefreq>${u.freq}</changefreq><priority>${u.priority}</priority>${
-      u.image ? img(u.image) : ""
-    }</url>`)
-    .join("\n")}
-</urlset>
-`;
+  const sitemap = buildSitemapXml(urls, { rootLoc: `${BASE}/` });
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
 
   // 6) feed.xml — the newest listings as an RSS digest. Built from the same
@@ -680,10 +836,13 @@ Sitemap: ${BASE}/sitemap.xml
 
 ## Topic hubs
 ${generated.map((g) => `- [${g.name}](${BASE}/category/${g.slug}/)`).join("\n")}
+
+## Curated collections
+${COLLECTIONS.map((c) => `- [${c.name}](${BASE}/category/${c.slug}/): ${c.blurb}`).join("\n")}
 `;
   await writeFile(path.join(DIST, "llms.txt"), llmsTxt);
 
-  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs), feed.xml (${feedItems.length} items), llms.txt and robots.txt written to dist/`);
+  console.log(`SEO: done — ${generated.length} category hubs (${hubsWithContent.length} with listings), ${collectionsWritten} curated collections (${collectionsWithContent.length} with listings), ${extraPages.length} hub continuation pages, ${watchWritten} watch pages, sitemap.xml (${urls.length} URLs), feed.xml (${feedItems.length} items), llms.txt and robots.txt written to dist/`);
 }
 
 main().catch((err) => {

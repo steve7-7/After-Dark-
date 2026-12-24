@@ -233,9 +233,10 @@ export default function LiveCams({ username, via, ageOk, enabled, check = false 
     // When arriving via a built /live/ document the initial head belongs to
     // Live Cams, not Discover. Restore Discover's metadata when leaving it.
     const direct = canonical && LIVE_PATH.test(new URL(canonical.href, document.baseURI).pathname);
-    const homeTitle = `${SITE.name} — Video Discovery`;
+    const homeTitle = SITE.homeTitle;
     const title = `${page.title} — ${SITE.name}`;
     const url = SITE.baseUrl + page.path;
+    const robotsContent = username !== null || page === LIVE_ROOM ? "noindex,follow" : "index,follow,max-image-preview:large";
     const changes = [];
     function update(node, key, value, home) {
       if (!node) return;
@@ -245,7 +246,7 @@ export default function LiveCams({ username, via, ageOk, enabled, check = false 
     }
     update(document, "title", title, homeTitle);
     update(canonical, "href", url, `${SITE.baseUrl}/`);
-    update(document.head.querySelector('meta[name="robots"]'), "content", "index,follow,max-image-preview:large", "index,follow,max-image-preview:large");
+    update(document.head.querySelector('meta[name="robots"]'), "content", robotsContent, "index,follow,max-image-preview:large");
     update(document.head.querySelector('meta[name="description"]'), "content", page.description, SITE.description);
     update(document.head.querySelector('meta[property="og:title"]'), "content", title, homeTitle);
     update(document.head.querySelector('meta[property="og:url"]'), "content", url, `${SITE.baseUrl}/`);

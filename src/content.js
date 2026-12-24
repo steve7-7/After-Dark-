@@ -6,6 +6,8 @@ import snapshot from "./snapshot.js";
 export const SITE = {
   name: "AfterDark",
   tagline: "Video discovery",
+  homeTitle: "Adult Video Discovery — Browse by Topic & Sort | AfterDark",
+  homeH1: "Adult Video Discovery — Browse by Topic",
   baseUrl: "https://afterdark.hyper.co.ke",
   domain: "afterdark.hyper.co.ke",
   description: "AfterDark is an adults-only video discovery interface: a searchable catalogue of third-party listings with categories, filters and saved links.",
@@ -187,6 +189,59 @@ export const snapshotCategories = (SNAPSHOT.categories || [])
   .filter((c) => c && c.slug && c.name)
   .map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: Number(c.count) || 0 }));
 
+// Build-time homepage data embedded in dist/index.html by scripts/prerender-shell.mjs.
+// React reads it on mount so prerendered listings and topics survive JS hydration
+// even before the visitor accepts the age gate (fixing the "0 listings" wipeout).
+export function readPrerenderHomeData(root = typeof document !== "undefined" ? document : null) {
+  const empty = { listings: [], topics: [] };
+  try {
+    const node = root?.getElementById?.("prerender-home-data");
+    if (!node?.textContent) return empty;
+    const parsed = JSON.parse(node.textContent);
+    if (!parsed || typeof parsed !== "object") return empty;
+    const listings = Array.isArray(parsed.listings) ? parsed.listings : [];
+    const topics = Array.isArray(parsed.topics) ? parsed.topics : [];
+    return { listings, topics };
+  } catch {
+    return empty;
+  }
+}
+
+function normaliseHomeListing(v) {
+  if (!v || typeof v.id !== "string" || !/^[A-Za-z0-9]{11}$/.test(v.id)) return null;
+  return {
+    id: v.id,
+    title: v.title || "Untitled listing",
+    keywords: v.keywords || "",
+    added: v.added || "",
+    length_min: v.length_min || "",
+    length_sec: Number(v.length_sec) || 0,
+    views: Number(v.views) || 0,
+    rate: v.rate || "",
+    url: v.url || "",
+    embed: v.embed || "",
+    default_thumb: v.default_thumb?.src
+      ? { src: v.default_thumb.src }
+      : v.thumb
+        ? { src: v.thumb }
+        : undefined,
+  };
+}
+
+export function initialHomeListings(prerenderData = readPrerenderHomeData()) {
+  if (snapshotListings.length > 0) return snapshotListings;
+  const baked = Array.isArray(prerenderData?.listings) ? prerenderData.listings : [];
+  return baked.map(normaliseHomeListing).filter(Boolean);
+}
+
+export function initialHomeTopics(prerenderData = readPrerenderHomeData()) {
+  if (snapshotCategories.length > 0) return snapshotCategories;
+  const baked = Array.isArray(prerenderData?.topics) ? prerenderData.topics : [];
+  return baked
+    .filter((t) => t && t.slug && t.name)
+    .map((t) => ({ id: t.id || t.slug, name: t.name, slug: t.slug, count: Number(t.count) || 0 }));
+}
+
 // The /pornstars/ endpoint returns id, name, url, gender, videos and photos —
 // no image field of any kind. Performer pictures are therefore derived at
 // runtime from video thumbnails tagged with the performer (see
@@ -288,4 +343,103 @@ export function topicCopy(hub = {}) {
       : `Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`,
     tips: `Popularity is measured at build time, so the order rotates as new ${topic} listings are added upstream. Want something narrower? Search for a phrase on the home page, or step back to the <a href="/category/">full topic index</a>.`,
   };
+}
+
+// Clean general-audience default fallbacks when no populated hubs exist yet,
+// so internal links never leak onto explicit/low-signal alphabetical entries.
+const CLEAN_DEFAULT_RELATED = [
+  "amateur", "milf", "asian", "latina", "lesbian", "blonde", "brunette", "hd",
+  "mature", "homemade", "couple", "solo", "japanese", "ebony", "bbw", "retro",
+];
+
+// Semantic neighbour map for internal linking between topic hubs. When populated
+// hubs exist, internal links prefer populated targets first so external backlink
+// equity flows directly into indexable pages instead of leaking onto empty hubs.
+const TOPIC_AFFINITIES = {
+  amateur: ["homemade", "wife", "milf", "latina", "blonde", "brunette", "asian", "mature"],
+  homemade: ["amateur", "wife", "milf", "latina", "couple", "brunette", "mature", "asian"],
+  wife: ["amateur", "homemade", "milf", "mature", "couple", "brunette", "latina", "bbw"],
+  milf: ["mature", "wife", "amateur", "latina", "brunette", "blonde", "bbw", "homemade"],
+  mature: ["milf", "wife", "amateur", "granny", "bbw", "brunette", "latina", "homemade"],
+  asian: ["japanese", "korean", "thai", "latina", "amateur", "hd", "petite", "brunette"],
+  japanese: ["asian", "korean", "thai", "amateur", "hd", "solo", "petite", "lesbian"],
+  korean: ["asian", "japanese", "thai", "amateur", "hd", "brunette", "petite", "latina"],
+  thai: ["asian", "japanese", "korean", "latina", "amateur", "brunette", "massage", "hd"],
+  latina: ["spanish", "brazilian", "mexican", "milf", "amateur", "brunette", "asian", "ebony"],
+  ebony: ["interracial", "latina", "bbw", "amateur", "milf", "mature", "brunette", "lesbian"],
+  bbw: ["chubby", "fat", "milf", "mature", "amateur", "ebony", "latina", "brunette"],
+  chubby: ["bbw", "fat", "milf", "mature", "amateur", "latina", "brunette", "ebony"],
+  lesbian: ["solo", "masturbation", "female-orgasm", "amateur", "latina", "blonde", "brunette", "massage"],
+  solo: ["masturbation", "female-orgasm", "webcam", "cam", "lesbian", "amateur", "petite", "brunette"],
+  blonde: ["brunette", "redhead", "milf", "amateur", "latina", "petite", "big-tits", "lesbian"],
+  brunette: ["blonde", "redhead", "latina", "milf", "amateur", "ebony", "asian", "lesbian"],
+  redhead: ["blonde", "brunette", "amateur", "milf", "lesbian", "petite", "vintage", "naturals"],
+  couple: ["threesome", "swinging", "amateur", "homemade", "massage", "milf", "latina", "lesbian"],
+  threesome: ["couple", "swinging", "group", "amateur", "lesbian", "milf", "latina", "hardcore"],
+  hd: ["amateur", "milf", "latina", "asian", "lesbian", "brunette", "blonde", "big-tits"],
+  anal: ["hardcore", "deep-throat", "double-penetration", "rough", "amateur", "milf", "latina", "lesbian"],
+  outdoor: ["public", "beach", "amateur", "latina", "blonde", "brunette", "couple", "hardcore"],
+  retro: ["vintage", "classic", "mature", "blonde", "brunette", "european", "amateur", "lesbian"],
+  vintage: ["retro", "classic", "mature", "blonde", "brunette", "european", "amateur", "lesbian"],
+  webcam: ["cam", "solo", "amateur", "latina", "asian", "petite", "blonde", "brunette"],
+  cam: ["webcam", "solo", "amateur", "latina", "asian", "petite", "blonde", "brunette"],
+  "big-tits": ["huge-tits", "naturals", "milf", "latina", "blonde", "brunette", "amateur", "bbw"],
+  tattooed: ["piercing", "amateur", "latina", "brunette", "lesbian", "milf", "hardcore", "shaved"],
+};
+
+/**
+ * Pick up to `limit` related topic hubs for internal linking.
+ * When `populatedSlugs` is provided and non-empty, prefers populated targets
+ * first so link equity flows directly to indexable hubs.
+ */
+export function relatedTopicsFor(currentSlug = "", allTopics = [], populatedSlugs = null, limit = 8) {
+  const current = String(currentSlug || "").toLowerCase().trim();
+  const pool = (Array.isArray(allTopics) ? allTopics : []).filter((t) => {
+    const s = String(t?.slug || "").toLowerCase().trim();
+    return s && s !== current;
+  });
+  if (!pool.length || limit <= 0) return [];
+
+  const bySlug = new Map(pool.map((t) => [String(t.slug).toLowerCase(), t]));
+  const affinities = TOPIC_AFFINITIES[current] || [];
+  const populatedSet = populatedSlugs instanceof Set ? populatedSlugs : new Set(populatedSlugs || []);
+  const hasPopulated = populatedSet.size > 0;
+
+  const picked = [];
+  const used = new Set();
+
+  const add = (topic) => {
+    if (!topic) return;
+    const key = String(topic.slug).toLowerCase();
+    if (used.has(key)) return;
+    if (hasPopulated && !populatedSet.has(key)) return;
+    used.add(key);
+    picked.push(topic);
+  };
+
+  // 1) Semantically related neighbours first.
+  for (const slug of affinities) {
+    if (picked.length >= limit) break;
+    add(bySlug.get(slug));
+  }
+
+  // 2) When no populated-hub restriction is active, prefer clean general-audience
+  //    fallbacks before any remaining alphabetical topics.
+  if (!hasPopulated && picked.length < limit) {
+    for (const slug of CLEAN_DEFAULT_RELATED) {
+      if (picked.length >= limit) break;
+      add(bySlug.get(slug));
+    }
+  }
+
+  // 3) Any remaining populated hubs (highest count first) or pool topics.
+  if (picked.length < limit) {
+    const ranked = [...pool].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
+    for (const t of ranked) {
+      if (picked.length >= limit) break;
+      add(t);
+    }
+  }
+
+  return picked.slice(0, limit);
 }

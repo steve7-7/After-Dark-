@@ -234,7 +234,7 @@ describe("core discovery flows", () => {
     expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
     // The page body is not replaced by the gate: written content and topic links stay mounted.
     expect(screen.getByRole("heading", { name: "What you are looking at" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Popular topics" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Adult Video Discovery — Browse by Topic" })).toBeTruthy();
     expect(screen.getAllByRole("link", { name: /Discover/ }).length).toBeGreaterThan(0);
   });
 
@@ -578,5 +578,52 @@ describe("topic sidebar readability", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "Filter topics" }), "bbw");
     await waitFor(() => expect(sidebar.querySelectorAll(".sidebar-letter").length).toBe(0));
     expect(sidebar.querySelectorAll(".sidebar-topic-name").length).toBeGreaterThan(0);
+  });
+});
+
+describe("homepage prerender hydration and unconfirmed discovery", () => {
+  afterEach(() => {
+    document.getElementById("prerender-home-data")?.remove();
+  });
+
+  it("keeps baked listings visible across React mount while the age gate is open", () => {
+    const script = document.createElement("script");
+    script.type = "application/json";
+    script.id = "prerender-home-data";
+    script.textContent = JSON.stringify({
+      listings: [
+        { id: "bake0000001", title: "Baked Prerender Listing", views: 4200, length_min: "12:30", thumb: "https://cdn.example/baked.jpg" },
+      ],
+      topics: [{ id: "amateur", name: "Amateur", slug: "amateur", count: 150 }],
+    });
+    document.body.appendChild(script);
+
+    const { container } = render(<App />);
+    expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
+    expect(searchVideos).not.toHaveBeenCalled();
+    expect(screen.getByText("Baked Prerender Listing")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/bake0000001/");
+    expect(container.querySelectorAll(".catalogue .video-grid article")).toHaveLength(1);
+    expect(screen.queryByText("No listings found")).toBeNull();
+  });
+
+  it("shows browse-by-topic discovery cards instead of 0 listings available / No listings found before age confirmation", () => {
+    const { container } = render(<App />);
+    expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
+    expect(searchVideos).not.toHaveBeenCalled();
+    expect(screen.queryByText("No listings found")).toBeNull();
+    expect(screen.queryByText("0 listings available")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Browse the catalogue by topic" })).toBeTruthy();
+    const topicCards = container.querySelectorAll(".catalogue .topic-card");
+    expect(topicCards.length).toBeGreaterThan(5);
+    expect(topicCards[0].getAttribute("href")).toMatch(/^\/category\/[a-z0-9-]+\/$/);
+  });
+
+  it("still shows the empty state when an age-confirmed live search genuinely returns zero results", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await waitFor(() => expect(container.querySelector(".catalogue .empty-state")).toBeTruthy());
+    expect(screen.getByText("No listings found")).toBeTruthy();
   });
 });

@@ -193,13 +193,14 @@ describe("live directory and room pages", () => {
     try {
       document.head.innerHTML = `<title>Live room — AfterDark</title>
         <link rel="canonical" href="https://afterdark.hyper.co.ke/live/room/">
-        <meta name="robots" content="index,follow,max-image-preview:large"><meta property="og:title" content="Live room — AfterDark">`;
+        <meta name="robots" content="noindex,follow"><meta property="og:title" content="Live room — AfterDark">`;
       const { container } = start("/live/room/?user=mira_fm");
-      expect(document.head.querySelector('meta[name="robots"]').content).toBe("index,follow,max-image-preview:large");
+      expect(document.head.querySelector('meta[name="robots"]').content).toBe("noindex,follow");
       await userEvent.click(await screen.findByRole("link", { name: "Back to Live Cams" }));
       expect(document.head.querySelector('meta[property="og:title"]').content).toBe("Live Cams — AfterDark");
+      expect(document.head.querySelector('meta[name="robots"]').content).toBe("index,follow,max-image-preview:large");
       await userEvent.click(container.querySelector(".brand"));
-      expect(document.title).toBe("AfterDark — Video Discovery");
+      expect(document.title).toBe("Adult Video Discovery — Browse by Topic & Sort | AfterDark");
       expect(document.head.querySelector('meta[name="robots"]').content).toMatch(/^index,/);
       expect(document.head.querySelector('link[rel="canonical"]').href).toBe("https://afterdark.hyper.co.ke/");
       expect(searchVideos).toHaveBeenCalledTimes(1);

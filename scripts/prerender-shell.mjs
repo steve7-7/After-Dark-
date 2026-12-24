@@ -15,8 +15,13 @@ import {
   SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, snapshotProfiles,
   FALLBACK_CATEGORIES, formatCount,
 } from "../src/content.js";
+import { COLLECTIONS } from "../src/collections.js";
 import { SORTS } from "../src/sorts.js";
 import { ensureVerificationTags } from "./lib/verification.mjs";
+import {
+  appendSitemapUrls, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage,
+  removeSitemapUrls, setRobotsMeta,
+} from "./lib/seo-policy.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
@@ -123,11 +128,17 @@ export function topicSidebarMarkup(topics) {
 
   const sorts = SORT_LINKS.map(([value, label]) =>
     `<li><a href="/videos/${encodeURIComponent(value)}/">${esc(label)}</a></li>`).join("\n        ");
+  const collectionLinks = COLLECTIONS.map((c) =>
+    `<li><a href="/category/${esc(c.slug)}/" title="Curated collection"><span class="sidebar-topic-name">${esc(c.name)}</span></a></li>`).join("\n        ");
 
   return `<aside class="topic-sidebar" aria-label="Topics">
       <div class="sidebar-intro"><span class="eyebrow">CATALOGUE</span><p>${topics.length} topics, refreshed with the catalogue. Pick one to filter the listings, or jump straight to its hub.</p></div>
       <p class="sidebar-heading">Browse by topic</p>
       ${groupsHtml}
+      <p class="sidebar-heading">Collections</p>
+      <ul class="sidebar-list sidebar-links">
+        ${collectionLinks}
+      </ul>
       <p class="sidebar-heading">Production</p>
       <ul class="sidebar-list sidebar-links">
         <li><a href="/"><span class="sidebar-dot"></span>All</a></li>
@@ -143,6 +154,7 @@ export function topicSidebarMarkup(topics) {
         <li><a href="/browse">Browse all listings</a></li>
         <li><a href="/performers">Pornstars</a></li>
         <li><a href="/category/">All topics</a></li>
+        <li><a href="/about.html">About &amp; linking</a></li>
         <li><a href="/report.html">Report content</a></li>
       </ul>
       <p class="sidebar-foot">18+ only · metadata from the original publishers</p>
@@ -152,9 +164,14 @@ export function topicSidebarMarkup(topics) {
 export function topicLinksMarkup(topics) {
   // Carry the same class the app renders: the prerendered row and the hydrated
   // one are the same control, so they must be the same chip.
-  return topics.map((t) => (t.slug
-    ? `<a class="category-chip" href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`
-    : `<a class="category-chip" href="/?q=${encodeURIComponent(t.name)}">${esc(t.name)}</a>`)).join("\n        ");
+  return topics.map((t) => {
+    if (t.slug) {
+      const cls = t.isCollection ? "category-chip collection-chip" : "category-chip";
+      const title = t.isCollection ? ' title="Curated collection"' : "";
+      return `<a class="${cls}" href="/category/${esc(t.slug)}/"${title}>${esc(t.name)}</a>`;
+    }
+    return `<a class="category-chip" href="/?q=${encodeURIComponent(t.name)}">${esc(t.name)}</a>`;
+  }).join("\n        ");
 }
 
 function editorialMarkup() {
@@ -177,6 +194,7 @@ function editorialMarkup() {
 function shellBody(listings) {
   // Keep slugs so every sidebar and chip link points at a real hub page.
   const topics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  const collectionTopics = COLLECTIONS.map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: 0, isCollection: true }));
   const grid = listings.length
     ? listingGridMarkup(listings)
     : topicCardsMarkup(topics);
@@ -204,11 +222,17 @@ function shellBody(listings) {
     <main class="home-main">
       <section class="prerender-block category-section" id="topics">
         <div class="section-heading"><div>
-          <p class="eyebrow">BROWSE BY TOPIC</p>
-          <h1>Popular topics</h1>
+          <p class="eyebrow">POPULAR TOPICS</p>
+          <h1>${esc(SITE.homeH1)}</h1>
         </div></div>
-        <div class="category-row">
-        ${topicLinksMarkup(topics)}
+        <div class="category-row" id="popular-topic-list">
+        ${topicLinksMarkup(topics.slice(0, 14))}
+        </div>
+        <div class="collection-strip" id="curated-collections" aria-label="Curated collections">
+          <span class="collection-strip-label">Curated collections:</span>
+          <div class="category-row">
+          ${topicLinksMarkup(collectionTopics)}
+          </div>
         </div>
       </section>
       ${grid}
@@ -223,7 +247,7 @@ function shellBody(listings) {
     <footer>
       <a class="footer-brand" href="/">AFTER<span>DARK</span></a>
       <span>Independent discovery interface · Metadata supplied by a third-party API</span>
-      <p class="footer-links"><a href="/category/">All topics</a> <a href="#safety">Safety</a> <a href="/about.html">About</a> <a href="/privacy.html">Privacy</a> <a href="/terms.html">Terms</a> <a href="/contact.html">Contact</a> <a href="/report.html">Report content</a></p>
+      <p class="footer-links"><a href="/category/">All topics</a> <a href="/browse/">Browse</a> <a href="/performers/">Pornstars</a> <a href="#safety">Safety</a> <a href="/about.html">About</a> <a href="/privacy.html">Privacy</a> <a href="/terms.html">Terms</a> <a href="/contact.html">Contact</a> <a href="/report.html">Report content</a></p>
     </footer>
   </div>`;
 }
@@ -289,14 +313,47 @@ export function performerGridMarkup(performers) {
     </li>`).join("\n      ");
 }
 
+async function findPopulatedCategorySlugs(slugs = []) {
+  const populated = new Set();
+  for (const slug of slugs) {
+    if (!slug) continue;
+    try {
+      const html = await readFile(path.join(DIST, "category", slug, "index.html"), "utf8");
+      if (/name="robots"\s+content="index,follow"/i.test(html)) populated.add(slug);
+    } catch { /* optional in isolated tests */ }
+  }
+  return populated;
+}
+
 // /browse is a client-rendered catalogue view; without this it has no HTML at
 // all. The static page explains what the browser does and pre-links the
 // strongest topics, so it is indexable and useful with JavaScript off.
-async function writeBrowsePage(topics) {
+async function writeBrowsePage(topics, populatedHubs = new Set(), sortResults = []) {
   const canonical = `${BASE}/browse`;
   const byCount = [...topics].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
-  const links = (byCount.length ? byCount : topics).slice(0, 36).map((t) =>
-    `<li><a href="/browse/${esc(t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-"))}/">${esc(t.name)}${Number(t.count) ? `<small>${formatCount(t.count)}</small>` : ""}</a></li>`).join("\n        ");
+  const hubLinks = (byCount.length ? byCount : topics).slice(0, 36).map((t) => {
+    const slug = t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const href = populatedHubs.has(slug) ? `/category/${esc(slug)}/` : `/browse/${esc(slug)}/`;
+    return `<li><a href="${href}">${esc(t.name)}${Number(t.count) ? `<small>${formatCount(t.count)}</small>` : ""}</a></li>`;
+  }).join("\n        ");
+  const populatedSection = populatedHubs.size
+    ? `<h2 style="font-size:16px;margin:22px 0 8px">Featured topic hubs</h2>
+<nav class="cat-index" aria-label="Featured topic hubs" style="display:flex;flex-wrap:wrap;gap:8px">
+  ${byCount.filter((t) => populatedHubs.has(t.slug)).map((t) => `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`).join("\n  ")}
+</nav>`
+    : "";
+  const populatedSorts = sortResults.filter((s) => s.populated);
+  const sortSection = populatedSorts.length
+    ? `<h2 style="font-size:16px;margin:22px 0 8px">Browse by ranking</h2>
+<nav class="cat-index" aria-label="Ranked video collections" style="display:flex;flex-wrap;gap:8px">
+  ${populatedSorts.map((s) => {
+    const order = s.url.match(/\/videos\/([^/]+)\//)?.[1] || "";
+    const label = SORTS.find(([v]) => v === order)?.[1] || order;
+    return `<a href="/videos/${esc(order)}/">${esc(label)}</a>`;
+  }).join("\n  ")}
+</nav>`
+    : "";
+  const collectionLinks = COLLECTIONS.map((c) => `<a href="/category/${esc(c.slug)}/">${esc(c.name)}</a>`).join("\n  ");
 
   const html = shell({
     title: "Browse every listing — the full catalogue — AfterDark",
@@ -308,9 +365,22 @@ async function writeBrowsePage(topics) {
 <p class="sub">The homepage shows a handful of results. This view pulls the catalogue sixty listings at a time and keeps going, so you can move through it quickly instead of paging one screen at a time.</p>
 <p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.</p>
 <div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> · <a href="/">Back to discover</a></div>
+<nav class="cat-index" aria-label="Explore AfterDark" style="display:flex;flex-wrap:wrap;gap:8px;margin:14px 0">
+  <a href="/">Discover</a>
+  <a href="/category/">All topics A–Z</a>
+  <a href="/performers/">Pornstars</a>
+  <a href="/live/">Live Cams</a>
+  <a href="/about.html">About &amp; linking</a>
+</nav>
+${populatedSection}
+${sortSection}
+<h2 style="font-size:16px;margin:24px 0 8px">Curated collections</h2>
+<nav class="cat-index" aria-label="Curated collections" style="display:flex;flex-wrap:wrap;gap:8px">
+  ${collectionLinks}
+</nav>
 <h2 style="font-size:16px;margin:24px 0 6px">Start with a topic</h2>
 <ul class="cat-index" style="list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px">
-        ${links}
+        ${hubLinks}
 </ul>
 <p class="sub" style="margin-top:20px"><a href="/browse">Open the live catalogue browser →</a> — it needs JavaScript, the topic links above do not.</p>
 ${breadcrumbScript([["Home", `${BASE}/`], ["Browse", canonical]])}
@@ -321,7 +391,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Browse", canonical]])}
   return (byCount.length ? byCount : topics).slice(0, 36).length;
 }
 
-async function writePerformersPage(performers) {
+async function writePerformersPage(performers, topics = [], populatedHubs = new Set()) {
   const canonical = `${BASE}/performers`;
   const known = performers.length;
   const copy = [
@@ -329,12 +399,25 @@ async function writePerformersPage(performers) {
     "Each card opens that performer's profile on this site, with their listings and pictures, and the source page stays one clearly labelled tap away. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
     "Profiles for the top of the directory are baked into this build, so they carry their listings before any request is made. Every other profile is assembled the same way, live, from the listings the provider ties to that performer.",
   ];
+  const populatedTopicLinks = populatedHubs.size
+    ? `<h2 style="font-size:16px;margin:24px 0 8px">Explore topic hubs</h2>
+<nav class="cat-index" aria-label="Topic hubs" style="display:flex;flex-wrap:wrap;gap:8px">
+  ${topics.filter((t) => populatedHubs.has(t.slug)).slice(0, 24).map((t) => `<a href="/category/${esc(t.slug)}/">${esc(t.name)}</a>`).join("\n  ")}
+  <a href="/category/">All topics A–Z</a>
+</nav>`
+    : `<nav class="cat-index" aria-label="Explore catalogue" style="display:flex;flex-wrap:wrap;gap:8px;margin:18px 0">
+  ${COLLECTIONS.map((c) => `<a href="/category/${esc(c.slug)}/">${esc(c.name)}</a>`).join("\n  ")}
+  <a href="/category/">All topics A–Z</a>
+  <a href="/browse/">Browse catalogue</a>
+  <a href="/live/">Live Cams</a>
+</nav>`;
   const html = shell({
     title: "Pornstars — browse the adult performer directory — AfterDark",
     description: known
       ? `Browse ${known} performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.`
       : "The performer directory for the AfterDark adults-only catalogue, most popular first. Adults only, 18+.",
     canonical,
+    robots: known ? "index,follow" : "noindex,follow",
     body: `<main class="wrap">
 <span class="eyebrow">Directory</span>
 <h1>Pornstars</h1>
@@ -348,6 +431,7 @@ ${known
 </ul>
 <p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 60 at a time. <a href="/performers">Open the live directory →</a></p>`
   : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers">Open the live directory →</a></p>`}
+${populatedTopicLinks}
 <script type="application/ld+json">${ld({
     "@context": "https://schema.org",
     "@type": "CollectionPage",
@@ -372,7 +456,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", canonical]])}
   });
   await mkdir(path.join(DIST, "performers"), { recursive: true });
   await writeFile(path.join(DIST, "performers", "index.html"), html);
-  return known;
+  return { known, populated: known > 0, canonical };
 }
 
 // Static twin of a performer profile (/performers/<slug>/).
@@ -404,20 +488,21 @@ async function writeSortPages() {
       console.warn(`prerender: ${order} unavailable: ${error.message}`);
     }
     const canonical = `${BASE}/videos/${order}/`;
+    const populated = listings.length > 0;
     const description = `${label} videos in the AfterDark catalogue. Browse listings, search this collection and explore related topics. Adults only, 18+.`;
     const html = shell({title: `${label} videos — AfterDark`, description, canonical,
-      robots: "index,follow",
+      robots: populated ? "index,follow" : "noindex,follow",
       body: `<main class="wrap"><span class="eyebrow">Video collection</span><h1>${esc(label)}</h1><p class="sub">${esc(description)}</p>
-      <nav class="cat-index" aria-label="Video collections">${SORTS.map(([v,l]) => `<a href="/videos/${v}/">${esc(l)}</a>`).join(" ")}</nav>
+      <nav class="cat-index" aria-label="Video collections">${SORTS.map(([v,l]) => `<a href="/videos/${v}/">${esc(l)}</a>`).join(" ")} <a href="/category/">All topics</a> <a href="/browse/">Browse catalogue</a> <a href="/performers/">Pornstars</a> <a href="/live/">Live Cams</a></nav>
       <p class="sub">Ranked by the provider's ${esc(label.toLowerCase())} order. Live results refresh when you open the interactive catalogue.</p>
       <div class="grid">${listings.map(profileListingCard).join("\n")}</div>
-      ${listings.length ? "" : '<p>Listings are temporarily unavailable. Try the interactive catalogue or return later.</p>'}
+      ${populated ? "" : '<p>Listings are temporarily unavailable. Try the interactive catalogue or return later.</p>'}
       <script type="application/ld+json">${ld({"@context":"https://schema.org", "@type":"CollectionPage", name:label, url:canonical, description,
         mainEntity:{"@type":"ItemList",itemListElement:listings.map((v,i)=>({"@type":"ListItem",position:i+1,url:`${BASE}/watch/${v.id}/`,name:v.title}))}})}</script>${breadcrumbScript([["Home", `${BASE}/`], [label, canonical]])}</main>`});
     const dir = path.join(DIST, "videos", order);
     await mkdir(dir, {recursive:true});
     await writeFile(path.join(dir, "index.html"), html);
-    return canonical;
+    return { url: canonical, populated };
   }));
 }
 
@@ -458,9 +543,14 @@ ${
 ${
   topics.length
     ? `<h2 style="font-size:16px;margin:26px 0 4px">Recurring topics</h2>
-<div class="kw">${topics.map((t) => `<a href="/browse/${esc(String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/">${esc(t.name)}</a>`).join("")}</div>`
+<div class="kw">${topics.map((t) => `<a href="/category/${esc(String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/">${esc(t.name)}</a>`).join("")}</div>`
     : ""
 }
+<nav class="cat-index" aria-label="Explore catalogue" style="display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 12px">
+  <a href="/performers/">All performers</a>
+  <a href="/category/">All topics A–Z</a>
+  <a href="/browse/">Browse catalogue</a>
+</nav>
 <p class="sub" style="margin-top:24px">Listings are matched to ${esc(p.name)} by the provider's own tags — the listing's performer list names them exactly, or its title does. That is stricter than a keyword search, which is why the page can be shorter than the search total. ${p.url ? `The performer's <a href="${esc(p.url)}" rel="noreferrer nofollow">page at the source</a> is the one hand-off on this page.` : ""}</p>
 <script type="application/ld+json">${ld({
       "@context": "https://schema.org",
@@ -497,20 +587,33 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers`], [
 // Use the built Vite document, not the static-only catalogue shell. A direct
 // request must still mount the app and run the age gate. Neither this build
 // nor the sitemap touches the feed, room names, player URLs or thumbnails.
+// /live/ is the indexable directory landing page; /live/room/ is a dynamic
+// query shell (?user=...) so it is marked noindex,follow and omitted from sitemap.xml.
 async function writeLivePages(template, rootPattern) {
-  for (const { path: route, title, description } of [LIVE_DIRECTORY, LIVE_ROOM]) {
+  for (const page of [LIVE_DIRECTORY, LIVE_ROOM]) {
+    const { path: route, title, description } = page;
+    const isRoom = route === LIVE_ROOM.path;
     const canonical = BASE + route;
-    const html = template
+    const robots = isRoom
+      ? '<meta name="robots" content="noindex,follow">'
+      : '<meta name="robots" content="index,follow,max-image-preview:large">';
+    const extraCopy = isRoom
+      ? `<p>${esc(description)}</p><noscript>JavaScript and age confirmation are required to check room availability.</noscript><p><a href="/live/">Browse live rooms</a> · <a href="/">Back to discover</a></p>`
+      : `<p>${esc(description)}</p>
+        <p>Browse public adult live rooms by broadcaster name, tag, spoken language or category filter after confirming you are 18 or older. Rooms refresh while the page is visible and disappear as soon as a host goes offline. AfterDark never records broadcasts; rooms are supplied by the third-party provider when available.</p>
+        <p>Adults only (18+ or age of majority where you live). See <a href="/privacy.html#live">Privacy information</a> and <a href="/report.html#live">how to report a room</a>.</p>
+        <noscript>JavaScript and age confirmation are required to load live rooms.</noscript>
+        <p><a href="/">Back to discover</a> · <a href="/category/">All topics</a></p>`;
+    let html = template
       .replace(/<title>.*?<\/title>/, `<title>${title} — AfterDark</title>`)
-      .replace(/<meta name="robots"[^>]*>/, '<meta name="robots" content="index,follow,max-image-preview:large"><meta name="rating" content="adult">')
+      .replace(/<meta name="robots"[^>]*>/, robots)
       .replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${canonical}">`)
       .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}">`)
       .replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}">`)
       .replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${title} — AfterDark">`)
       .replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${canonical}">`)
-      .replace(rootPattern, `<div id="root"><main class="app-shell live-page"><h1>${title}</h1>
-        <p>${esc(description)}</p><noscript>JavaScript and age confirmation are required to check availability.</noscript>
-        <a href="/">Back to discover</a></main></div>`);
+      .replace(rootPattern, `<div id="root"><main class="app-shell live-page"><h1>${title}</h1>\n        ${extraCopy}</main></div>`);
+    html = ensureAdultRating(html).html;
     const dir = path.join(DIST, route);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "index.html"), html);
@@ -526,8 +629,45 @@ function notFoundShell(html) {
   const fallback = html
     .replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi, "")
     .replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi, "")
-    .replace(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, "");
+    .replace(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\b[^>]*\bid=["']prerender-home-data["'][^>]*>[\s\S]*?<\/script>/gi, "");
   return robots.test(fallback) ? fallback.replace(robots, tag) : fallback.replace("</head>", `${tag}</head>`);
+}
+
+// Static legal/contact pages live in public/ and are copied to dist/ by Vite.
+// Ensure every one carries <meta name="rating" content="adult">, and hold back
+// any page that still contains unfinished template placeholders from indexing
+// and from sitemap.xml until real operator details are filled in.
+async function normaliseStaticPages() {
+  const candidates = ["/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html"];
+  const indexable = [];
+  const excluded = [];
+  for (const route of candidates) {
+    const fileName = route.slice(1);
+    const distPath = path.join(DIST, fileName);
+    const publicPath = path.join(ROOT, "public", fileName);
+    let distHtml = null;
+    let publicHtml = null;
+    try { distHtml = await readFile(distPath, "utf8"); } catch { /* optional in isolated tests */ }
+    try { publicHtml = await readFile(publicPath, "utf8"); } catch { /* optional */ }
+    const activeHtml = distHtml ?? publicHtml;
+    if (!activeHtml) continue;
+
+    if (distHtml !== null) {
+      let updated = ensureAdultRating(distHtml).html;
+      if (hasTemplatePlaceholders(updated)) {
+        updated = setRobotsMeta(updated, "noindex,follow");
+      }
+      if (updated !== distHtml) await writeFile(distPath, updated);
+    }
+
+    if (isIndexableStaticPage(activeHtml)) {
+      indexable.push(`${BASE}${route}`);
+    } else {
+      excluded.push(`${BASE}${route}`);
+    }
+  }
+  return { indexable, excluded };
 }
 
 async function main() {
@@ -541,9 +681,7 @@ async function main() {
     return;
   }
 
-  // Verification tags must be in the head of the HTML GitHub Pages actually
-  // serves. index.html already carries them, so this is a no-op today; it makes
-  // the build fail loudly if a template change ever drops one.
+  // Verification tags and the explicit-content adult rating must be in <head>.
   const guarded = ensureVerificationTags(html);
   html = guarded.html;
   if (guarded.added.length) {
@@ -552,12 +690,19 @@ async function main() {
         guarded.added.map((tag) => tag.name).join(", "),
     );
   }
+  const rated = ensureAdultRating(html);
+  html = rated.html;
+  if (rated.added) {
+    console.warn('prerender: restored missing <meta name="rating" content="adult"> in dist/index.html');
+  }
 
   const listings = snapshotListings;
+  const homeTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
   const body = shellBody(listings);
 
   // Replace Vite's empty mount node with prerendered markup. React mounts over
-  // this same node, so the static content stays visible until hydration.
+  // this same node, and #prerender-home-data lets React preserve the baked
+  // listings/topics across hydration instead of flashing "0 listings available".
   const rootPattern = /<div id="root">\s*<\/div>/;
   if (!rootPattern.test(html)) {
     console.error('prerender: could not find <div id="root"></div> in dist/index.html');
@@ -565,7 +710,40 @@ async function main() {
     return;
   }
   await writeLivePages(html, rootPattern);
-  html = html.replace(rootPattern, `<div id="root">${body}</div>`);
+  const prerenderHomeData = {
+    listings: [...listings].sort(byPopularity).slice(0, 24).map((v) => ({
+      id: v.id,
+      title: v.title,
+      keywords: v.keywords || "",
+      added: v.added || "",
+      length_min: v.length_min || "",
+      length_sec: v.length_sec || 0,
+      views: v.views || 0,
+      rate: v.rate || "",
+      url: v.url || "",
+      embed: v.embed || "",
+      thumb: v.default_thumb?.src || "",
+    })),
+    topics: [
+      ...homeTopics.slice(0, 24).map((t) => ({
+        id: t.id || t.slug,
+        name: t.name,
+        slug: t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+        count: Number(t.count) || 0,
+      })),
+      ...COLLECTIONS.map((c) => ({
+        id: c.slug,
+        name: c.name,
+        slug: c.slug,
+        count: 0,
+        isCollection: true,
+      })),
+    ],
+  };
+  html = html.replace(
+    rootPattern,
+    `<div id="root">${body}</div>\n    <script type="application/json" id="prerender-home-data">${ld(prerenderHomeData)}</script>`,
+  );
 
   // The homepage is no longer client-rendered only: advertise the real content.
   const jsonLd = `<script type="application/ld+json">${ld(homeJsonLd(listings))}</script>`;
@@ -585,33 +763,46 @@ async function main() {
   // Prerendered performer directory page: /performers is otherwise purely
   // client-rendered, so it needs its own static HTML to be indexable.
   const browseTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
-  const browseLinks = await writeBrowsePage(browseTopics);
+  const populatedHubs = await findPopulatedCategorySlugs(browseTopics.map((t) => t.slug));
+  const sortResults = await writeSortPages();
+
+  const browseLinks = await writeBrowsePage(browseTopics, populatedHubs, sortResults);
   console.log(`prerender: /browse written with ${browseLinks} topic links`);
 
-  const performerCount = await writePerformersPage(snapshotPerformers);
-  console.log(`prerender: /performers written with ${performerCount} performers`);
+  const performerInfo = await writePerformersPage(snapshotPerformers, browseTopics, populatedHubs);
+  console.log(`prerender: /performers written with ${performerInfo.known} performers`);
 
   const profileCount = await writePerformerProfilePages(snapshotProfiles);
   console.log(`prerender: ${profileCount} performer profile pages written`);
 
+  const staticPagesInfo = await normaliseStaticPages();
+
   // robots.txt is owned by generate-seo.mjs (which runs first); only report on
   // it here so the crawl directives cannot be clobbered by a later step.
-  const sortUrls = await writeSortPages();
-  const liveUrls = [LIVE_DIRECTORY, LIVE_ROOM].map((page) => `${BASE}${page.path}`);
-  const extraUrls = [
-    ...sortUrls.map((url) => ({ url, freq: "daily", priority: "0.8" })),
-    ...liveUrls.map((url) => ({ url, freq: "daily", priority: "0.6" })),
+  const additions = [
+    { loc: `${BASE}/` },
+    { loc: `${BASE}/browse` },
+    ...staticPagesInfo.indexable.map((loc) => ({ loc })),
+    ...(performerInfo.populated ? [{ loc: performerInfo.canonical }] : []),
+    ...sortResults.filter((s) => s.populated).map((s) => ({ loc: s.url })),
+    // /live/ is the directory landing page; /live/room/ is a dynamic query shell
+    // and is intentionally excluded from sitemap.xml.
+    { loc: `${BASE}${LIVE_DIRECTORY.path}` },
+  ];
+  const removals = [
+    `${BASE}${LIVE_ROOM.path}`,
+    ...(performerInfo.populated ? [] : [performerInfo.canonical]),
+    ...sortResults.filter((s) => !s.populated).map((s) => s.url),
+    ...staticPagesInfo.excluded,
   ];
   const sitemapPath = path.join(DIST, "sitemap.xml");
   let sitemapUrls = [];
   try {
     let xml = await readFile(sitemapPath, "utf8");
-    const pageLocs = () => [...xml.matchAll(/<url>\s*<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
-    const existing = new Set(pageLocs());
-    const additions = extraUrls.filter(({ url }) => !existing.has(url));
-    xml = xml.replace("</urlset>", additions.map(({ url, freq, priority }) => `<url><loc>${esc(url)}</loc><changefreq>${freq}</changefreq><priority>${priority}</priority></url>`).join("\n") + "\n</urlset>");
+    xml = removeSitemapUrls(xml, removals);
+    xml = appendSitemapUrls(xml, additions);
     await writeFile(sitemapPath, xml);
-    sitemapUrls = pageLocs();
+    sitemapUrls = [...xml.matchAll(/<url>\s*<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
   } catch {
     sitemapUrls = [`${BASE}/`];
   }
