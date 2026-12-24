@@ -207,12 +207,31 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
   const canLoadMore = page < totalPages && !loadingMore && videos.length > 0;
 
   // A profile that is only reachable behind a JavaScript push should still say
-  // who it is in the tab title.
+  // who it is in the tab title, and keep robots accurate for client-side crawls.
+  const validSlug = Boolean(slug && performerSlug(initialName));
   useEffect(() => {
     const previous = document.title;
     document.title = `${name} — performer profile — AfterDark`;
     return () => { document.title = previous; };
   }, [name]);
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    let node = document.querySelector('meta[name="robots"]');
+    const created = !node;
+    if (!node) {
+      node = document.createElement("meta");
+      node.setAttribute("name", "robots");
+      document.head.appendChild(node);
+    }
+    const previous = node.getAttribute("content");
+    if (!validSlug) node.setAttribute("content", "noindex,follow");
+    else if (!loading && (videos.length > 0 || record?.name)) node.setAttribute("content", "index,follow");
+    return () => {
+      if (created) node.remove();
+      else if (previous == null) node.removeAttribute("content");
+      else node.setAttribute("content", previous);
+    };
+  }, [validSlug, loading, videos.length, record?.name]);
 
   if (!slug || !performerSlug(initialName)) {
     return <main className="profile-page"><div className="empty-state"><ImageOff size={28}/><h2>Unknown performer</h2><p>That profile link is not valid.</p><a className="primary-btn" href="/performers">Back to performers</a></div></main>;

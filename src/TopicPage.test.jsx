@@ -138,4 +138,28 @@ describe("topic page deep links", () => {
     await screen.findByRole("heading", { level: 1, name: "Amateur" });
     await waitFor(() => expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ page: 1 })));
   });
+
+  it("renders a curated collection with authored blurb, Built from line, and keyword union fetch", async () => {
+    searchVideos.mockImplementation(async ({ query }) => ({
+      videos: [{
+        id: query === "amateur" ? "aaaaaaaaaaa" : "bbbbbbbbbbb",
+        title: `${query} clip`,
+        views: query === "amateur" ? 5000 : 2000,
+        length_min: "10:00",
+      }],
+      total_count: 1,
+      total_pages: 1,
+    }));
+    window.history.replaceState({}, "", "/category/amateur-home/");
+    render(<App />);
+    await screen.findByRole("heading", { level: 1, name: "Amateur & Home" });
+    expect(screen.getByText("CURATED COLLECTION")).toBeTruthy();
+    expect(screen.getByText(/Built from:/)).toBeTruthy();
+    await waitFor(() => {
+      const queries = searchVideos.mock.calls.map((c) => c[0].query);
+      expect(queries).toEqual(expect.arrayContaining(["amateur", "homemade", "wife"]));
+    });
+    expect(await screen.findByText("amateur clip")).toBeTruthy();
+    expect(screen.getByText("homemade clip")).toBeTruthy();
+  });
 });
