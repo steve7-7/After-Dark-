@@ -403,3 +403,12 @@ a.performer-link-icon:hover{background:#f16a8b;color:#1a1014}
 .ad-banner-leaderboard{margin:30px auto 6px;min-height:190px}
 .ad-banner-leaderboard ins{width:632px;height:190px;max-width:100%}
 @media(max-width:760px){.ad-banner{margin-top:16px;min-height:90px}.ad-banner ins{max-width:100%}}
+
+/* Curated editorial collections and attribution line */
+.collection-strip{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 12px;margin-top:14px;padding-top:12px;border-top:1px solid #26242e}
+.collection-strip-label{font-size:11px;font-weight:600;color:#a8a1ae;letter-spacing:.02em;white-space:nowrap}
+.category-chip.collection-chip{background:#261d2c;border-color:#5a3d57;color:#f0dbe8}
+.category-chip.collection-chip:hover{background:#36263e;border-color:#9a5e8c;color:#fff}
+.built-from{margin:10px 0 0;font-size:11px;color:#a8a1ae}
+.built-from strong{color:#e4dce8}
+.built-from code{padding:2px 6px;border-radius:4px;background:#211e28;border:1px solid #3a3344;color:#f0c4d4;font-size:10.5px}

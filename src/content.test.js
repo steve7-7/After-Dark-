@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { FALLBACK_CATEGORIES, groupTopicsByLetter, hubDepthTier, rankTopicsForDepth } from "./content.js";
+import {
+  FALLBACK_CATEGORIES, groupTopicsByLetter, hubDepthTier, rankTopicsForDepth,
+  readPrerenderHomeData, initialHomeListings, initialHomeTopics,
+} from "./content.js";
 
 describe("topic index helpers", () => {
   it("expands the fallback list well beyond the original 22 hubs", () => {
@@ -154,5 +157,52 @@ describe("topic depth tiers", () => {
     expect(rankTopicsForDepth(topics, []).map((t) => t.name)).toEqual(["Apple", "Mango", "Zebra"]);
     expect(rankTopicsForDepth(topics, []).map((t) => t.name))
       .toEqual(rankTopicsForDepth([...topics].reverse(), []).map((t) => t.name));
+  });
+});
+
+describe("prerender homepage hydration data", () => {
+  it("reads valid JSON from #prerender-home-data and ignores malformed payloads", () => {
+    const payload = {
+      listings: [
+        { id: "abcdefghijk", title: "Baked listing", views: 1200, thumb: "https://cdn.example/t.jpg" },
+        { id: "bad", title: "Invalid id must be dropped" },
+      ],
+      topics: [{ id: "amateur", name: "Amateur", slug: "amateur", count: 42 }],
+    };
+    const fakeDoc = {
+      getElementById: (id) => (id === "prerender-home-data" ? { textContent: JSON.stringify(payload) } : null),
+    };
+    const parsed = readPrerenderHomeData(fakeDoc);
+    expect(parsed.listings).toHaveLength(2);
+    expect(parsed.topics).toHaveLength(1);
+
+    const listings = initialHomeListings(parsed);
+    expect(listings).toHaveLength(1);
+    expect(listings[0]).toMatchObject({ id: "abcdefghijk", title: "Baked listing", views: 1200, default_thumb: { src: "https://cdn.example/t.jpg" } });
+
+    const topics = initialHomeTopics(parsed);
+    expect(topics).toHaveLength(1);
+    expect(topics[0]).toMatchObject({ slug: "amateur", name: "Amateur", count: 42 });
+
+    expect(readPrerenderHomeData({ getElementById: () => ({ textContent: "{bad json" }) })).toEqual({ listings: [], topics: [] });
+    expect(readPrerenderHomeData({ getElementById: () => null })).toEqual({ listings: [], topics: [] });
+  });
+
+  it("picks semantically related hubs and restricts links to populated targets when available", async () => {
+    const { relatedTopicsFor, FALLBACK_CATEGORIES } = await import("./content.js");
+    const amateurRelated = relatedTopicsFor("amateur", FALLBACK_CATEGORIES, null, 6);
+    expect(amateurRelated.map((t) => t.slug)).toContain("homemade");
+    expect(amateurRelated.map((t) => t.slug)).toContain("wife");
+    expect(amateurRelated.map((t) => t.slug)).not.toContain("amateur");
+
+    // When populated hubs exist, link equity flows exclusively to populated hubs.
+    const populated = new Set(["amateur", "milf", "asian"]);
+    const equity = relatedTopicsFor("amateur", FALLBACK_CATEGORIES, populated, 8);
+    expect(equity.map((t) => t.slug)).toEqual(["milf", "asian"]);
+
+    // When no populated set is supplied, fallback stays on clean general-audience hubs.
+    const defaultRelated = relatedTopicsFor("", FALLBACK_CATEGORIES, new Set(), 8);
+    expect(defaultRelated.map((t) => t.slug)).toContain("amateur");
+    expect(defaultRelated.map((t) => t.slug)).not.toContain("big-cock");
   });
 });
