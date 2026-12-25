@@ -113,11 +113,65 @@ describe("topic copy", () => {
     expect(copy.tips).toContain("/category/");
   });
 
+  it("differentiates hubs with their factual added-date span, only when supplied", async () => {
+    const { topicCopy } = await import("./content.js");
+    const withRange = topicCopy({
+      name: "Amateur", count: 2,
+      oldestAdded: "5 October 2025", newestAdded: "10 November 2025",
+    });
+    expect(withRange.intro).toContain("between 5 October 2025 and 10 November 2025");
+    const withoutRange = topicCopy({ name: "Amateur", count: 2 });
+    expect(withoutRange.intro).not.toContain("added to the provider catalogue between");
+  });
+
   it("escapes nothing into raw HTML by accident", async () => {
     const { topicCopy } = await import("./content.js");
     const copy = topicCopy({ name: 'Quote"<script>', count: 3 });
     // The generator escapes these; the copy layer must pass them through intact.
     expect(copy.intro).toContain('<script>');
+  });
+});
+
+describe("listing copy", () => {
+  it("writes factual copy from supplied metadata only", async () => {
+    const { listingCopy } = await import("./content.js");
+    const copy = listingCopy({
+      title: "Sample listing",
+      views: 4487328,
+      rate: "4.37",
+      added: "2025-12-25 13:16:56",
+      length_sec: 7002,
+      topics: ["Mature", "Housewives"],
+    });
+    expect(copy.summary).toContain("“Sample listing”");
+    expect(copy.summary).toContain("25 December 2025");
+    expect(copy.summary).toContain("1h 56m 42s");
+    expect(copy.summary).toContain("4,487,328 views");
+    expect(copy.summary).toContain("rating of 4.37");
+    expect(copy.summary).toContain("does not host the video file");
+    expect(copy.guidance).toContain("“Mature” and “Housewives”");
+  });
+
+  it("omits missing facts instead of inventing them", async () => {
+    const { listingCopy } = await import("./content.js");
+    const copy = listingCopy({ title: "Bare listing" });
+    expect(copy.summary).toContain("Bare listing");
+    expect(copy.summary).not.toContain("views");
+    expect(copy.summary).not.toContain("rating");
+    expect(copy.summary).not.toMatch(/\d{4}/);
+    expect(copy.guidance).toContain("topic and keyword links");
+  });
+
+  it("rejects invalid dates and formats durations from exact seconds first", async () => {
+    const { listingCopy, formatListingDate, formatListingDuration } = await import("./content.js");
+    expect(formatListingDate("2026-02-31")).toBe("");
+    expect(formatListingDate("not-a-date")).toBe("");
+    expect(formatListingDate("2024-02-29 10:00:00")).toBe("29 February 2024");
+    expect(formatListingDuration({ length_sec: 605 })).toBe("10m 5s");
+    expect(formatListingDuration({ length_sec: 45 })).toBe("45s");
+    expect(formatListingDuration({ length_min: "08:15" })).toBe("08:15");
+    expect(formatListingDuration({})).toBe("");
+    expect(listingCopy({ title: "X", added: "2026-02-31" }).summary).not.toContain("February");
   });
 });
 

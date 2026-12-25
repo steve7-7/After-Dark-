@@ -23,7 +23,7 @@ import {
   hueOf, initialsOf, nameFromSlug, performerSlug, resolvePerformerImage, sourcePerformerUrl,
 } from "./performers";
 import { galleryFromVideos, loadFramesForVideos } from "./photos";
-import { snapshotProfiles } from "./content";
+import { SITE, snapshotProfiles } from "./content";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -211,9 +211,41 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
   const validSlug = Boolean(slug && performerSlug(initialName));
   useEffect(() => {
     const previous = document.title;
-    document.title = `${name} — performer profile — AfterDark`;
-    return () => { document.title = previous; };
-  }, [name]);
+    const title = `${name} — performer profile — AfterDark`;
+    document.title = title;
+    if (typeof document === "undefined") return () => { document.title = previous; };
+    // Keep canonical and the five core OG tags in sync for client-side
+    // arrivals (created if missing, restored on unmount — WatchPage pattern).
+    const descriptionText = `${name} performer profile on AfterDark: videos and pictures from the catalogue. Adults only, 18+.`;
+    const profileUrl = `${SITE.baseUrl}/performers/${String(slug).toLowerCase()}/`;
+    const changes = [];
+    const update = (selector, attribute, value) => {
+      let node = document.head.querySelector(selector);
+      const created = !node;
+      if (!node) {
+        node = document.createElement(selector.startsWith("link") ? "link" : "meta");
+        const match = selector.match(/\[(name|property|rel)="([^"]+)"\]/);
+        if (match) node.setAttribute(match[1], match[2]);
+        document.head.appendChild(node);
+      }
+      changes.push({ node, attribute, old: node.getAttribute(attribute), created });
+      node.setAttribute(attribute, value);
+    };
+    update('link[rel="canonical"]', "href", profileUrl);
+    update('meta[property="og:title"]', "content", title);
+    update('meta[property="og:description"]', "content", descriptionText);
+    update('meta[property="og:url"]', "content", profileUrl);
+    update('meta[property="og:type"]', "content", "website");
+    update('meta[property="og:image"]', "content", cover || `${SITE.baseUrl}/og-cover.jpg`);
+    return () => {
+      document.title = previous;
+      changes.forEach(({ node, attribute, old, created }) => {
+        if (created) node.remove();
+        else if (old == null) node.removeAttribute(attribute);
+        else node.setAttribute(attribute, old);
+      });
+    };
+  }, [name, slug, cover]);
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     let node = document.querySelector('meta[name="robots"]');

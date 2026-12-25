@@ -315,7 +315,7 @@ const lowerTopic = (name = "") => String(name).trim().toLowerCase();
 
 /**
  * Build hub copy from what the page actually contains.
- * @param {{name: string, count: number, totalViews?: number, longest?: string, leadTitle?: string, builtISO?: string}} hub
+ * @param {{name: string, count: number, totalViews?: number, longest?: string, leadTitle?: string, builtISO?: string, oldestAdded?: string, newestAdded?: string}} hub
  * @returns {{intro: string, context: string, tips: string}}
  */
 export function topicCopy(hub = {}) {
@@ -335,14 +335,103 @@ export function topicCopy(hub = {}) {
   const views = Number(hub.totalViews) || 0;
   const lead = hub.leadTitle ? `“${hub.leadTitle}”` : "";
   const length = hub.longest ? ` The longest on this page runs ${hub.longest}.` : "";
+  // Factual differentiation between hubs: when the caller supplies the
+  // human-readable span of provider-added dates on this page, say so —
+  // two hubs rarely share the same span, and the claim is checkable
+  // against the listings' own metadata.
+  const oldestAdded = String(hub.oldestAdded || "").trim();
+  const newestAdded = String(hub.newestAdded || "").trim();
+  const addedRange = oldestAdded && newestAdded
+    ? (oldestAdded === newestAdded
+      ? ` The listings here were added to the provider catalogue around ${oldestAdded}.`
+      : ` The listings here were added to the provider catalogue between ${oldestAdded} and ${newestAdded}.`)
+    : "";
 
   return {
-    intro: `This hub collects ${count} ${topic} ${count === 1 ? "listing" : "listings"} — the most-watched results the provider returned for the keyword when the page was built${built ? ` on ${built}` : ""}.${length}${lead ? ` The most-viewed right now is ${lead}.` : ""}`,
+    intro: `This hub collects ${count} ${topic} ${count === 1 ? "listing" : "listings"} — the most-watched results the provider returned for the keyword when the page was built${built ? ` on ${built}` : ""}.${length}${addedRange}${lead ? ` The most-viewed right now is ${lead}.` : ""}`,
     context: views
       ? `Between them these listings carry roughly ${formatCount(views)} views, which is a fair signal of what the ${topic} audience actually watches rather than what ranks highest in a text search. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`
       : `Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`,
     tips: `Popularity is measured at build time, so the order rotates as new ${topic} listings are added upstream. Want something narrower? Search for a phrase on the home page, or step back to the <a href="/category/">full topic index</a>.`,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Watch-page copy. A listing page must not be just the provider's title,
+// thumbnail and view count repeated back — but the remedy is NOT invented
+// descriptions of content we have not verified. This writes original copy
+// strictly from metadata the provider actually supplied (title, publish
+// date, duration, view count, rating, topics), stating plainly where the
+// metadata came from. Any field that is missing is simply left out.
+// ---------------------------------------------------------------------------
+
+const MONTHS = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+
+/** "2025-12-25 13:16:56" -> "25 December 2025"; "" for anything invalid. */
+export function formatListingDate(value) {
+  const datePart = String(value || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart)) return "";
+  const parsed = new Date(`${datePart}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== datePart) return "";
+  return `${parsed.getUTCDate()} ${MONTHS[parsed.getUTCMonth()]} ${parsed.getUTCFullYear()}`;
+}
+
+/** Exact running time from `length_sec` (preferred) or the `length_min` string. */
+export function formatListingDuration(listing = {}) {
+  const sec = Math.floor(Number(listing.length_sec) || 0);
+  if (sec > 0) {
+    const h = Math.floor(sec / 3600);
+    const m = Math.floor((sec % 3600) / 60);
+    const s = sec % 60;
+    const parts = [];
+    if (h) parts.push(`${h}h`);
+    if (h || m) parts.push(`${m}m`);
+    if (parts.length || s) parts.push(`${s}s`);
+    return parts.join(" ");
+  }
+  const mins = String(listing.length_min || "").trim();
+  return /^\d+:\d{2}(:\d{2})?$/.test(mins) ? mins : "";
+}
+
+const joinWithAnd = (items = []) => {
+  if (items.length < 2) return items[0] || "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+};
+
+/**
+ * Factual, original copy for /watch/<id>/ pages, shared by the static
+ * prerenderer and the React detail page so both say the same true things.
+ * @param {{title?: string, views?: number, rate?: string, added?: string,
+ *          length_sec?: number, length_min?: string, topics?: string[]}} listing
+ * @returns {{summary: string, guidance: string}}
+ */
+export function listingCopy(listing = {}) {
+  const title = String(listing.title || "").trim();
+  const views = Number(listing.views) || 0;
+  const rate = String(listing.rate || "").trim();
+  const date = formatListingDate(listing.added);
+  const duration = formatListingDuration(listing);
+  const topics = (Array.isArray(listing.topics) ? listing.topics : [])
+    .map((t) => String(t || "").trim())
+    .filter(Boolean)
+    .slice(0, 4);
+
+  const facts = [];
+  if (date) facts.push(`it was added to the provider catalogue on ${date}`);
+  if (duration) facts.push(`it runs ${duration}`);
+  if (views > 0) facts.push(`it had recorded ${views.toLocaleString("en-US")} views when this page was built`);
+  if (rate) facts.push(`the provider records a rating of ${rate} for it`);
+
+  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and the player embeds that source. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
+
+  const guidance = topics.length
+    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, with the source player and a link back to the original listing.`
+    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, with the source player and a link back to the original listing.";
+
+  return { summary, guidance };
 }
 
 // Clean general-audience default fallbacks when no populated hubs exist yet,

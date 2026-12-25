@@ -93,7 +93,11 @@ export function isIndexableStaticPage(html = "") {
 const VALID_LASTMOD = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/;
 const HAS_TIMEZONE = /(?:Z|[+-]\d{2}:\d{2})$/;
 
-/** Validate a W3C Datetime `<lastmod>` value; returns "" if missing or malformed. */
+/**
+ * Validate a W3C Datetime `<lastmod>` value; returns "" if missing or malformed.
+ * Retained for a future change-tracking ledger (Option B); the sitemap
+ * builders below deliberately do not emit `<lastmod>` today (Option A).
+ */
 export function normaliseLastmod(value) {
   const s = String(value || "").trim();
   if (!VALID_LASTMOD.test(s)) return "";
@@ -108,26 +112,39 @@ export function normaliseLastmod(value) {
 /**
  * Build a modern Sitemaps 0.9 XML document:
  *  - only canonical `<loc>` URLs (deduplicated)
- *  - `<lastmod>` only when a verified W3C Datetime value is provided (never fake build dates)
+ *  - no `<lastmod>` at all (Option A — omit entirely, better than lying):
+ *    this build is stateless (nightly rebuild from scratch, no per-URL
+ *    first-seen/change ledger), so we have no verifiable date for when a
+ *    page's content last changed. The only date on hand, a listing's
+ *    provider publish date (`added`), is NOT the page's modification date:
+ *    it stays frozen while the page is rebuilt nightly (views, rating,
+ *    hub membership), which tells Google "unchanged since <publish date>"
+ *    and can suppress re-crawls of changed pages — and a freshly baked URL
+ *    for an old video would claim to be years old. Stamping the build date
+ *    instead would be the opposite lie (everything changed today) and
+ *    equally distrusted. The publish date still belongs where it is
+ *    truthful: VideoObject `uploadDate` on /watch/<id>/ pages. Any
+ *    `lastmod` field on an entry is therefore ignored here. Revisit only
+ *    with a persistent content-hash ledger (Option B).
  *  - no `<changefreq>`, no `<priority>`, no cross-domain `<image:image>`
  */
-export function buildSitemapXml(entries = [], { rootLoc = "" } = {}) {
+export function buildSitemapXml(entries = []) {
   const seen = new Set();
-  const normalisedRoot = String(rootLoc || "").trim();
   const lines = [];
   for (const entry of entries) {
     const loc = String(entry?.loc || entry || "").trim();
     if (!loc || seen.has(loc)) continue;
     seen.add(loc);
-    const lastmod = normalisedRoot && loc === normalisedRoot ? "" : normaliseLastmod(entry?.lastmod);
-    lines.push(`  <url><loc>${escapeXml(loc)}</loc>${lastmod ? `<lastmod>${escapeXml(lastmod)}</lastmod>` : ""}</url>`);
+    lines.push(`  <url><loc>${escapeXml(loc)}</loc></url>`);
   }
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join("\n")}\n</urlset>\n`;
 }
 
 /**
  * Append canonical URLs to an existing sitemap.xml string, avoiding duplicates
- * and never injecting ignored tags (`changefreq`, `priority`) or fake `lastmod`.
+ * and never injecting ignored tags (`changefreq`, `priority`) or any `lastmod`
+ * (see buildSitemapXml: omitted entirely rather than stale or faked). Any
+ * `lastmod` field on an addition is ignored.
  */
 export function appendSitemapUrls(xml = "", additions = []) {
   const base = String(xml || "");
@@ -139,8 +156,7 @@ export function appendSitemapUrls(xml = "", additions = []) {
     const loc = String(item?.loc || item?.url || item || "").trim();
     if (!loc || existing.has(loc)) continue;
     existing.add(loc);
-    const lastmod = normaliseLastmod(item?.lastmod);
-    fresh.push(`  <url><loc>${escapeXml(loc)}</loc>${lastmod ? `<lastmod>${escapeXml(lastmod)}</lastmod>` : ""}</url>`);
+    fresh.push(`  <url><loc>${escapeXml(loc)}</loc></url>`);
   }
   if (!fresh.length) return base;
   if (base.includes("</urlset>")) {

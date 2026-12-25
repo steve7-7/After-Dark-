@@ -193,11 +193,15 @@ describe("live directory and room pages", () => {
     try {
       document.head.innerHTML = `<title>Live room — AfterDark</title>
         <link rel="canonical" href="https://afterdark.hyper.co.ke/live/room/">
-        <meta name="robots" content="noindex,follow"><meta property="og:title" content="Live room — AfterDark">`;
+        <meta name="robots" content="noindex,follow"><meta property="og:title" content="Live room — AfterDark">
+        <meta property="og:type" content="video.other"><meta property="og:image" content="https://cdn.test/stale-thumb.jpg">`;
       const { container } = start("/live/room/?user=mira_fm");
       expect(document.head.querySelector('meta[name="robots"]').content).toBe("noindex,follow");
       await userEvent.click(await screen.findByRole("link", { name: "Back to Live Cams" }));
       expect(document.head.querySelector('meta[property="og:title"]').content).toBe("Live Cams — AfterDark");
+      // Stale watch-page OG values are replaced with the directory defaults.
+      expect(document.head.querySelector('meta[property="og:type"]').content).toBe("website");
+      expect(document.head.querySelector('meta[property="og:image"]').content).toBe("https://afterdark.hyper.co.ke/og-cover.jpg");
       expect(document.head.querySelector('meta[name="robots"]').content).toBe("index,follow,max-image-preview:large");
       await userEvent.click(container.querySelector(".brand"));
       expect(document.title).toBe("Adult Video Discovery — Browse by Topic & Sort | AfterDark");

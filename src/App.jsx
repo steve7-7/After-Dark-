@@ -9,7 +9,8 @@ import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import {
   SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES,
-  filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics
+  filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics,
+  listingCopy, formatListingDuration, formatListingDate
 } from "./content";
 import { COLLECTIONS } from "./collections";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
@@ -88,7 +89,10 @@ function legacyHashTarget() {
 function AgeGate({ onAccept, live, check }) {
   return <div className="gate" role="dialog" aria-modal="true" aria-labelledby="adult-title"><div className="gate-card">
     <div className="brand-mark">AD</div><p className="eyebrow">AGE-RESTRICTED WEBSITE</p>
-    <h1 id="adult-title">Adults only</h1>
+    {/* h2, not h1: the gate overlays every route, and the page beneath it
+        carries the real h1. Two h1s in the JS-rendered DOM (what Google
+        renders) would dilute the page heading signal. */}
+    <h2 id="adult-title">Adults only</h2>
     <p className="gate-copy">You must be at least 18 or the age of majority where you live, whichever is higher.</p>
     <div className="gate-actions"><button className="primary-btn" onClick={onAccept}>I am 18 or older</button><button className="quiet-btn" onClick={() => window.location.href = "https://www.google.com/"}>I am under 18</button></div>
     <p className="gate-note"><ShieldCheck size={14}/> Age confirmation is a basic front-end gate, not legally sufficient age verification.</p>
@@ -438,6 +442,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     update('meta[property="og:title"]', 'content', title);
     update('meta[property="og:description"]', 'content', description);
     update('meta[property="og:url"]', 'content', canonical);
+    update('meta[property="og:type"]', 'content', "video.other");
     if (video.default_thumb?.src) update('meta[property="og:image"]', 'content', video.default_thumb.src);
     return () => {
       document.title = previousTitle;
@@ -452,16 +457,43 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   if(error || !video) return <div className="detail-empty"><a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a><h2>Listing unavailable</h2><p>{error || "This listing could not be found."}</p></div>;
   const saved=savedIds.includes(video.id);
   const categories = filterSafeTopics(video.categories || []);
+  // Factual, original copy built only from supplied metadata (shared with
+  // the static watch pages) — never an invented description of the content.
+  const copy = listingCopy({
+    title: video.title, views: video.views, rate: video.rate, added: video.added,
+    length_sec: video.length_sec, length_min: video.length_min,
+    topics: categories.map((c) => c.name),
+  });
+  const durationText = formatListingDuration(video);
+  const knownTopicSlugs = new Set(
+    [...snapshotCategories, ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
+  );
+  for (const c of COLLECTIONS) knownTopicSlugs.add(c.slug);
   return <main className="detail-page">
     <a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a>
     <div className="detail-layout">
       <div className="player-column">
-        {video.keywords && <div className="keyword-list player-keywords">{video.keywords.split(",").map(k=><a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k.trim())}`}>{k.trim()}</a>)}</div>}
+        {video.keywords && <div className="keyword-list player-keywords">{video.keywords.split(",").map((rawK)=>{
+          const k = rawK.trim();
+          if(!k) return null;
+          const slug = k.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
+          return slug && knownTopicSlugs.has(slug)
+            ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
+            : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
+        })}</div>}
         <div className="player-frame"><iframe src={video.embed} title={video.title} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div>
         <h1>{video.title}</h1>
         <div className="detail-actions"><span><Eye size={15}/> {compact(video.views)} views</span><span><Star size={15}/> {video.rate || "—"}</span><span><Clock3 size={15}/> {video.length_min || "—"}</span><button className={saved?"is-saved":""} onClick={()=>toggleSave(video)}><Heart size={15} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save listing"}</button></div>
-        <section className="detail-panel"><h3>Listing information</h3><p><CalendarDays size={15}/> Added: {video.added || "Not provided"}</p><p><Film size={15}/> ID: {video.id}</p>{video.quality && <p><Star size={15}/> Quality: {video.quality.hd ? "HD" : "Standard"}{video.quality.fps ? ` · ${video.quality.fps} FPS` : ""}</p>}
+        <section className="detail-panel"><h3>Listing information</h3>
+          <p><CalendarDays size={15}/> Added: {formatListingDate(video.added) || video.added || "Not provided"}</p>
+          <p><Film size={15}/> ID: {video.id}</p>
+          {durationText && <p><Clock3 size={15}/> Duration: {durationText}</p>}
+          {Number(video.views) > 0 && <p><Eye size={15}/> Views recorded: {Number(video.views).toLocaleString("en-US")}</p>}
+          {video.rate && <p><Star size={15}/> Provider rating: {video.rate}</p>}
+          {video.url && <p><ExternalLink size={15}/> Source: <a href={video.url} target="_blank" rel="noreferrer nofollow">Open original listing</a></p>}
+          {video.quality && <p><Star size={15}/> Quality: {video.quality.hd ? "HD" : "Standard"}{video.quality.fps ? ` · ${video.quality.fps} FPS` : ""}</p>}
         </section>
+        <section className="detail-panel"><h3>About this listing</h3><p>{copy.summary}</p><p>{copy.guidance}</p></section>
         {categories.length>0 && <section className="detail-panel"><h3>Appears in</h3><div className="category-row">{categories.map(c=><a className="category-chip" key={c.id ?? c.slug ?? c.name} href={c.slug?`/category/${encodeURIComponent(c.slug)}/`:`/?q=${encodeURIComponent(c.name)}`}>{c.name}</a>)}</div></section>}
         {video.pornstars?.length>0 && <section className="detail-panel"><h3>Performers</h3><div className="performer-tags">{video.pornstars.map(p=><a key={p.id||p.name} href={performerPath(p.name)} title={`Open ${p.name}'s profile on this site`}>{p.name}</a>)}</div></section>}
       </div>
@@ -535,6 +567,61 @@ function PerformersPage() {
   // Build-time thumbnails and misses are seeded once, before the first request.
   const primed=useRef(false);
   if(!primed.current){primeFromSnapshot(snapshotPerformers);primed.current=true;}
+  // Canonical/OG/title parity for client-side arrivals (static document
+  // already carries them; nodes created if reached via the SPA shell).
+  useEffect(()=>{
+    const previous=document.title;
+    const title="Pornstars — browse the adult performer directory — AfterDark";
+    document.title=title;
+    const pageUrl=`${SITE.baseUrl}/performers/`;
+    const descriptionText="Browse performers from the adult catalogue directory, most popular first, with pictures drawn from listing thumbnails. Adults only, 18+.";
+    const changes=[];
+    const update=(selector,attribute,value)=>{
+      let node=document.head.querySelector(selector);
+      const created=!node;
+      if(!node){
+        node=document.createElement(selector.startsWith("link")?"link":"meta");
+        const match=selector.match(/\[(name|property|rel)="([^"]+)"/);
+        if(match) node.setAttribute(match[1],match[2]);
+        document.head.appendChild(node);
+      }
+      changes.push({node,attribute,old:node.getAttribute(attribute),created});
+      node.setAttribute(attribute,value);
+    };
+    update('link[rel="canonical"]',"href",pageUrl);
+    update('meta[property="og:title"]',"content",title);
+    update('meta[property="og:description"]',"content",descriptionText);
+    update('meta[property="og:url"]',"content",pageUrl);
+    update('meta[property="og:type"]',"content","website");
+    update('meta[property="og:image"]',"content",`${SITE.baseUrl}/og-cover.jpg`);
+    return ()=>{
+      document.title=previous;
+      changes.forEach(({node,attribute,old,created})=>{
+        if(created) node.remove();
+        else if(old==null) node.removeAttribute(attribute);
+        else node.setAttribute(attribute,old);
+      });
+    };
+  },[]);
+  // Robots parity: untouched while loading (the static directive stands),
+  // then index only when the directory actually returned performers.
+  useEffect(()=>{
+    if(loading) return undefined;
+    let node=document.head.querySelector('meta[name="robots"]');
+    const created=!node;
+    if(!node){
+      node=document.createElement("meta");
+      node.setAttribute("name","robots");
+      document.head.appendChild(node);
+    }
+    const previous=node.getAttribute("content");
+    node.setAttribute("content",items.length>0?"index,follow":"noindex,follow");
+    return ()=>{
+      if(created) node.remove();
+      else if(previous==null) node.removeAttribute("content");
+      else node.setAttribute("content",previous);
+    };
+  },[loading,items.length]);
   useEffect(()=>{
     let active=true;setLoading(true);setError("");
     getPerformers({page,perPage:60}).then(d=>{
@@ -568,21 +655,53 @@ const BROWSE_ORDERS = SORTS;
 function BrowsePage({ initialTopic, initialSort = DEFAULT_SORT, sortPage = false, savedIds, toggleSave, ageOk }) {
   const sortLabel = SORTS.find(([v]) => v === initialSort)?.[1];
   useEffect(() => {
-    if (!sortPage) return;
     const previous = document.title;
-    document.title = `${sortLabel} videos — AfterDark`;
-    const canonical = document.querySelector('link[rel="canonical"]');
+    const title = `${sortLabel} videos — AfterDark`;
+    if (sortPage) document.title = title;
+    let canonical = document.querySelector('link[rel="canonical"]');
+    const createdCanonical = !canonical;
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.setAttribute("rel", "canonical");
+      document.head.appendChild(canonical);
+    }
     const description = document.querySelector('meta[name="description"]');
     const oldCanonical = canonical?.getAttribute("href");
     const oldDescription = description?.getAttribute("content");
-    canonical?.setAttribute("href", `${SITE.baseUrl}/videos/${initialSort}/`);
-    description?.setAttribute("content", `${sortLabel} videos in the AfterDark catalogue. Browse listings and search this collection. Adults only, 18+.`);
+    const sortDescription = `${sortLabel} videos in the AfterDark catalogue. Browse listings and search this collection. Adults only, 18+.`;
+    // Canonical (and og:url) always name this exact browser URL: the sort
+    // collection, a topic browser, or the catalogue root.
+    const pageUrl = sortPage
+      ? `${SITE.baseUrl}/videos/${initialSort}/`
+      : initialTopic
+        ? `${SITE.baseUrl}/browse/${String(initialTopic).toLowerCase()}/`
+        : `${SITE.baseUrl}/browse/`;
+    canonical?.setAttribute("href", pageUrl);
+    if (sortPage) description?.setAttribute("content", sortDescription);
+    // Keep the five core OG tags in sync for client-side arrivals/shares.
+    const ogNodes = ["og:title", "og:description", "og:url", "og:type", "og:image"]
+      .map((prop) => document.head.querySelector(`meta[property="${prop}"]`));
+    const oldOg = ogNodes.map((node) => node?.getAttribute("content"));
+    const setOg = (i, value) => ogNodes[i]?.setAttribute("content", value);
+    if (sortPage) {
+      setOg(0, title);
+      setOg(1, sortDescription);
+    }
+    setOg(2, pageUrl);
+    if (sortPage) {
+      setOg(3, "website");
+      setOg(4, `${SITE.baseUrl}/og-cover.jpg`);
+    }
     return () => {
       document.title = previous;
-      if (oldCanonical != null) canonical?.setAttribute("href", oldCanonical);
+      if (createdCanonical) canonical?.remove();
+      else if (oldCanonical != null) canonical?.setAttribute("href", oldCanonical);
       if (oldDescription != null) description?.setAttribute("content", oldDescription);
+      ogNodes.forEach((node, i) => {
+        if (oldOg[i] != null) node?.setAttribute("content", oldOg[i]);
+      });
     };
-  }, [sortPage, sortLabel]);
+  }, [sortPage, sortLabel, initialTopic, initialSort]);
   const [videos,setVideos]=useState([]);
   const [page,setPage]=useState(1);
   const [totalPages,setTotalPages]=useState(1);
@@ -680,6 +799,24 @@ function BrowsePage({ initialTopic, initialSort = DEFAULT_SORT, sortPage = false
 
 function SavedPage({ saved, savedIds, toggleSave, ageOk }) {
   useEffect(() => setRobotsMetaTag("noindex,follow"), []);
+  // Canonical names this private route itself (restored on exit), so a
+  // client-side arrival never leaves the homepage canonical in place.
+  useEffect(() => {
+    let node = document.head.querySelector('link[rel="canonical"]');
+    const created = !node;
+    if (!node) {
+      node = document.createElement("link");
+      node.setAttribute("rel", "canonical");
+      document.head.appendChild(node);
+    }
+    const previous = node.getAttribute("href");
+    node.setAttribute("href", `${SITE.baseUrl}/saved`);
+    return () => {
+      if (created) node.remove();
+      else if (previous == null) node.removeAttribute("href");
+      else node.setAttribute("href", previous);
+    };
+  }, []);
   return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">YOUR LIBRARY</span><h1>Saved listings</h1><p className="subtle">Saved locally in this browser on this device.</p></div></div>
     {saved.length ? <div className="video-grid">{saved.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div> : <div className="empty-state"><BookmarkCheck size={28}/><h3>No saved listings yet</h3><p>Use the heart icon on any listing to add it here.</p><a className="primary-btn" href="/">Explore listings</a></div>}
     <ListingCreatives enabled={ageOk && saved.length > 0}/>

@@ -85,6 +85,24 @@ describe("core discovery flows", () => {
     expect(heading).toBeTruthy();
     expect(container.querySelector('.player-frame iframe').getAttribute('src')).toBe('https://www.eporner.com/embed/x5qpFrPD4CZ/');
     expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/');
+    // All five core OG tags describe the watch page (type included).
+    const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");
+    expect(og("og:title")).toContain("ADN-639 English Subtitle");
+    expect(og("og:description")).toContain("ADN-639 English Subtitle");
+    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/");
+    expect(og("og:type")).toBe("video.other");
+    expect(og("og:image")).toMatch(/^https?:\/\//);
+    // Listing information and About panels carry the verified metadata and
+    // source attribution (exact figures repeat in summary + details rows).
+    expect(screen.getByText("About this listing")).toBeTruthy();
+    expect(screen.getAllByText(/4,487,328/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/25 December 2025/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/1h 56m 42s/).length).toBeGreaterThan(0);
+    const sourceLink = container.querySelector('a[href="https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/"]');
+    expect(sourceLink).toBeTruthy();
+    expect(sourceLink.textContent).toContain("Open original listing");
+    // A keyword that is a real topic hub links to the hub, not search.
+    expect(container.querySelector('.keyword-list a[href="/category/mature/"]')).toBeTruthy();
     expect(screen.queryByText("Catalogue offline")).toBeNull();
   });
 
@@ -263,6 +281,9 @@ describe("core discovery flows", () => {
     });
     const { container } = render(<App />);
     await waitFor(() => expect(container.querySelector(".performer-photo img")).toBeTruthy());
+    // Directory arrival names itself canonically (trailing-slash form).
+    expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute("href"))
+      .toBe("https://afterdark.hyper.co.ke/performers/");
     expect(container.querySelector(".performer-photo img").getAttribute("src")).toBe("https://example.test/ada.jpg");
     expect(screen.getByText("Female performer")).toBeTruthy();
     expect(container.querySelector(".performer-initials")).toBeNull();
@@ -303,6 +324,15 @@ describe("core discovery flows", () => {
 
     // The profile identifies the performer and counts the matched listings only.
     await screen.findByRole("heading", { level: 1, name: "Ada Stone" });
+    // Client-side arrival syncs canonical + the five core OG tags.
+    const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");
+    expect(og("og:title")).toBe("Ada Stone — performer profile — AfterDark");
+    expect(og("og:description")).toContain("Ada Stone performer profile");
+    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/performers/ada-stone/");
+    expect(og("og:type")).toBe("website");
+    expect(og("og:image")).toMatch(/^https?:\/\//);
+    expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute("href"))
+      .toBe("https://afterdark.hyper.co.ke/performers/ada-stone/");
     await waitFor(() => expect(container.querySelectorAll("#profile-videos .video-grid article")).toHaveLength(1));
     expect(screen.getAllByText(/12 listings/).length).toBeGreaterThan(0);
 
@@ -497,6 +527,9 @@ describe("dense catalogue browser", () => {
   it("requests a large page from the search endpoint", async () => {
     searchVideos.mockResolvedValue({ videos: [row(1)], total_pages: 500, total_count: 4606898 });
     const { container } = render(<App />);
+    // Non-sort browse arrival names its own canonical URL.
+    expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute("href"))
+      .toBe("https://afterdark.hyper.co.ke/browse/");
     await waitFor(() => expect(container.querySelector(".video-grid.dense")).toBeTruthy());
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ perPage: 60, page: 1 }));
     expect(screen.getByText(/4\.6M listings match/)).toBeTruthy();
@@ -600,6 +633,11 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
 
     const { container } = render(<App />);
     expect(screen.getByRole("heading", { name: "Adults only" })).toBeTruthy();
+    // The gate overlays the page, so the rendered DOM must keep exactly one
+    // h1 — the page's own. A second h1 from the gate dilutes the heading
+    // signal Google indexes from the rendered DOM.
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.querySelector("h1").textContent).toBe("Adult Video Discovery — Browse by Topic");
     expect(searchVideos).not.toHaveBeenCalled();
     expect(screen.getByText("Baked Prerender Listing")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/bake0000001/");
