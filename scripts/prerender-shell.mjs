@@ -329,7 +329,7 @@ async function findPopulatedCategorySlugs(slugs = []) {
 // all. The static page explains what the browser does and pre-links the
 // strongest topics, so it is indexable and useful with JavaScript off.
 async function writeBrowsePage(topics, populatedHubs = new Set(), sortResults = []) {
-  const canonical = `${BASE}/browse`;
+  const canonical = `${BASE}/browse/`;
   const byCount = [...topics].sort((a, b) => (Number(b.count) || 0) - (Number(a.count) || 0));
   const hubLinks = (byCount.length ? byCount : topics).slice(0, 36).map((t) => {
     const slug = t.slug || String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -392,7 +392,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Browse", canonical]])}
 }
 
 async function writePerformersPage(performers, topics = [], populatedHubs = new Set()) {
-  const canonical = `${BASE}/performers`;
+  const canonical = `${BASE}/performers/`;
   const known = performers.length;
   const copy = [
     "The performer directory is read from the provider's public index, ordered by popularity. It is a name list: the endpoint publishes no profile photos, so the pictures shown on this site are thumbnails taken from listings the provider ties to that performer, and a card falls back to an initials tile when nothing resolves.",
@@ -573,7 +573,7 @@ ${
         },
       ],
     })}</script>
-${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers`], [p.name, canonical]])}
+${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers/`], [p.name, canonical]])}
 </main>`,
     });
     const dir = path.join(DIST, "performers", p.slug);
@@ -781,7 +781,7 @@ async function main() {
   // it here so the crawl directives cannot be clobbered by a later step.
   const additions = [
     { loc: `${BASE}/` },
-    { loc: `${BASE}/browse` },
+    { loc: `${BASE}/browse/` },
     ...staticPagesInfo.indexable.map((loc) => ({ loc })),
     ...(performerInfo.populated ? [{ loc: performerInfo.canonical }] : []),
     ...sortResults.filter((s) => s.populated).map((s) => ({ loc: s.url })),

@@ -90,6 +90,11 @@ describe("persistent watch URLs", () => {
     const sitemap = await read(dist, "sitemap.xml");
     expect(html).toContain(`<link rel="canonical" href="${URL}">`);
     expect(html).toContain(`<meta property="og:url" content="${URL}">`);
+    // Five core OG tags on the watch document; a video page is video.other.
+    expect(html).toContain('<meta property="og:type" content="video.other">');
+    expect(html).toContain(`<meta property="og:image" content="${pinnedWatchListing(ID).default_thumb.src}">`);
+    expect(html).toContain('<meta property="og:title" content="');
+    expect(html).toContain('<meta property="og:description" content="');
     expect(html).toContain('<meta name="robots" content="index,follow">');
     expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
     expect(html).toContain('loading="eager"');
@@ -98,9 +103,26 @@ describe("persistent watch URLs", () => {
     expect(html).toContain(pinnedWatchListing(ID).title);
     const video = structuredData(html).find((item) => item["@type"] === "VideoObject");
     expect(video).toMatchObject({ url: URL, name: pinnedWatchListing(ID).title, thumbnailUrl: [pinnedWatchListing(ID).default_thumb.src], uploadDate: "2025-12-25", duration: "PT1H56M42S", embedUrl: `https://www.eporner.com/embed/${ID}/` });
+    // Original watch-page content built only from verified metadata:
+    // factual About copy, a details table with source attribution, and the
+    // exact figures — with no invented description of the video itself.
+    expect(html).toContain(">About this listing<");
+    expect(html).toContain("Listing details");
+    expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
+    expect(html).toContain("eporner.com");
+    expect(html).toContain("4,487,328");
+    expect(html).toContain("25 December 2025");
+    expect(html).toContain("1h 56m 42s");
+    expect(html).toContain("4.37");
+    // This fixture bakes no other genuinely related listing, so the related
+    // section is omitted rather than padded with unrelated cards.
+    expect(html).not.toContain("Related listings");
     expect(occurrences(sitemap, `<loc>${URL}</loc>`)).toBe(1);
     expect(sitemap).not.toContain(`<loc>https://afterdark.hyper.co.ke/watch/${ID}</loc>`);
-    expect(sitemap).toContain(`<loc>${URL}</loc><lastmod>2025-12-25</lastmod>`);
+    // Option A: sitemap is loc-only (no <lastmod>); the 2025-12-25 publish
+    // date above remains in VideoObject uploadDate, where it is truthful.
+    expect(sitemap).toContain(`<url><loc>${URL}</loc></url>`);
+    expect(sitemap).not.toContain("<lastmod>");
   });
 
   it("allows every crawler while marking empty category hubs noindex and omitting them from the sitemap", async () => {

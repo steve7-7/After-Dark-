@@ -23,7 +23,11 @@ const esc = (value = "") =>
   String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-export const shell = ({ title, description, canonical, image, body, robots = "index,follow", base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
+// Every generated page carries the five core Open Graph tags in <head>
+// (og:title, og:description, og:image, og:url, og:type) so link previews
+// work on any shared URL. `og:type` defaults to the generic "website";
+// only actual video pages (/watch/<id>/) pass "video.other".
+export const shell = ({ title, description, canonical, image, ogType = "website", body, robots = "index,follow", base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -35,7 +39,7 @@ ${VERIFICATION_META}
 <meta name="robots" content="${robots || "index,follow"}">
 <meta name="theme-color" content="#111016">
 <link rel="canonical" href="${esc(canonical)}">
-<meta property="og:type" content="video.other">
+<meta property="og:type" content="${esc(ogType)}">
 <meta property="og:site_name" content="AfterDark">
 <meta property="og:title" content="${esc(title)}">
 <meta property="og:description" content="${esc(description)}">
@@ -83,6 +87,7 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .player-frame{width:100%;aspect-ratio:16/9;background:#050507;border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:14px 0}
 .player-frame iframe{width:100%;height:100%;border:0}
 .meta-row{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:10px 0 4px}
+.fact-list{margin:0 0 6px}.fact-list div{display:grid;grid-template-columns:210px 1fr;gap:12px;padding:7px 0;border-top:1px solid var(--line)}.fact-list dt{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.fact-list dd{font-size:13px}@media(max-width:600px){.fact-list div{grid-template-columns:1fr;gap:2px}}
 .kw{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
 .kw a{display:inline-block;padding:6px 9px;background:#211e27;border:1px solid var(--line);border-radius:6px;color:#c9c3ce;font-size:11px}
 .kw a:hover{border-color:var(--accent);color:#fff}

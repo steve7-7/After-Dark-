@@ -49,6 +49,18 @@ describe("topic page routing", () => {
 
     await screen.findByRole("heading", { level: 1, name: "Amateur" });
     await waitFor(() => expect(container.querySelectorAll(".video-grid article")).toHaveLength(2));
+    // Client-side arrival syncs the five core OG tags to this topic.
+    const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");
+    expect(og("og:title")).toBe("Amateur listings — AfterDark");
+    expect(og("og:description")).toContain("Amateur listings on AfterDark");
+    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/category/amateur/");
+    expect(og("og:type")).toBe("website");
+    expect(og("og:image")).toBe("https://afterdark.hyper.co.ke/og-cover.jpg");
+    // Canonical names this hub (not the homepage we arrived from), and
+    // robots settles to index,follow once populated results are in.
+    expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute("href"))
+      .toBe("https://afterdark.hyper.co.ke/category/amateur/");
+    await waitFor(() => expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("index,follow"));
     // The topic is searched for by name, not by the raw slug.
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "Amateur", page: 1, perPage: 60 }));
     expect(screen.getByText(/72 listings/)).toBeTruthy();

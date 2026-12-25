@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -51,8 +51,8 @@ beforeAll(async () => {
             },
             {
               id: "bbbbbbbbbbb",
-              title: "Undated Listing",
-              added: "",
+              title: "Older Listing",
+              added: "2025-10-05 09:00:00",
               length_min: "08:15",
               length_sec: 495,
               views: 18000,
@@ -162,21 +162,29 @@ describe("SEO policy helpers", () => {
       .toBe('<head><meta name="robots" content="noindex,follow"></head>');
   });
 
-  it("builds clean Sitemaps 0.9 XML without changefreq, priority, or cross-domain image tags", () => {
+  it("builds clean Sitemaps 0.9 XML without lastmod, changefreq, priority, or cross-domain image tags", () => {
+    // Option A: <lastmod> is omitted entirely. Even when a caller supplies a
+    // date (e.g. a listing publish date, which is NOT the page's modification
+    // date), the builders must ignore it — a frozen/stale date suppresses
+    // re-crawls of changed pages, and a build date would be fake.
     const xml = buildSitemapXml([
-      { loc: `${BASE}/`, lastmod: "2026-12-24" }, // root lastmod stripped
+      { loc: `${BASE}/`, lastmod: "2026-12-24" },
       { loc: `${BASE}/watch/aaaaaaaaaaa/`, lastmod: "2025-11-10" },
       { loc: `${BASE}/watch/bbbbbbbbbbb/`, lastmod: "" },
       { loc: `${BASE}/live/room/` },
-    ], { rootLoc: `${BASE}/` });
+    ]);
     expect(xml).not.toMatch(/<changefreq>|<priority>|xmlns:image|<image:image/);
+    expect(xml).not.toContain("<lastmod>");
     expect(xml).toContain(`<loc>${BASE}/</loc></url>`);
-    expect(xml).not.toMatch(new RegExp(`<loc>${BASE}/</loc><lastmod>`));
-    expect(xml).toContain(`<loc>${BASE}/watch/aaaaaaaaaaa/</loc><lastmod>2025-11-10</lastmod></url>`);
+    expect(xml).toContain(`<loc>${BASE}/watch/aaaaaaaaaaa/</loc></url>`);
     expect(xml).toContain(`<loc>${BASE}/watch/bbbbbbbbbbb/</loc></url>`);
 
-    const updated = removeSitemapUrls(appendSitemapUrls(xml, [{ loc: `${BASE}/live/` }]), [`${BASE}/live/room/`]);
-    expect(updated).toContain(`<loc>${BASE}/live/</loc>`);
+    const updated = removeSitemapUrls(
+      appendSitemapUrls(xml, [{ loc: `${BASE}/live/`, lastmod: "2026-12-24" }, { loc: `${BASE}/live/` }]),
+      [`${BASE}/live/room/`],
+    );
+    expect(updated).toContain(`<loc>${BASE}/live/</loc></url>`);
+    expect(updated).not.toContain("<lastmod>");
     expect(updated).not.toContain(`<loc>${BASE}/live/room/</loc>`);
   });
 });
@@ -199,6 +207,21 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     }
   });
 
+  it("gives every public static page the five core OG tags matching its canonical", async () => {
+    for (const file of ["about.html", "privacy.html", "terms.html", "contact.html", "report.html"]) {
+      const html = await readFile(path.join(ROOT, "public", file), "utf8");
+      const head = html.split("</head>")[0];
+      const canonical = head.match(/<link rel="canonical" href="([^"]+)">/)?.[1];
+      expect(canonical, `${file} needs a canonical for og:url`).toBeTruthy();
+      for (const prop of ["og:title", "og:description", "og:image", "og:url", "og:type"]) {
+        expect(head, `${file} must contain ${prop}`).toContain(`property="${prop}"`);
+      }
+      expect(head).toContain(`<meta property="og:url" content="${canonical}">`);
+      expect(head).toContain('<meta property="og:type" content="website">');
+      expect(head).toContain('<meta property="og:image" content="https://afterdark.hyper.co.ke/og-cover.jpg">');
+    }
+  });
+
   it("fixes all 5 sitemap & SEO issues in the generated dist/ output", async () => {
     const dist = await runFullBuild();
     const sitemap = await read(dist, "sitemap.xml");
@@ -207,13 +230,110 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     expect(sitemap).not.toMatch(/xmlns:image|<image:image|<image:loc|static\.example\/cdn/);
     expect(sitemap).not.toMatch(/<changefreq>|<priority>/);
 
-    // Fix 1: honest <lastmod> only on /watch/<id>/ with valid publish date; never today on static/hubs/undated watch.
-    expect(sitemap).toContain(`<url><loc>${BASE}/watch/aaaaaaaaaaa/</loc><lastmod>2025-11-10</lastmod></url>`);
+    // Fix 1 (Option A): no <lastmod> anywhere in the sitemap. Dated and
+    // undated watch pages, hubs, static pages and /live/ are all loc-only —
+    // a stale publish date must never masquerade as a page modification date.
+    expect(sitemap).not.toContain("<lastmod>");
+    expect(sitemap).toContain(`<url><loc>${BASE}/watch/aaaaaaaaaaa/</loc></url>`);
     expect(sitemap).toContain(`<url><loc>${BASE}/watch/bbbbbbbbbbb/</loc></url>`);
-    expect(sitemap).not.toContain(`<loc>${BASE}/watch/bbbbbbbbbbb/</loc><lastmod>`);
-    expect(sitemap).not.toMatch(new RegExp(`<loc>${BASE}/</loc><lastmod>`));
-    expect(sitemap).not.toMatch(new RegExp(`<loc>${BASE}/category/amateur/</loc><lastmod>`));
-    expect(sitemap).not.toMatch(new RegExp(`<loc>${BASE}/live/</loc><lastmod>`));
+    expect(sitemap).toContain(`<url><loc>${BASE}/</loc></url>`);
+    expect(sitemap).toContain(`<url><loc>${BASE}/category/amateur/</loc></url>`);
+    expect(sitemap).toContain(`<url><loc>${BASE}/live/</loc></url>`);
+    // The publish date is not lost — it still appears where it is truthful:
+    // as uploadDate in the dated listing's VideoObject structured data.
+    const watchHtml = await read(dist, "watch/aaaaaaaaaaa/index.html");
+    expect(watchHtml).toContain('"uploadDate":"2025-11-10"');
+    // Watch pages carry original, metadata-derived content: factual About
+    // copy, a Listing details table with source attribution, and related
+    // listings genuinely sharing this listing's topic (both fixtures are
+    // Amateur). Exact figures come from the fixture payload.
+    expect(watchHtml).toContain(">About this listing<");
+    expect(watchHtml).toContain("42,000");
+    expect(watchHtml).toContain("10 November 2025");
+    expect(watchHtml).toContain("10m 5s");
+    expect(watchHtml).toContain("Listing details");
+    expect(watchHtml).toContain("aaaaaaaaaaa");
+    expect(watchHtml).toContain("Related listings");
+    expect(watchHtml).toContain('href="/watch/bbbbbbbbbbb/"');
+
+    // Five core OG tags in <head> on every generated document. The only
+    // exceptions: 404.html omits og:url by design (it must not claim an
+    // arbitrary missing URL is the homepage), and the hash-named
+    // verification token files are plain tokens, not documents.
+    const CORE_OG = ["og:title", "og:description", "og:image", "og:url", "og:type"];
+    const TOKEN_FILES = new Set([
+      "927b39da44c5e216e849e634e486d0f0cc9aaa2f.html",
+      "ea71ca6b838074d35953e7d94d97a27941fb6f90.html",
+    ]);
+    const htmlFiles = [];
+    const walk = async (dir) => {
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(full);
+        else if (entry.name.endsWith(".html")) htmlFiles.push(path.relative(dist, full));
+      }
+    };
+    await walk(dist);
+    expect(htmlFiles.length).toBeGreaterThan(0);
+    // P0: canonical + robots directives must agree with the sitemap and with
+    // each page's own URL, on every generated document. 404.html is the one
+    // designed exception (no canonical, never in the sitemap).
+    const sitemapLocs = new Set([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]));
+    const expectedUrl = (rel) => {
+      if (rel === "index.html") return `${BASE}/`;
+      if (rel === "404.html") return null;
+      let m;
+      if ((m = rel.match(/^category\/(.+)\/page\/(\d+)\/index\.html$/))) return `${BASE}/category/${m[1]}/page/${m[2]}/`;
+      if ((m = rel.match(/^category\/(.+)\/index\.html$/))) return `${BASE}/category/${m[1]}/`;
+      if ((m = rel.match(/^watch\/(.+)\/index\.html$/))) return `${BASE}/watch/${m[1]}/`;
+      if ((m = rel.match(/^performers\/(.+)\/index\.html$/))) return `${BASE}/performers/${m[1]}/`;
+      if ((m = rel.match(/^videos\/(.+)\/index\.html$/))) return `${BASE}/videos/${m[1]}/`;
+      if ((m = rel.match(/^live\/(.+)\/index\.html$/))) return `${BASE}/live/${m[1]}/`;
+      if (rel === "category/index.html") return `${BASE}/category/`;
+      if (rel === "live/index.html") return `${BASE}/live/`;
+      if (rel === "browse/index.html") return `${BASE}/browse/`;
+      if (rel === "performers/index.html") return `${BASE}/performers/`;
+      if (/^\w+\.html$/.test(rel)) return `${BASE}/${rel}`;
+      return null;
+    };
+    for (const rel of htmlFiles) {
+      if (TOKEN_FILES.has(rel)) continue;
+      const html = await read(dist, rel);
+      const head = html.split("</head>")[0];
+      for (const prop of CORE_OG) {
+        if (rel === "404.html" && prop === "og:url") continue;
+        expect(head, `${rel} must contain ${prop}`).toContain(`property="${prop}"`);
+      }
+      expect((html.match(/<h1[\s>]/g) || []).length, `${rel} must have exactly one h1`).toBe(1);
+      const cans = [...head.matchAll(/<link rel="canonical" href="([^"]+)"\s*\/?>/g)].map((m) => m[1]);
+      if (rel === "404.html") {
+        expect(cans, "404.html must not claim a canonical URL").toEqual([]);
+        continue;
+      }
+      const exp = expectedUrl(rel);
+      expect(exp, `unmapped generated file ${rel}`).toBeTruthy();
+      expect(cans, `${rel} must declare exactly its own URL as canonical`).toEqual([exp]);
+      const ogUrl = head.match(/property="og:url" content="([^"]+)"/)?.[1];
+      if (ogUrl) expect(ogUrl, `${rel} og:url must equal its canonical`).toBe(exp);
+      const robots = head.match(/name="robots" content="([^"]+)"/)?.[1] || "";
+      if (/noindex/.test(robots)) {
+        expect(sitemapLocs.has(exp), `${rel} is noindex but present in sitemap.xml`).toBe(false);
+      } else {
+        expect(sitemapLocs.has(exp), `${rel} is indexable but missing from sitemap.xml`).toBe(true);
+      }
+    }
+    // og:type is "website" generically and "video.other" only on watch pages.
+    expect(watchHtml).toContain('<meta property="og:type" content="video.other">');
+    const hubHead = (await read(dist, "category/amateur/index.html")).split("</head>")[0];
+    expect(hubHead).toContain('<meta property="og:type" content="website">');
+    // Category differentiation: the hub prose carries its factual added-date
+    // span, and page 1 slices a newest-additions grid (added-date order,
+    // 10 Nov 2025 listing before 5 Oct 2025) distinct from most-popular.
+    const hubFull = await read(dist, "category/amateur/index.html");
+    expect(hubFull).toContain("between 5 October 2025 and 10 November 2025");
+    expect(hubFull).toContain("Newest additions on this hub");
+    const newestSection = hubFull.split("Newest additions on this hub")[1] || "";
+    expect(newestSection.indexOf("/watch/aaaaaaaaaaa/")).toBeLessThan(newestSection.indexOf("/watch/bbbbbbbbbbb/"));
 
     // Hub prose is deterministic (no nightly build date injected into copy).
     const hubHtml = await read(dist, "category/amateur/index.html");

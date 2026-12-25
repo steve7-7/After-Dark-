@@ -229,10 +229,16 @@ function Rooms({ username, via, check }) {
 export default function LiveCams({ username, via, ageOk, enabled, check = false }) {
   const page = username === null ? LIVE_DIRECTORY : LIVE_ROOM;
   useEffect(() => {
-    const canonical = document.head.querySelector('link[rel="canonical"]');
+    let canonical = document.head.querySelector('link[rel="canonical"]');
+    const createdCanonical = !canonical;
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.setAttribute("rel", "canonical");
+      document.head.appendChild(canonical);
+    }
     // When arriving via a built /live/ document the initial head belongs to
     // Live Cams, not Discover. Restore Discover's metadata when leaving it.
-    const direct = canonical && LIVE_PATH.test(new URL(canonical.href, document.baseURI).pathname);
+    const direct = !createdCanonical && LIVE_PATH.test(new URL(canonical.href, document.baseURI).pathname);
     const homeTitle = SITE.homeTitle;
     const title = `${page.title} — ${SITE.name}`;
     const url = SITE.baseUrl + page.path;
@@ -251,7 +257,12 @@ export default function LiveCams({ username, via, ageOk, enabled, check = false 
     update(document.head.querySelector('meta[property="og:title"]'), "content", title, homeTitle);
     update(document.head.querySelector('meta[property="og:url"]'), "content", url, `${SITE.baseUrl}/`);
     update(document.head.querySelector('meta[property="og:description"]'), "content", page.description, SITE.description);
-    return () => changes.forEach(restore => restore());
+    update(document.head.querySelector('meta[property="og:type"]'), "content", "website", "website");
+    update(document.head.querySelector('meta[property="og:image"]'), "content", `${SITE.baseUrl}/og-cover.jpg`, `${SITE.baseUrl}/og-cover.jpg`);
+    return () => {
+      changes.forEach(restore => restore());
+      if (createdCanonical) canonical.remove();
+    };
   }, [page]);
 
   return <main className="live-page">

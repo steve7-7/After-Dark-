@@ -15,7 +15,7 @@ import VideoCard from "./VideoCard";
 import ListingCreatives from "./ListingCreatives";
 import { searchVideos } from "./api";
 import { DEFAULT_SORT, SORTS } from "./sorts";
-import { snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy, relatedTopicsFor } from "./content";
+import { SITE, snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy, relatedTopicsFor, formatListingDate } from "./content";
 import { collectionBySlug, resolveCollectionPage, mergeCollectionResults } from "./collections";
 import { matchesProduction, PRODUCTION, PRODUCTION_OPTIONS } from "./production";
 
@@ -92,13 +92,66 @@ export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, 
   // land on the same page of the same topic.
   useEffect(() => {
     const previous = document.title;
-    document.title = `${topicName} listings — AfterDark`;
-    if (typeof document !== "undefined") {
-      const description = document.querySelector('meta[name="description"]');
-      if (description) description.setAttribute("content", `${topicName} listings on AfterDark: live catalogue results, refreshed as you page. Adults only, 18+.`);
+    const title = `${topicName} listings — AfterDark`;
+    document.title = title;
+    if (typeof document === "undefined") return () => { document.title = previous; };
+    // Keep canonical, meta description and the five core OG tags in sync
+    // for client-side arrivals (the static document already carries them;
+    // nodes are created if this route was reached via the SPA shell).
+    // Canonical always points at the page-1 hub URL, including while paging.
+    const descriptionText = `${topicName} listings on AfterDark: live catalogue results, refreshed as you page. Adults only, 18+.`;
+    const canonicalUrl = `${SITE.baseUrl}/category/${String(slug).toLowerCase()}/`;
+    const changes = [];
+    const update = (selector, attribute, value) => {
+      let node = document.head.querySelector(selector);
+      const created = !node;
+      if (!node) {
+        node = document.createElement(selector.startsWith("link") ? "link" : "meta");
+        const match = selector.match(/\[(name|property|rel)="([^"]+)"/);
+        if (match) node.setAttribute(match[1], match[2]);
+        document.head.appendChild(node);
+      }
+      changes.push({ node, attribute, old: node.getAttribute(attribute), created });
+      node.setAttribute(attribute, value);
+    };
+    update('link[rel="canonical"]', "href", canonicalUrl);
+    update('meta[name="description"]', "content", descriptionText);
+    update('meta[property="og:title"]', "content", title);
+    update('meta[property="og:description"]', "content", descriptionText);
+    update('meta[property="og:url"]', "content", canonicalUrl);
+    update('meta[property="og:type"]', "content", "website");
+    update('meta[property="og:image"]', "content", `${SITE.baseUrl}/og-cover.jpg`);
+    return () => {
+      document.title = previous;
+      changes.forEach(({ node, attribute, old, created }) => {
+        if (created) node.remove();
+        else if (old == null) node.removeAttribute(attribute);
+        else node.setAttribute(attribute, old);
+      });
+    };
+  }, [topicName, slug]);
+
+  // Robots parity for client-side arrivals: while loading, the document's
+  // own directive stands (the static hub already says index/noindex
+  // correctly); once results settle, an empty hub says noindex,follow and
+  // a populated one index,follow — mirroring the static thin-page rule.
+  useEffect(() => {
+    if (typeof document === "undefined" || loading) return undefined;
+    let node = document.head.querySelector('meta[name="robots"]');
+    const created = !node;
+    if (!node) {
+      node = document.createElement("meta");
+      node.setAttribute("name", "robots");
+      document.head.appendChild(node);
     }
-    return () => { document.title = previous; };
-  }, [topicName]);
+    const previous = node.getAttribute("content");
+    node.setAttribute("content", videos.length > 0 ? "index,follow" : "noindex,follow");
+    return () => {
+      if (created) node.remove();
+      else if (previous == null) node.removeAttribute("content");
+      else node.setAttribute("content", previous);
+    };
+  }, [loading, videos.length]);
 
   async function fetchPage(nextPage, { append = false } = {}) {
     const id = ++requestId.current;
@@ -188,12 +241,17 @@ export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, 
     }
   }
 
-  const copy = useMemo(() => topicCopy({
-    name: topicName,
-    count: videos.length,
-    totalViews: videos.reduce((sum, v) => sum + (Number(v.views) || 0), 0),
-    leadTitle: [...videos].sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))[0]?.title,
-  }), [topicName, videos]);
+  const copy = useMemo(() => {
+    const addedDates = videos.map((v) => (formatListingDate(v.added) ? String(v.added).slice(0, 10) : "")).filter(Boolean).sort();
+    return topicCopy({
+      name: topicName,
+      count: videos.length,
+      totalViews: videos.reduce((sum, v) => sum + (Number(v.views) || 0), 0),
+      leadTitle: [...videos].sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))[0]?.title,
+      oldestAdded: addedDates.length ? formatListingDate(addedDates[0]) : undefined,
+      newestAdded: addedDates.length ? formatListingDate(addedDates[addedDates.length - 1]) : undefined,
+    });
+  }, [topicName, videos]);
 
   const siblings = useMemo(() => {
     const base = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;

@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
   isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotPerformers, snapshotProfiles,
-  rankTopicsForDepth, hubDepthTier, relatedTopicsFor,
+  rankTopicsForDepth, hubDepthTier, relatedTopicsFor, listingCopy, formatListingDuration, formatListingDate,
 } from "../src/content.js";
 import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
@@ -75,6 +75,12 @@ const FALLBACK_CATEGORIES = CONTENT_FALLBACK_CATEGORIES.map((c) => ({
 const esc = (s = "") =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+// Mirrors performerSlug in src/performers.js, which cannot be imported from
+// this Node script (it pulls in ./api via an extensionless specifier).
+const performerSlug = (name = "") =>
+  String(name).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+    .replace(/\s+/g, "-").replace(/^-|-$/g, "").slice(0, 80);
 
 // JSON safe to embed inside <script type="application/ld+json">
 const ld = (obj) => JSON.stringify(obj).replace(/</g, "\\u003c");
@@ -362,6 +368,36 @@ async function main() {
   }
   console.log(`SEO: ${videoIndex.size} unique videos to prerender`);
 
+  // Related listings for watch pages, computed from the baked index itself:
+  // listings sharing this listing's topics (strongest signal) or keywords,
+  // ordered by recorded views. Deterministic, and empty when nothing in the
+  // build genuinely relates — never padded with unrelated listings.
+  const keywordSets = new Map(
+    [...videoIndex.entries()].map(([id, { video }]) => [
+      id,
+      new Set(String(video.keywords || "").split(",").map((k) => k.trim().toLowerCase()).filter(Boolean)),
+    ]),
+  );
+  const relatedFor = (selfId, cats) => {
+    const selfKw = keywordSets.get(selfId) || new Set();
+    const scored = [];
+    for (const { video: other, cats: otherCats } of videoIndex.values()) {
+      if (!other || other.id === selfId) continue;
+      let sharedCats = 0;
+      for (const s of cats) if (otherCats.has(s)) sharedCats += 1;
+      const otherKw = keywordSets.get(other.id) || new Set();
+      let sharedKw = 0;
+      for (const k of selfKw) if (otherKw.has(k)) sharedKw += 1;
+      const score = sharedCats * 10 + sharedKw;
+      if (score > 0) scored.push({ other, score });
+    }
+    scored.sort((a, b) =>
+      b.score - a.score
+      || (Number(b.other.views) || 0) - (Number(a.other.views) || 0)
+      || String(a.other.id).localeCompare(String(b.other.id)));
+    return scored.slice(0, 8).map((s) => s.other);
+  };
+
   // 2) prerender /watch/<id>/ detail pages
   let watchWritten = 0;
   await mapConcurrent([...videoIndex.values()], 8, async ({ video: v, cats }) => {
@@ -391,9 +427,54 @@ async function main() {
       url: canonical,
       ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
+    // Original, verifiable page content beyond the provider's raw fields:
+    // factual copy built only from supplied metadata (listingCopy), a
+    // details table with source attribution, keyword links that point at
+    // real topic hubs where one exists, performers when the payload names
+    // any, and related listings computed from this build's own index.
+    // Nothing here invents a description of the video's content.
+    const topicNames = [...cats].map((s) =>
+      categories.find((c) => c.slug === s)?.name || COLLECTIONS.find((c) => c.slug === s)?.name || s);
+    const copy = listingCopy({
+      title: v.title, views: v.views, rate: v.rate, added: v.added,
+      length_sec: v.length_sec, length_min: v.length_min, topics: topicNames,
+    });
+    const durationText = formatListingDuration(v);
+    const exactViews = Number(v.views) > 0 ? Number(v.views).toLocaleString("en-US") : "";
+    let sourceHost = "";
+    try { sourceHost = v.url ? new URL(v.url).hostname.replace(/^www\./, "") : ""; } catch { sourceHost = ""; }
+    const detailRows = [
+      v.url && /^https?:\/\//i.test(v.url)
+        ? ["Original listing", `<a href="${esc(v.url)}" rel="noreferrer nofollow">Open at ${esc(sourceHost || "the source")} ↗</a>`]
+        : ["Source", "Eporner API (provider catalogue)"],
+      ["Listing ID", esc(v.id)],
+      uploadDate ? ["Added to provider catalogue", esc(formatListingDate(uploadDate))] : null,
+      durationText ? ["Duration", esc(durationText)] : null,
+      exactViews ? ["Views when this page was built", esc(exactViews)] : null,
+      v.rate ? ["Provider rating", esc(v.rate)] : null,
+    ].filter(Boolean);
+    const factsHtml = detailRows
+      .map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`)
+      .join("");
+    const kwLinks = kw.slice(0, 12).map((k) => {
+      const slug = String(k).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      return slug && availableSlugs.has(slug)
+        ? `<a href="/category/${esc(slug)}/">${esc(k)}</a>`
+        : `<a rel="nofollow" href="/?q=${encodeURIComponent(k)}">${esc(k)}</a>`;
+    }).join("");
+    const stars = (Array.isArray(v.pornstars) ? v.pornstars : []).filter((p) => p?.name);
+    const starLinks = stars
+      .map((p) => `<a class="pill" href="/performers/${esc(performerSlug(p.name))}/">${esc(p.name)}</a>`)
+      .join(" ");
+    const related = relatedFor(v.id, cats);
+    const relatedHtml = related.length
+      ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
+      : "";
     const html = shell({
       title, description, canonical,
       image: v.default_thumb?.src,
+      // A watch page is a video object; every other shell page is "website".
+      ogType: "video.other",
       body: `<main class="wrap">
 <p><a href="/">← Back to discover</a></p>
 ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${esc(v.title || "Video player")}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="eager"></iframe></div>` : ""}
@@ -404,11 +485,18 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
   <span>${esc(v.length_min || "—")}</span>
   ${uploadDate ? `<span>Added ${esc(uploadDate)}</span>` : ""}
 </div>
+<h2 style="margin:22px 0 8px;font-size:15px">About this listing</h2>
+<p class="sub">${esc(copy.summary)}</p>
+<p class="sub">${esc(copy.guidance)}</p>
+<h2 style="margin:22px 0 8px;font-size:15px">Listing details</h2>
+<dl class="fact-list">${factsHtml}</dl>
 <div class="notice">18+ adults only. Title, thumbnail and player are supplied by a third-party provider through its public API. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
-<div class="kw">${kw.slice(0, 12).map((k) => `<a rel="nofollow" href="/?q=${encodeURIComponent(k)}">${esc(k)}</a>`).join("")}</div>
+<h2 style="margin:22px 0 8px;font-size:15px">Keywords</h2>
+<div class="kw">${kwLinks || "<span>No keywords recorded for this listing.</span>"}</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Appears in</h2>
 <div class="meta-row">${catLinks || '<span class="pill">catalogue</span>'}</div>
-<p style="margin-top:18px"><a href="${esc(v.url || "#")}" rel="noreferrer nofollow">Open source listing ↗</a></p>
+${stars.length ? `<h2 style="margin:22px 0 8px;font-size:15px">Performers</h2>\n<div class="meta-row">${starLinks}</div>` : ""}
+${relatedHtml}
 <script type="application/ld+json">${ld(videoLd)}</script>
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
@@ -497,6 +585,19 @@ ${collectionBlock}
               : `<a href="${esc(hubCanonical(n).replace(BASE, ""))}">${n}</a>`)).join(" ")}</nav>`
         : "";
       const hubPopulated = all.length > 0;
+      // Differentiating slice for page 1: this hub's most recently added
+      // baked listings (by provider-added date), when at least two carry a
+      // valid date. Derived from real metadata — a different cut of the
+      // catalogue than the most-popular grid, so hubs do not all repeat the
+      // same popularity ordering with only the title swapped.
+      const newest = pageNo === 1
+        ? all.map((v) => ({ v, d: listingDate(v.added) })).filter((x) => x.d)
+            .sort((a, b) => b.d.localeCompare(a.d) || (Number(b.v.views) || 0) - (Number(a.v.views) || 0))
+            .slice(0, 6).map((x) => x.v)
+        : [];
+      const newestHtml = newest.length >= 2
+        ? `<h2 style="margin:22px 0 8px;font-size:15px">Newest additions on this hub</h2>\n<p class="sub">The most recently added listings baked into this hub, ordered by the date each was added to the provider catalogue.</p>\n<div class="grid">${newest.map(videoCard).join("\n")}</div>`
+        : "";
       const html = shell({
         title, description, canonical,
         // Empty hubs remain reachable so internal links never 404, but carry
@@ -509,12 +610,15 @@ ${(() => {
   const lead = [...videos].sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))[0];
   const longest = videos.map((v) => v.length_min).filter(Boolean).filter((m) => /^\d+:\d{2}$/.test(m))
     .sort((a, b) => Number(b.split(":")[0]) - Number(a.split(":")[0]))[0];
+  const addedDates = all.map((v) => listingDate(v.added)).filter(Boolean).sort();
   const copy = topicCopy({
     name: cat.name,
     count: videos.length,
     totalViews: videos.reduce((sum, v) => sum + (Number(v.views) || 0), 0),
     longest,
     leadTitle: lead?.title,
+    oldestAdded: addedDates.length ? formatListingDate(addedDates[0]) : undefined,
+    newestAdded: addedDates.length ? formatListingDate(addedDates[addedDates.length - 1]) : undefined,
   });
   // Page 1 carries the hub prose; later pages add their own line so they are
   // not near-duplicates of page 1 with a different grid.
@@ -529,6 +633,7 @@ ${(() => {
 })()}
 <div class="notice">18+ adults only. Third-party metadata and thumbnails; listings may be mismatched, mislabeled or low quality. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
+${newestHtml}
 ${pager}
 ${buildRelatedTopicsNav(cat.slug)}
 <script type="application/ld+json">${ld(itemList)}</script>
@@ -703,16 +808,20 @@ ${sections}
 
   // 5) sitemap.xml — clean Sitemaps 0.9 XML aligned with modern Google rules:
   //  * only canonical, indexable, populated 200-status URLs (no empty hubs, no unfinished templates);
-  //  * <lastmod> only when we have a verified content date (e.g. listing publish date on /watch/<id>/),
-  //    never stamped to "today" on every nightly build;
+  //  * no <lastmod> at all: the stateless nightly build has no verifiable
+  //    per-page modification date. A listing's provider publish date is not
+  //    the page's last-modified date (it would stay frozen on /watch/<id>/
+  //    while the page changes nightly — a stale signal that suppresses
+  //    re-crawls), and stamping "today" would be fake. Omit entirely;
+  //    the publish date remains truthful as VideoObject `uploadDate`.
   //  * no <changefreq>, no <priority>, and no cross-domain <image:image> entries.
   const staticPageCandidates = [
-    "/", "/category/", "/performers", "/browse",
+    "/", "/category/", "/performers/", "/browse/",
     "/about.html", "/privacy.html", "/terms.html", "/contact.html", "/report.html",
   ];
   const staticPages = [];
   for (const pagePath of staticPageCandidates) {
-    if (pagePath === "/performers") {
+    if (pagePath === "/performers/") {
       if (snapshotPerformers.length > 0) staticPages.push(pagePath);
       continue;
     }
@@ -757,14 +866,12 @@ ${sections}
     ...snapshotProfiles.map((p) => ({ loc: `${BASE}/performers/${p.slug}/` })),
     // Continuation pages. Only listed when they hold real listings.
     ...extraPages.map((p) => ({ loc: `${BASE}/category/${p.slug}/page/${p.page}/` })),
-    ...[...videoIndex.values()].map(({ video: v }) => ({
-      loc: watchUrl(v.id),
-      // Emit lastmod only when the provider supplies a valid calendar publish date;
-      // otherwise omit rather than faking today's build date.
-      lastmod: listingDate(v.added),
-    })),
+    // No <lastmod> on watch pages either: `v.added` is the provider publish
+    // date, not this page's modification date (see note above). It is still
+    // emitted truthfully as `uploadDate` in the VideoObject JSON-LD.
+    ...[...videoIndex.values()].map(({ video: v }) => ({ loc: watchUrl(v.id) })),
   ];
-  const sitemap = buildSitemapXml(urls, { rootLoc: `${BASE}/` });
+  const sitemap = buildSitemapXml(urls);
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
 
   // 6) feed.xml — the newest listings as an RSS digest. Built from the same
@@ -826,8 +933,8 @@ Sitemap: ${BASE}/sitemap.xml
 ## Pages
 - [Home](${BASE}/): search the full catalogue
 - [All topics](${BASE}/category/): A–Z index of ${generated.length} topic hubs
-- [Browse](${BASE}/browse): dense catalogue browser over every listing
-- [Pornstars](${BASE}/performers): the performer directory
+- [Browse](${BASE}/browse/): dense catalogue browser over every listing
+- [Pornstars](${BASE}/performers/): the performer directory
 - [Live Cams](${BASE}/live/): public live room directory
 - [Newest listings](${BASE}/feed.xml): RSS feed of the latest additions
 - [About](${BASE}/about.html): what this site is and how the catalogue works
