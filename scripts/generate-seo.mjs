@@ -924,15 +924,15 @@ ${feedItems.map((v) => {
 Allow: /
 
 # Search, sort and filter URLs are duplicates of the catalogue front page.
-allow: /?q=
-allow: /?sort=
-allow: /?page=
-allow: /performers?page=
-allow: /*?q=
-allow: /*&sort=
-allow: /*&duration=
-allow: /*?production=
-allow: /*&production=
+Allow: /?q=
+Allow: /?sort=
+Allow: /?page=
+Allow: /performers?page=
+Allow: /*?q=
+Allow: /*&sort=
+Allow: /*&duration=
+Allow: /*?production=
+Allow: /*&production=
 
 # AI answer-engine crawlers: explicitly allowed so they can cite these pages.
 
