@@ -84,7 +84,7 @@ async function generate(state, { archive = false } = {}) {
       AFTERDARK_DIST: dist,
       AFTERDARK_API: `http://127.0.0.1:${port}`,
       AFTERDARK_MAX_REQUESTS: "2",
-      AFTERDARK_REQUIRE_SNAPSHOT: "0",
+      AFTERDARK_REQUIRE_LISTINGS: "0",
       // Fixture builds stay hermetic unless the test opts into the archive.
       AFTERDARK_ARCHIVE_LISTINGS: archive ? "1" : "0",
       ...(archive ? { AFTERDARK_ARCHIVE_URL: `http://127.0.0.1:${port}/archive` } : {}),

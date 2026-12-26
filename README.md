@@ -29,10 +29,12 @@ markup rather than an empty JavaScript shell:
 
 ```bash
 npm run build
-# 1. scripts/fetch-content.mjs   -> src/snapshot.js (listings + topics, best effort)
-# 2. vite build                  -> dist/ assets and the app shell
-# 3. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
-# 4. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
+# 1. vite build                  -> dist/ assets and the app shell
+# 2. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
+# 3. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
+# Build-time fallback data (homepage listings, directory, profiles, topic
+# page-1s) is read from the stored archive on the videos-data branch and
+# embedded in the prerendered documents — there is no snapshot bundle.
 npm run preview
 ```
 
@@ -69,8 +71,9 @@ Why this matters:
   therefore derives a picture from a listing thumbnail the provider ties to that
   performer (a title match, then a row whose `pornstars` list names them), caches
   the result in `sessionStorage`, and falls back to a colour-coded initials tile
-  when nothing resolves. `scripts/fetch-content.mjs` also stores a thumbnail per
-  performer at build time so the first paint already has images.
+  when nothing resolves. The archive sweep also stores a thumbnail per
+  performer, which the prerenderer embeds in the `/performers/` document so
+  the first paint already has images.
 - **A topic is a destination, not a query.** `/category/<slug>/` is generated at
   build time as a self-canonical document (`generate-seo.mjs`) *and* served by
   the app (`src/TopicPage.jsx`). Homepage chips and sidebar rows are real links
@@ -85,19 +88,17 @@ Why this matters:
   on the PR that builds it).
 - **Request budget is spent where it pays.** Rather than giving all 108 hubs the
   same shallow slice, `rankTopicsForDepth` in `src/content.js` orders topics by
-  reported count, then by snapshot mentions, then by name, and assigns a depth:
+  reported count, then by stored-listing mentions, then by name, and assigns a depth:
   the top 8 get 8 pages, the next 16 get 4, the rest 1. `generate-seo.mjs` then
   fetches every hub's page 1 first, and spends what is left deepening hubs in
   ranked order — so the head of the list gets a real archive and the tail stays
-  an honest single page. `AFTERDARK_REQUIRE_SNAPSHOT=1` fails a build that would
+  an honest single page. `AFTERDARK_REQUIRE_LISTINGS=1` fails a build that would
   ship empty hubs (the default only warns).
 
-  `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only. It is
-  deliberately not raised to cover everything the build does: `fetch-content.mjs`
-  makes about 21 of its own calls that the cap does not govern, so the real
-  per-deploy figure is budget + ~21. A malformed value falls back to the default
-  with a warning rather than turning into `NaN`, which would disable the cap
-  entirely.
+  `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only: it is
+  the whole provider request budget for a deploy build now that the snapshot
+  step is gone. A malformed value falls back to the default with a warning
+  rather than turning into `NaN`, which would disable the cap entirely.
 - **Indexable pages beyond the homepage.** `/performers` is prerendered with
   directory copy and a performer grid (thumbnails where resolved, initials
   tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the

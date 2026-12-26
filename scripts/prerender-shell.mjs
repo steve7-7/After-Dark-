@@ -2,8 +2,8 @@
 // Vite emits a bare <div id="root"></div> shell; this script replaces that body
 // with real markup — header, editorial copy, FAQ, topic links and a static
 // listing grid read directly from the stored archive (videos-data branch;
-// the build-time snapshot in src/snapshot.js is only the fallback when the
-// archive is unreadable) — so the served HTML has content before any
+// when the archive is unreadable the grid falls back to topic cards) — so
+// the served HTML has content before any
 // JavaScript runs. React replaces it on mount (React 18 createRoot renders over
 // the same node), and the app reuses the identical markup as its fallback.
 //
@@ -14,7 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, snapshotProfiles,
+  SITE, EDITORIAL,
   FALLBACK_CATEGORIES, formatCount, listingImageAlt, filterSafeTopics,
 } from "../src/content.js";
 import { COLLECTIONS } from "../src/collections.js";
@@ -79,7 +79,7 @@ export function listingGridMarkup(listings, { heading = "Popular listings", note
     </section>`;
 }
 
-// When no listings are available (archive and snapshot both empty) the
+// When no listings are available (stored archive empty or unreadable) the
 // homepage still needs a visual grid to browse from, not just a row of chips.
 export function topicCardsMarkup(topics) {
   const cards = topics.slice(0, 24).map((t) => {
@@ -196,7 +196,7 @@ function editorialMarkup() {
 
 function shellBody(listings, topics) {
   // Keep slugs so every sidebar and chip link points at a real hub page.
-  topics = topics?.length ? topics : (snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES);
+  topics = topics?.length ? topics : FALLBACK_CATEGORIES;
   const collectionTopics = COLLECTIONS.map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: 0, isCollection: true }));
   const grid = listings.length
     ? listingGridMarkup(listings)
@@ -400,7 +400,7 @@ async function writePerformersPage(performers, topics = [], populatedHubs = new 
   const copy = [
     "The performer directory is read from the provider's public index, ordered by popularity. It is a name list: the endpoint publishes no profile photos, so the pictures shown on this site are thumbnails taken from listings the provider ties to that performer, and a card falls back to an initials tile when nothing resolves.",
     "Each card opens that performer's profile on this site, with their listings and pictures, and the source page stays one clearly labelled tap away. Nothing here is a claim about a person beyond the metadata the provider publishes: names, counts of listings and photos, and the performer's stated gender. If something is wrong or misattributed, use the report page.",
-    "Profiles for the top of the directory are baked into this build, so they carry their listings before any request is made. Every other profile is assembled the same way, live, from the listings the provider ties to that performer.",
+    "Profiles stored in the archive are baked into static pages in this build, so they carry their listings before any request is made. Every other profile is assembled the same way, live, from the listings the provider ties to that performer.",
   ];
   const populatedTopicLinks = populatedHubs.size
     ? `<h2 style="font-size:16px;margin:24px 0 8px">Explore topic hubs</h2>
@@ -432,9 +432,10 @@ ${known
 <ul class="perf-grid">
       ${performerGridMarkup(performers)}
 </ul>
-<p class="sub" style="margin-top:18px">This is a snapshot from the last deployment; the live directory is longer and paginates 60 at a time. <a href="/performers">Open the live directory →</a></p>`
+<p class="sub" style="margin-top:18px">This directory was stored when the page was last built; the live directory is longer and paginates 60 at a time. <a href="/performers">Open the live directory →</a></p>`
   : `<p class="sub">The directory could not be read when this page was last built, so no names are listed here. <a href="/performers">Open the live directory →</a></p>`}
 ${populatedTopicLinks}
+<script type="application/json" id="prerender-performers-data">${ld({ performers: performers.map((p) => ({ id: p.id ?? null, name: p.name, thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 })) })}</script>
 <script type="application/ld+json">${ld({
     "@context": "https://schema.org",
     "@type": "CollectionPage",
@@ -509,26 +510,50 @@ async function writeSortPages() {
   }));
 }
 
-/* ── Stored archive profiles (videos-data branch) ────────────────────────
- * The snapshot bakes only the top profiles into the JS bundle; every
- * profile the sweeper has stored also earns a static page + sitemap
- * entry here, read straight from the archive. Slugs come from the
- * stored directory (snapshotPerformers); profiles already baked into
- * the snapshot are skipped. Soft-fail throughout: a missing or
- * unreachable profile file just keeps that performer's live-only page.
- * Opt out with AFTERDARK_ARCHIVE_LISTINGS=0. */
+/* ── Stored archive directory + profiles (videos-data branch) ───────────
+ * Every profile the sweeper has stored earns a static page + sitemap
+ * entry here, read straight from the archive; slugs come from the stored
+ * directory file. Soft-fail throughout: a missing or unreachable file
+ * just keeps that performer's live-only page. Opt out with
+ * AFTERDARK_ARCHIVE_LISTINGS=0. */
 const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
 const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL ?? `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
 const ARCHIVE_PROFILES_ENABLED = process.env.AFTERDARK_ARCHIVE_LISTINGS !== "0" && ARCHIVE_BASE !== "";
 const ARCHIVE_HOME_ENABLED = ARCHIVE_PROFILES_ENABLED;
 
+/** Stored performer directory entries {id, name, thumb, miss, checkedAt},
+ * or [] when the archive is disabled/unreadable. */
+async function fetchArchiveDirectory() {
+  if (!ARCHIVE_PROFILES_ENABLED) return [];
+  try {
+    const res = await fetch(`${ARCHIVE_BASE}/performers/directory.json`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const rows = Array.isArray(data?.performers) ? data.performers : [];
+    return rows
+      .filter((p) => p && p.name)
+      .map((p) => ({
+        id: p.id ?? null,
+        name: String(p.name),
+        thumb: String(p.thumb || ""),
+        miss: !p.thumb,
+        checkedAt: Number(p.checkedAt) || 0,
+      }));
+  } catch {
+    return [];
+  }
+}
+
 /* Homepage listings straight from the stored archive: every month file on
  * the data branch, deduped, with topics counted from the rows' own stored
  * categories. This is what lets the homepage (and its JSON-LD) work without
- * the snapshot — the top 24 by views are picked across the whole stored
- * catalogue instead of inside the snapshot's newest-36 slice. Throws only
- * when the archive index itself cannot be read; a bad month just yields
- * fewer rows, and the caller falls back to the snapshot. */
+ * live catalogue at build time — the top 24 by views are picked across
+ * the whole stored catalogue. Throws only when the archive index itself
+ * cannot be read; a bad month just yields fewer rows, and the caller
+ * falls back to topic cards. */
 const archiveRowToHomeListing = (row) => {
   const id = String(row?.id || "").trim();
   if (!/^[A-Za-z0-9]{11}$/.test(id) || !row?.title) return null;
@@ -625,13 +650,41 @@ async function writePerformerProfilePages(profiles) {
   for (const p of profiles) {
     if (!p?.slug || !p?.name) continue;
     const canonical = `${BASE}/performers/${p.slug}/`;
-    // Snapshot listings carry default_thumb; archive rows carry `thumb`.
+    // Archive rows carry `thumb`; normalise to default_thumb for the cards.
     const listings = (Array.isArray(p.listings) ? p.listings : []).map((v) => ({
       ...v,
       default_thumb: v.default_thumb?.src ? v.default_thumb : { src: v.thumb || "" },
     }));
     const photos = listings.map((v) => v.default_thumb?.src).filter(Boolean);
     const topics = Array.isArray(p.topics) ? p.topics : [];
+    // Embedded for the SPA profile (readPrerenderProfileData): the same
+    // stored profile the static markup above was built from.
+    const profileData = {
+      id: p.id ?? null,
+      name: p.name,
+      slug: p.slug,
+      gender: p.gender || "",
+      videos: Number(p.videos) || 0,
+      photos: Number(p.photos) || 0,
+      url: p.url || "",
+      topics,
+      listings: listings.map((v) => ({
+        id: v.id,
+        title: v.title || "",
+        keywords: v.keywords || "",
+        categories: Array.isArray(v.categories) ? v.categories : [],
+        views: Number(v.views) || 0,
+        rate: v.rate || "",
+        length_min: v.length_min || "",
+        length_sec: Number(v.length_sec) || 0,
+        added: v.added || "",
+        url: v.url || "",
+        embed: v.embed || "",
+        pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
+        quality: v.quality && typeof v.quality === "object" ? v.quality : null,
+        thumb: v.default_thumb?.src || "",
+      })),
+    };
     const facts = [
       p.gender ? `${p.gender === "male" ? "Male" : "Female"} performer` : "",
       p.videos ? `${compact(p.videos)} listings` : "",
@@ -671,6 +724,7 @@ ${
   <a href="/browse/">Browse catalogue</a>
 </nav>
 <p class="sub" style="margin-top:24px">Listings are matched to ${esc(p.name)} by the provider's own tags — the listing's performer list names them exactly, or its title does. That is stricter than a keyword search, which is why the page can be shorter than the search total. ${p.url ? `The performer's <a href="${esc(p.url)}" rel="noreferrer nofollow">page at the source</a> is the one hand-off on this page.` : ""}</p>
+<script type="application/json" id="prerender-profile-data">${ld(profileData)}</script>
 <script type="application/ld+json">${ld({
       "@context": "https://schema.org",
       "@graph": [
@@ -815,10 +869,10 @@ async function main() {
     console.warn('prerender: restored missing <meta name="rating" content="adult"> in dist/index.html');
   }
 
-  // Homepage first source is the stored archive itself; the snapshot is
-  // only the fallback when the archive is unreadable or has no rows yet.
-  let listings = snapshotListings;
-  let homeTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  // Homepage listings come from the stored archive itself; when it is
+  // unreadable or empty the shell falls back to topic cards.
+  let listings = [];
+  let homeTopics = FALLBACK_CATEGORIES;
   if (ARCHIVE_HOME_ENABLED) {
     try {
       const archivedHome = await fetchArchiveHomeListings();
@@ -828,7 +882,7 @@ async function main() {
         console.log(`prerender: homepage listings from stored archive (${archivedHome.listings.length} stored listings; top 24 shown)`);
       }
     } catch (err) {
-      console.warn(`prerender: stored archive homepage listings unavailable (${err.message}); using snapshot fallback`);
+      console.warn(`prerender: stored archive homepage listings unavailable (${err.message}); using topic cards`);
     }
   }
   const body = shellBody(listings, homeTopics);
@@ -898,23 +952,23 @@ async function main() {
 
   // Prerendered performer directory page: /performers is otherwise purely
   // client-rendered, so it needs its own static HTML to be indexable.
-  const browseTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  const browseTopics = homeTopics;
   const populatedHubs = await findPopulatedCategorySlugs(browseTopics.map((t) => t.slug));
   const sortResults = await writeSortPages();
 
   const browseLinks = await writeBrowsePage(browseTopics, populatedHubs, sortResults);
   console.log(`prerender: /browse written with ${browseLinks} topic links`);
 
-  const performerInfo = await writePerformersPage(snapshotPerformers, browseTopics, populatedHubs);
+  const archiveDirectory = await fetchArchiveDirectory();
+  const performerInfo = await writePerformersPage(archiveDirectory, browseTopics, populatedHubs);
   console.log(`prerender: /performers written with ${performerInfo.known} performers`);
 
-  const snapshotProfileSlugs = new Set(snapshotProfiles.map((p) => p.slug));
-  const archiveOnlySlugs = snapshotPerformers
+  const archiveSlugs = archiveDirectory
     .map((p) => performerSlugOf(p.name))
-    .filter((slug) => slug && !snapshotProfileSlugs.has(slug));
-  const archiveProfiles = await fetchArchiveProfiles(archiveOnlySlugs);
-  const profileInfo = await writePerformerProfilePages([...snapshotProfiles, ...archiveProfiles]);
-  console.log(`prerender: ${profileInfo.count} performer profile pages written (${archiveProfiles.length} from the stored archive)`);
+    .filter(Boolean);
+  const archiveProfiles = await fetchArchiveProfiles(archiveSlugs);
+  const profileInfo = await writePerformerProfilePages(archiveProfiles);
+  console.log(`prerender: ${profileInfo.count} performer profile pages written (from ${archiveProfiles.length} stored archive profiles)`);
 
   const staticPagesInfo = await normaliseStaticPages();
 

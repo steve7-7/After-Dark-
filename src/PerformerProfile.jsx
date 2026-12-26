@@ -23,7 +23,7 @@ import {
   hueOf, initialsOf, nameFromSlug, performerSlug, resolvePerformerImage, sourcePerformerUrl,
 } from "./performers";
 import { galleryFromVideos, loadFramesForVideos } from "./photos";
-import { SITE, snapshotProfiles } from "./content";
+import { SITE, readPrerenderProfileData } from "./content";
 import { watchPath } from "./watch-index.js";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
@@ -114,9 +114,10 @@ function ProfileLoading() {
 
 export default function PerformerProfile({ slug, savedIds = [], toggleSave = () => {}, ageOk = false }) {
   const initialName = useMemo(() => nameFromSlug(slug), [slug]);
-  // A profile baked at build time paints immediately and still works offline;
-  // the live request below then replaces it when it succeeds.
-  const baked = useMemo(() => snapshotProfiles.find((p) => p.slug === slug) || null, [slug]);
+  // A profile embedded in the prerendered document paints immediately and
+  // still works offline; the live request below then replaces it when it
+  // succeeds.
+  const baked = useMemo(() => readPrerenderProfileData(slug), [slug]);
   const [record, setRecord] = useState(baked
     ? { id: baked.id, name: baked.name, gender: baked.gender, videos: baked.videos, photos: baked.photos, url: baked.url, found: true }
     : null);

@@ -10,8 +10,8 @@
 // performer tags and quality flags. No video file
 // is downloaded or hosted. This script's only job is to accumulate the
 // archive; the site's design and behaviour are unchanged. (The build does
-// read the performers files back — see fetchArchivePerformers in
-// scripts/fetch-content.mjs.)
+// read the archive back — listings, directory and profiles — in
+// generate-seo.mjs and prerender-shell.mjs.)
 //
 // Layout under --dir (one JSON file per line for day files, so git diffs
 // stay readable; index.json is written last on every flush):
@@ -27,11 +27,10 @@
 //   listings/undated.json       listings with no usable `added` date
 //   lookup/<shard>.json         listing id -> the day file that holds it
 //   state/cells.json            sweep cursor: query/order/page -> last swept
-//   performers/directory.json   latest performer directory snapshot (top
-//                               300: 5 pages of 60) — the same payload
-//                               fetch-content puts in
-//                               snapshot.js/performers (the /performers
-//                               page is built from that snapshot)
+//   performers/directory.json   latest performer directory (top 300:
+//                               5 pages of 60) — the payload the static
+//                               /performers/ page and the SPA directory
+//                               seed are built from
 //   performers/profiles/<slug>.json
 //                               performer profiles for the whole stored
 //                               directory (matched listings + topics); the
@@ -86,7 +85,7 @@ const REQUEST_TIMEOUT_MS = 15000;
 export const LATEST_INTERVAL_MS = 50 * 60_000;
 export const CELL_INTERVAL_MS = 24 * 60 * 60_000;
 export const PINNED_INTERVAL_MS = 30 * 24 * 60 * 60_000;
-// Performer thumbnail checks: the snapshot reader honours a miss for 3 days
+// Performer thumbnail checks: the directory reader honours a miss for 3 days
 // (PERFORMER_MISS_TTL in src/content.js) before asking again; a resolved
 // thumbnail is only re-checked monthly.
 export const PERFORMER_MISS_TTL_MS = 3 * 24 * 60 * 60_000;
@@ -349,7 +348,7 @@ export function mergeRow(row, incoming, seenAt) {
   return changed;
 }
 
-/* ── Performer rows (the snapshot the /performers page is built from) ──── */
+/* ── Performer rows (the stored directory the /performers page is built from) ── */
 
 const normName = (value = "") => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -379,8 +378,8 @@ export function performerThumbDue(entry, atMs = Date.now()) {
 }
 
 /**
- * Pick a representative listing thumbnail for a performer, mirroring
- * fetch-content: a listing the provider ties to them, or whose title names
+ * Pick a representative listing thumbnail for a performer: a listing the
+ * provider ties to them, or whose title names
  * them, else the first listing returned. "" when nothing usable came back.
  */
 export function pickPerformerThumb(name, rawListings = []) {
@@ -398,7 +397,7 @@ export function pickPerformerThumb(name, rawListings = []) {
 
 /**
  * A stored performer profile from the directory entry plus raw search
- * listings, mirroring fetch-content's matching: listings the provider tags
+ * listings, matched strictly: listings the provider tags
  * with the performer (exact name) or whose title names them. Returns null
  * when nothing matched, so no empty profile file is written.
  */
@@ -888,7 +887,7 @@ export async function runSweep({
       stats.performersStored = saved.length;
       // Warm thumbnails for due entries only, bounded per pass. The
       // directory endpoint has no picture field, so each check is one
-      // search — the same trade fetch-content makes at build time.
+      // search — the trade the profile matching rules make.
       if (fetchThumbSearch) {
         const due = saved
           .filter((e) => performerThumbDue(e, atMs))
@@ -993,8 +992,8 @@ async function fetchCategories() {
 }
 
 /**
- * The top of the performer directory (5 pages of 60), as fetch-content
- * reads it for the snapshot. A short page ends the walk; a failed later
+ * The top of the performer directory (5 pages of 60) as stored for the
+ * build. A short page ends the walk; a failed later
  * page keeps what was already read, only a failed first page fails the cell.
  */
 async function fetchDirectory() {

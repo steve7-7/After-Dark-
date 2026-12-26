@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   FALLBACK_CATEGORIES, groupTopicsByLetter, hubDepthTier, rankTopicsForDepth,
-  readPrerenderHomeData, initialHomeListings, initialHomeTopics,
+  readPrerenderHomeData, initialHomeListings, initialHomeTopics, listingImageAlt,
+  readPrerenderPerformersData, readPrerenderProfileData, readPrerenderTopicData,
 } from "./content.js";
 
 describe("topic index helpers", () => {
@@ -211,6 +212,53 @@ describe("topic depth tiers", () => {
     expect(rankTopicsForDepth(topics, []).map((t) => t.name)).toEqual(["Apple", "Mango", "Zebra"]);
     expect(rankTopicsForDepth(topics, []).map((t) => t.name))
       .toEqual(rankTopicsForDepth([...topics].reverse(), []).map((t) => t.name));
+  });
+});
+
+describe("prerendered-data readers (no snapshot bundle)", () => {
+  it("reads embedded performers, profile and topic data with the same normalisation as baked listings", () => {
+    const docWith = (id, payload) => ({
+      getElementById: (wanted) => (wanted === id ? { textContent: JSON.stringify(payload) } : null),
+    });
+
+    const performers = readPrerenderPerformersData(docWith("prerender-performers-data", {
+      performers: [
+        { id: 7, name: "Ada Stone", thumb: "https://cdn.example/ada.jpg", miss: false, checkedAt: 123 },
+        { id: 8, name: "", thumb: "" },
+        { id: 9, name: "Stale Miss", thumb: "", miss: true, checkedAt: 1 },
+      ],
+    }));
+    expect(performers).toEqual([
+      { id: 7, name: "Ada Stone", thumb: "https://cdn.example/ada.jpg", miss: false, checkedAt: 123 },
+    ]);
+
+    const profileDoc = docWith("prerender-profile-data", {
+      id: 7, name: "Ada Stone", slug: "ada-stone", gender: "female", videos: 3, photos: 1,
+      listings: [{ id: "abcdefghijk", title: "Ada Scene", thumb: "https://cdn.example/s.jpg", categories: [{ name: "Amateur", slug: "amateur" }], pornstars: [{ name: "Ada Stone" }] }],
+    });
+    const profile = readPrerenderProfileData("ada-stone", profileDoc);
+    expect(profile).toMatchObject({ name: "Ada Stone", slug: "ada-stone", videos: 3 });
+    expect(profile.listings[0]).toMatchObject({ id: "abcdefghijk", default_thumb: { src: "https://cdn.example/s.jpg" } });
+    expect(readPrerenderProfileData("other-slug", profileDoc)).toBeNull();
+
+    const topicDoc = docWith("prerender-topic-data", {
+      slug: "amateur",
+      listings: [{ id: "abcdefghijk", title: "Ada Scene", thumb: "https://cdn.example/s.jpg" }],
+    });
+    expect(readPrerenderTopicData("amateur", topicDoc)).toHaveLength(1);
+    expect(readPrerenderTopicData("milf", topicDoc)).toBeNull();
+
+    expect(readPrerenderPerformersData({ getElementById: () => null })).toEqual([]);
+    expect(readPrerenderProfileData("ada-stone", { getElementById: () => null })).toBeNull();
+    expect(readPrerenderTopicData("amateur", { getElementById: () => ({ textContent: "{bad" }) })).toBeNull();
+  });
+
+  it("builds descriptive image alt text from listing metadata only", () => {
+    expect(listingImageAlt({ title: "Harbour Lights", pornstars: [{ name: "Ada Stone" }, "Bea Ruiz"] }))
+      .toBe("Harbour Lights — featuring Ada Stone, Bea Ruiz");
+    expect(listingImageAlt({ title: "Harbour Lights" })).toBe("Harbour Lights");
+    expect(listingImageAlt({})).toBe("Listing thumbnail");
+    expect(listingImageAlt(null, "Video thumbnail")).toBe("Video thumbnail");
   });
 });
 

@@ -8,12 +8,13 @@ import { searchVideos, getCategories, getVideoById, getPerformers } from "./api"
 import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import {
-  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES,
+  SITE, EDITORIAL, FALLBACK_CATEGORIES,
   filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics,
+  readPrerenderPerformersData,
   listingCopy, formatListingDuration, formatListingDate, listingImageAlt
 } from "./content";
 import { COLLECTIONS } from "./collections";
-import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
+import { resolvePerformerImage, resolvePerformerImages, primePerformerImages, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
 import { loadAds } from "./ads.js";
 import AdBanner from "./AdBanner.jsx";
 import VideoCard from "./VideoCard";
@@ -479,7 +480,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   const poster = video.default_thumb?.src || video.thumb || "";
   const posterAlt = listingImageAlt(video);
   const knownTopicSlugs = new Set(
-    [...snapshotCategories, ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
+    [...initialHomeTopics(), ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
   );
   for (const c of COLLECTIONS) knownTopicSlugs.add(c.slug);
   return <main className="detail-page">
@@ -552,7 +553,7 @@ function EditorialSections() {
 // A performer card. The directory API supplies no pictures, so the image is
 // resolved separately (src/performers.js) from thumbnails tagged with the
 // performer; until then — or if nothing resolves — an initials tile is shown.
-function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
+function PerformerCard({ performer, thumb: knownThumb, baked }) {
   const [thumb,setThumb]=useState(knownThumb||"");
   const [failed,setFailed]=useState(false);
   const hue=hueOf(performer.name);
@@ -560,9 +561,9 @@ function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
     if(knownThumb){setThumb(knownThumb);return;}
     if(performer.thumb){setThumb(performer.thumb);return;}
     let active=true;
-    resolvePerformerImage({...performer,miss:snapshot?.miss,checkedAt:snapshot?.checkedAt}).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
+    resolvePerformerImage({...performer,miss:baked?.miss,checkedAt:baked?.checkedAt}).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
     return ()=>{active=false;};
-  },[performer.id,performer.name,knownThumb,performer.thumb,snapshot?.miss,snapshot?.checkedAt]);
+  },[performer.id,performer.name,knownThumb,performer.thumb,baked?.miss,baked?.checkedAt]);
   const showImage=thumb&&!failed;
   // The card opens the profile on this site, not the source page. The exit is
   // kept as its own explicit link so a reader is never sent away by a mis-tap.
@@ -585,11 +586,13 @@ function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
 }
 
 function PerformersPage() {
-  // Snapshot-seeded first paint: the build-time directory renders instantly
-  // (and survives a failed live refresh), then the live /pornstars/ page
-  // replaces it. Deep links carry ?page=N, as robots.txt allows.
+  // Prerender-seeded first paint: the stored directory embedded in the
+  // static /performers/ document renders instantly (and survives a failed
+  // live refresh), then the live /pornstars/ page replaces it. Deep links
+  // carry ?page=N, as robots.txt allows.
   const initialPage=Math.max(1, Number(new URLSearchParams(window.location.search).get("page")) || 1);
-  const seeded = initialPage===1 ? snapshotPerformers : [];
+  const bakedPerformers = useMemo(() => readPrerenderPerformersData(), []);
+  const seeded = initialPage===1 ? bakedPerformers : [];
   const [items,setItems]=useState(seeded),[page,setPage]=useState(initialPage),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(seeded.length===0),[error,setError]=useState("");
   const [names,setNames]=useState({}),[count,setCount]=useState(seeded.length);
   const [reload,setReload]=useState(0);
@@ -608,9 +611,9 @@ function PerformersPage() {
     window.addEventListener("popstate",onPop);
     return ()=>window.removeEventListener("popstate",onPop);
   },[]);
-  // Build-time thumbnails and misses are seeded once, before the first request.
+  // Stored thumbnails and misses are seeded once, before the first request.
   const primed=useRef(false);
-  if(!primed.current){primeFromSnapshot(snapshotPerformers);primed.current=true;}
+  if(!primed.current){primePerformerImages(bakedPerformers);primed.current=true;}
   // Canonical/OG/title parity for client-side arrivals (static document
   // already carries them; nodes created if reached via the SPA shell).
   useEffect(()=>{
@@ -668,7 +671,7 @@ function PerformersPage() {
   },[loading,items.length]);
   useEffect(()=>{
     let active=true;
-    // Keep the snapshot-seeded grid on screen during the first refresh;
+    // Keep the prerender-seeded grid on screen during the first refresh;
     // later navigations show the usual loading grid.
     if(firstFetch.current){ firstFetch.current=false; if(items.length===0) setLoading(true); }
     else setLoading(true);
@@ -684,18 +687,19 @@ function PerformersPage() {
     }).catch(e=>{
       if(!active)return;
       setError(e.message);
-      // Live directory unreachable: fall back to the build-time snapshot
-      // (page 1 is the snapshot's page) instead of an empty grid.
-      if(page===1 && snapshotPerformers.length){ setItems(snapshotPerformers); setCount(snapshotPerformers.length); }
+      // Live directory unreachable: fall back to the stored directory
+      // embedded in this document (page 1 is that directory's page).
+      if(page===1 && bakedPerformers.length){ setItems(bakedPerformers); setCount(bakedPerformers.length); }
     }).finally(()=>active&&setLoading(false));
     return ()=>{active=false;};
   },[page,reload]);
-  // Performer thumbnails captured at build time are a free, instant fallback.
-  const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p])),[]);
-  const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]?.thumb||p.thumb).length;
+  // Performer thumbnails stored in the archive directory are a free,
+  // instant fallback.
+  const bakedByName=useMemo(()=>Object.fromEntries(bakedPerformers.map(p=>[p.name,p])),[bakedPerformers]);
+  const photoCount=items.filter(p=>names[p.id]||bakedByName[p.name]?.thumb||p.thumb).length;
   return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Pornstars</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
     {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>loadPage(page)}>Try again</button></div>}
-    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]?.thumb||p.thumb||""} snapshot={snapshotByName[p.name]}/>)}</div>}
+    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||bakedByName[p.name]?.thumb||p.thumb||""} baked={bakedByName[p.name]}/>)}</div>}
     {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
     {!loading&&!error&&items.length>0&&<p className="subtle performer-note">{photoCount} of {items.length} cards on this page resolved a listing thumbnail; the rest show initials.</p>}
     <div className="pagination"><button disabled={page<=1||loading} onClick={()=>loadPage(page-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>loadPage(page+1)}>Next <ChevronRight size={17}/></button></div>
@@ -1024,7 +1028,7 @@ export default function App() {
       setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);setProduction(productionValue);setCatalogueFallback([]);
     } catch(e) {
       if(id!==requestId.current)return;
-      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(bakedHome.listings.length?bakedHome.listings:snapshotListings);
+      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(bakedHome.listings);
     } finally { if(id===requestId.current)setLoading(false); }
   }
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
@@ -1055,16 +1059,15 @@ export default function App() {
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
   // One moderation rule for the generated pages, the sitemap and these chips.
-  const topicSource=filterSafeTopics(categories.length?categories:(bakedHome.topics.length?bakedHome.topics:(snapshotCategories.length?snapshotCategories:FALLBACK_CATEGORIES)));
+  const topicSource=filterSafeTopics(categories.length?categories:(bakedHome.topics.length?bakedHome.topics:FALLBACK_CATEGORIES));
   const suggestedCategories=topicSource.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
   const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,14);
   const matchingCollections=COLLECTIONS.filter(c=>!categoryTerm.trim()||c.name.toLowerCase().includes(categoryTerm.trim().toLowerCase())||c.keywords.some(k=>k.includes(categoryTerm.trim().toLowerCase())));
-  // Counts come from the prerendered home data (stored archive) or, failing
-  // that, the build-time snapshot: the live category endpoint does not
-  // publish per-topic totals.
+  // Counts come from the prerendered home data (stored archive): the live
+  // category endpoint does not publish per-topic totals.
   const topicCounts=useMemo(()=>{
     const counts={};
-    const source=bakedHome.topics.length?bakedHome.topics:snapshotCategories;
+    const source=bakedHome.topics;
     for(const c of source){
       const key=String(c.name||"").toLowerCase();
       if(!key||!c.count)continue;

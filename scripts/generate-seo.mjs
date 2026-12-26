@@ -13,8 +13,8 @@ import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
-  isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotPerformers, snapshotProfiles,
+  FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter,
+  isExcludedTopic, filterSafeTopics, topicCopy, formatCount,
   rankTopicsForDepth, hubDepthTier, relatedTopicsFor, listingCopy, formatListingDuration, formatListingDate,
   listingImageAlt,
 } from "../src/content.js";
@@ -271,6 +271,60 @@ async function fetchArchiveListings() {
   return perMonth.flat().map(archiveRowToVideo).filter(Boolean);
 }
 
+/**
+ * Stored performer directory + profiles from the archive, same soft-fail
+ * rules as the listings. Directory entries drive the /performers/ sitemap
+ * gate; stored profiles register their listings' watch pages and their own
+ * sitemap entries — the profile the prerenderer writes must never link to
+ * a watch URL this build did not also write.
+ */
+async function fetchArchivePerformers() {
+  let directoryData = null;
+  try {
+    directoryData = await fetchArchiveJson("performers/directory.json");
+  } catch {
+    return { directory: [], profiles: [] };
+  }
+  const directory = (Array.isArray(directoryData?.performers) ? directoryData.performers : [])
+    .filter((p) => p?.name)
+    .map((p) => ({ id: p.id ?? null, name: String(p.name) }));
+  if (!directory.length) return { directory, profiles: [] };
+  const slugs = directory.map((p) => performerSlug(p.name)).filter(Boolean);
+  const payloads = await mapConcurrent(slugs, 8, async (slug) => {
+    try {
+      return await fetchArchiveJson(`performers/profiles/${slug}.json`);
+    } catch {
+      return null;
+    }
+  });
+  const profiles = payloads
+    .filter((p) => p?.name && Array.isArray(p.listings) && p.listings.length)
+    .map((p) => ({ ...p, slug: String(p.slug || performerSlug(p.name)) }));
+  return { directory, profiles };
+}
+
+/** Page-1 listings embedded in a hub/collection document for the SPA topic
+ * page (readPrerenderTopicData in src/content.js). */
+const topicDataScript = (slug, videos) => `<script type="application/json" id="prerender-topic-data">${ld({
+  slug,
+  listings: videos.map((v) => ({
+    id: v.id,
+    title: v.title || "",
+    keywords: v.keywords || "",
+    categories: Array.isArray(v.categories) ? v.categories : [],
+    added: v.added || "",
+    length_min: v.length_min || "",
+    length_sec: Number(v.length_sec) || 0,
+    views: Number(v.views) || 0,
+    rate: v.rate || "",
+    url: v.url || "",
+    embed: v.embed || "",
+    pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
+    quality: v.quality && typeof v.quality === "object" ? v.quality : null,
+    thumb: v.default_thumb?.src || v.thumb || "",
+  })),
+})}</script>`;
+
 async function mapConcurrent(items, limit, fn) {
   const out = new Array(items.length);
   let i = 0;
@@ -284,17 +338,18 @@ async function mapConcurrent(items, limit, fn) {
 }
 
 /**
- * A build with no listings and no provider writes 108 empty hubs marked
- * noindex,follow and omitted from sitemap.xml. Say so once here
+ * A build with no stored listings and no provider writes 108 empty hubs
+ * marked noindex,follow and omitted from sitemap.xml. Say so once here
  * instead of leaving it to be discovered in Search Console later.
- * `AFTERDARK_REQUIRE_SNAPSHOT=1` turns it into a failure for CI that must not
- * ship an empty site.
+ * `AFTERDARK_REQUIRE_LISTINGS=1` turns it into a failure for CI that must not
+ * ship an empty site. (The old AFTERDARK_REQUIRE_SNAPSHOT name is still
+ * honoured as an alias.)
  */
 function warnIfThinBuild(listings) {
   if (listings.length) return;
-  const message = "SEO: no listings in the snapshot — empty topic hubs will be marked noindex,follow and omitted from sitemap.xml. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
-  if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
-    console.error(`${message} AFTERDARK_REQUIRE_SNAPSHOT=1, so this build fails.`);
+  const message = "SEO: no listings in the stored archive and the provider is unreachable — empty topic hubs will be marked noindex,follow and omitted from sitemap.xml. Run the archive sweep first (or build with the provider reachable).";
+  if (String(process.env.AFTERDARK_REQUIRE_LISTINGS || process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
+    console.error(`${message} AFTERDARK_REQUIRE_LISTINGS=1, so this build fails.`);
     process.exitCode = 1;
     return;
   }
@@ -302,7 +357,6 @@ function warnIfThinBuild(listings) {
 }
 
 async function main() {
-  warnIfThinBuild(snapshotListings);
   console.log("SEO: fetching categories…");
   let categories;
   let originalCategoryCount = 0;
@@ -343,9 +397,8 @@ async function main() {
   await mkdir(watchDir, { recursive: true });
 
   // 1) fetch top listings per category, dedup globally.
-  //    When the provider is unreachable we still have the build-time snapshot,
-  //    so pages and /watch routes are built from it rather than skipped: the
-  //    snapshot is what the app itself falls back to on a failed request.
+  //    When the provider is unreachable we still have the stored archive,
+  //    so pages and /watch routes are built from it rather than skipped.
   const videoIndex = new Map(); // id -> { video, cats: Set<slug> }
   const registerVideo = (video, slugs = []) => {
     if (!video?.title || !/^[A-Za-z0-9]{11}$/.test(String(video.id || ""))) return;
@@ -366,33 +419,53 @@ async function main() {
       .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
     registerVideo(video, slugs);
   }
-  // Every video linked by the baked homepage or performer profiles deserves a
-  // real title-bearing watch document, even when the live provider is down.
-  for (const video of [...snapshotListings, ...snapshotProfiles.flatMap(p => p.listings || [])]) registerVideo(video);
-  // Stored archive listings next: every archived id gets a watch page and
-  // a sitemap entry from here on, merged under fresher live data below.
+  // Stored archive next: every archived id gets a watch page and a sitemap
+  // entry from here on, merged under fresher live data below. The same
+  // stored rows are the offline pool if the provider cannot be reached.
+  let archivedListings = [];
+  let archivedDirectory = [];
+  let archivedProfiles = [];
   if (ARCHIVE_LISTINGS_ENABLED) {
     try {
-      const archived = await fetchArchiveListings();
+      archivedListings = await fetchArchiveListings();
       let added = 0;
-      for (const video of archived) {
+      for (const video of archivedListings) {
         if (!videoIndex.has(video.id)) added += 1;
         const slugs = filterSafeTopics(video.categories || [])
           .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
         registerVideo(video, slugs);
       }
-      console.log(`SEO: ${archived.length} stored archive listings read (${added} archive-only watch pages)`);
+      console.log(`SEO: ${archivedListings.length} stored archive listings read (${added} archive-only watch pages)`);
     } catch (err) {
-      console.warn(`SEO: stored archive unreadable (${err.message}); continuing without it`);
+      console.warn(`SEO: stored archive listings unreadable (${err.message}); continuing without them`);
+    }
+    try {
+      const storedPerformers = await fetchArchivePerformers();
+      archivedDirectory = storedPerformers.directory;
+      archivedProfiles = storedPerformers.profiles;
+      let profileAdded = 0;
+      for (const profile of archivedProfiles) {
+        for (const row of profile.listings || []) {
+          const video = archiveRowToVideo(row);
+          if (!video) continue;
+          if (!videoIndex.has(video.id)) profileAdded += 1;
+          const slugs = filterSafeTopics(video.categories || [])
+            .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
+          registerVideo(video, slugs);
+        }
+      }
+      console.log(`SEO: ${archivedDirectory.length} stored directory performers, ${archivedProfiles.length} stored profiles read (${profileAdded} profile-only watch pages)`);
+    } catch (err) {
+      console.warn(`SEO: stored archive performers unreadable (${err.message}); continuing without them`);
     }
   }
+  if (!providerAvailable) warnIfThinBuild(archivedListings);
   const byCategory = new Map(); // slug -> videos[] (page 1 + page 2, up to 48)
   const totals = new Map();     // slug -> provider total_count, for honest copy
   const extraPages = [];        // { slug, name, page } for /category/<slug>/page/<n>/
-  const usingArchive = !providerAvailable && snapshotListings.length > 0;
+  const usingArchive = !providerAvailable && archivedListings.length > 0;
   if (usingArchive) {
-    console.warn(`SEO: provider unavailable; building from the ${snapshotListings.length}-listing snapshot instead of skipping.`);
-    for (const video of snapshotListings) registerVideo(video);
+    console.warn(`SEO: provider unavailable; building hubs from the ${archivedListings.length} stored archive listings instead of skipping.`);
   }
   for (const cat of categories) {
     let videos = [];
@@ -402,7 +475,7 @@ async function main() {
       // 108 hubs, which would be 108 near-duplicate pages and invite a Google
       // duplicate-content filter. Hubs with no real match stay honestly empty.
       const name = String(cat.name).toLowerCase();
-      videos = snapshotListings.filter((v) => {
+      videos = archivedListings.filter((v) => {
         const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
         return haystack.includes(name);
       }).slice(0, 12);
@@ -417,7 +490,7 @@ async function main() {
   }
   // Rank before fetching: the request budget is spent in list order, so the
   // topics that earn the most pages must be at the front of the queue.
-  categories = rankTopicsForDepth(categories, snapshotListings);
+  categories = rankTopicsForDepth(categories, archivedListings);
   categories.sort((a, b) => (a.rank || 0) - (b.rank || 0));
   console.log(`SEO: depth plan — ${categories.slice(0, 3).map((c) => `${c.name} (${c.depthPages}p)`).join(", ")}, ${categories.filter((c) => c.depthPages === 1).length} single-page topics`);
   let hubBudget = { spent: 0, stopped: "" };
@@ -429,12 +502,12 @@ async function main() {
   }
 
   // Editorial topic collections — fetched only from remaining request budget so
-  // they never starve plain category hubs, and backed by the build-time snapshot
+  // they never starve plain category hubs, and backed by the stored archive
   // when the provider is unreachable.
   const byCollection = new Map();
   for (const col of COLLECTIONS) {
     if (!providerAvailable) {
-      const matched = snapshotListings.filter((v) => {
+      const matched = archivedListings.filter((v) => {
         const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
         return col.keywords.some((kw) => haystack.includes(kw));
       });
@@ -749,6 +822,7 @@ ${(() => {
 ${newestHtml}
 ${pager}
 ${buildRelatedTopicsNav(cat.slug)}
+${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
 <script type="application/ld+json">${ld(itemList)}</script>
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
@@ -809,6 +883,7 @@ ${buildRelatedTopicsNav(cat.slug)}
 <div class="notice">18+ adults only. Curated keyword union drawn from third-party catalogue metadata. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings matched this collection when the page was last built. The collection refreshes automatically when the catalogue updates.</p>"}</div>
 ${buildRelatedTopicsNav(col.slug)}
+${topicDataScript(col.slug, videos)}
 <script type="application/ld+json">${ld(itemList)}</script>
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
@@ -935,7 +1010,7 @@ ${sections}
   const staticPages = [];
   for (const pagePath of staticPageCandidates) {
     if (pagePath === "/performers/") {
-      if (snapshotPerformers.length > 0) staticPages.push(pagePath);
+      if (archivedDirectory.length > 0) staticPages.push(pagePath);
       continue;
     }
     if (!pagePath.endsWith(".html")) {
@@ -973,10 +1048,12 @@ ${sections}
     // Curated collections — listed only when they actually hold listings (same
     // thin-page sitemap rule as plain hubs).
     ...collectionsWithContent.map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
-    // Performer profiles baked into this build. The live app serves any profile,
-    // but only these have a static document with real content, so only these are
-    // advertised here (a sitemap must not list JS-only shells).
-    ...snapshotProfiles.map((p) => ({ loc: `${BASE}/performers/${p.slug}/` })),
+    // Stored performer profiles read from the archive. The live app serves
+    // any profile, but only these have a static document with real content,
+    // so only these are advertised here (a sitemap must not list JS-only
+    // shells). The prerenderer appends the same URLs; appendSitemapUrls
+    // dedupes.
+    ...archivedProfiles.map((p) => ({ loc: `${BASE}/performers/${p.slug}/` })),
     // Continuation pages. Only listed when they hold real listings.
     ...extraPages.map((p) => ({ loc: `${BASE}/category/${p.slug}/page/${p.page}/` })),
     // No <lastmod> on watch pages either: `v.added` is the provider publish

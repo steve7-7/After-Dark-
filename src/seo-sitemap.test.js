@@ -121,7 +121,7 @@ async function runFullBuild() {
     AFTERDARK_DIST: dist,
     AFTERDARK_API: `http://127.0.0.1:${port}`,
     AFTERDARK_MAX_REQUESTS: "4",
-    AFTERDARK_REQUIRE_SNAPSHOT: "0",
+    AFTERDARK_REQUIRE_LISTINGS: "0",
     AFTERDARK_ARCHIVE_LISTINGS: "0",
   };
   await run(process.execPath, ["scripts/generate-seo.mjs"], { cwd: ROOT, env });
@@ -503,7 +503,7 @@ describe("backlink readiness, internal linking & editorial collections", () => {
         AFTERDARK_DIST: dist,
         AFTERDARK_API: `http://127.0.0.1:${popPort}`,
         AFTERDARK_MAX_REQUESTS: "50",
-        AFTERDARK_REQUIRE_SNAPSHOT: "0",
+        AFTERDARK_REQUIRE_LISTINGS: "0",
         AFTERDARK_ARCHIVE_LISTINGS: "0",
       };
       await run(process.execPath, ["scripts/generate-seo.mjs"], { cwd: ROOT, env });
