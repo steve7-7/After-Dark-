@@ -102,6 +102,27 @@ describe("prerendered performer profile", () => {
     expect(html).toContain('"@type":"Person","name":"Ada Stone"');
   });
 
+  it("gives homepage listing images descriptive alt text in the prerendered document", async () => {
+    const fixture = [
+      "export const GENERATED_AT = \"2026-12-01T00:00:00.000Z\";",
+      `export default ${JSON.stringify({
+        generatedAt: "2026-12-01T00:00:00.000Z",
+        listings: [listing(1), listing(2)],
+        categories: [], performers: [], performerProfiles: [],
+      })};`,
+      "",
+    ].join("\n");
+    await writeFile(path.join(ROOT, "src", "snapshot.js"), fixture);
+    await run("node", ["scripts/prerender-shell.mjs"], {
+      cwd: ROOT,
+      env: { ...process.env, AFTERDARK_DIST: dist },
+    });
+    const home = await readFile(path.join(dist, "index.html"), "utf8");
+    expect(home).toContain('alt="Ada Stone scene 1"');
+    expect(home).toContain('alt="Ada Stone scene 2"');
+    expect(home).not.toContain('alt=""');
+  });
+
   it("writes pages and sitemap entries for stored archive profiles beyond the snapshot", async () => {
     const storedProfile = {
       id: 9, name: "Stored Star", slug: "stored-star", gender: "female",

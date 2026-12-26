@@ -691,6 +691,8 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
     expect(screen.getByText("Baked Prerender Listing")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/baked-prerender-listing-bake0000001/");
     expect(container.querySelectorAll(".catalogue .video-grid article")).toHaveLength(1);
+    // Homepage card images carry descriptive alt text from the listing title.
+    expect(container.querySelector(".catalogue .video-card img")?.getAttribute("alt")).toBe("Baked Prerender Listing");
     expect(screen.queryByText("No listings found")).toBeNull();
   });
 
