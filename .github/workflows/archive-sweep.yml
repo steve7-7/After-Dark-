@@ -1,0 +1,134 @@
+# Stores catalogue listings as JSON metadata on the `videos-data` branch.
+#
+# The same division of labour as the reference implementation analysed in
+# docs/highlights-storage-analysis.md: this job writes, the site (for now)
+# does not read. Only metadata is kept — the videos stay with the provider.
+#
+# Every hour the job runs the bounded sweeper (scripts/archive-sweep.mjs)
+# against a worktree of the data branch and commits whatever changed. The
+# sweeper is sequential and budgeted because the provider asks for gentle
+# use; cells it has read recently are skipped, so each run rotates through
+# the plan instead of re-reading its head. A run in which the provider
+# answered nothing writes nothing and fails, so it shows up red.
+#
+# The data lives on its own branch so that an hourly commit does not
+# redeploy the site (the Pages deploy runs from `main` only) and main's
+# history stays readable. The branch is created by the first run. Its
+# history is folded into one commit once it passes 500 commits, which
+# keeps the repository small; nothing in the folder is lost by that.
+#
+# Schedules only run from the default branch, so this starts once it is
+# merged. To start a run by hand: Actions -> "archive-sweep" -> "Run
+# workflow". A first run with `passes` set high fills the plan in one go.
+# GitHub pauses schedules in a repository with no activity for 60 days;
+# the Actions tab offers a button to turn this one back on.
+#
+# On a pull request that touches the sweeper, the job runs briefly without
+# writing, to show that the provider still answers it.
+name: archive-sweep
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      passes:
+        description: "Passes to run at most (each reads up to 24 searches)"
+        default: "8"
+      force:
+        description: "Re-read searches even if swept recently"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Ask the provider and report, but write nothing"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/archive-sweep.yml
+      - scripts/archive-sweep.mjs
+      - scripts/archive-data/**
+      - src/archive-sweep.test.js
+      - src/content.js
+      - src/moderation.js
+      - src/watch-index.js
+
+permissions:
+  contents: write
+
+# One writer at a time. A check on a pull request never writes, so it does
+# not have to wait for one.
+concurrency:
+  group: archive-sweep-${{ github.event_name == 'pull_request' && github.ref || 'data' }}
+  cancel-in-progress: false
+
+env:
+  DATA_BRANCH: videos-data
+  DATA_DIR: ../videos-data
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Open the data branch
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --heads origin "$DATA_BRANCH" >/dev/null; then
+            git fetch --depth=600 origin "+refs/heads/$DATA_BRANCH:refs/remotes/origin/$DATA_BRANCH"
+            git worktree add -B "$DATA_BRANCH" "$DATA_DIR" "origin/$DATA_BRANCH"
+          else
+            echo "The data branch does not exist yet; this run creates it."
+            git worktree add --detach "$DATA_DIR"
+            git -C "$DATA_DIR" checkout --quiet --orphan "$DATA_BRANCH"
+            git -C "$DATA_DIR" rm -rf --quiet .
+          fi
+          # The note and the "do not build this branch" file travel with the code.
+          cp scripts/archive-data/README.md scripts/archive-data/vercel.json "$DATA_DIR/"
+          mkdir -p "$DATA_DIR/data/videos"
+
+      - name: Collect listings
+        env:
+          PASSES: ${{ github.event_name == 'pull_request' && '2' || inputs.passes || '8' }}
+          FORCE: ${{ github.event_name == 'pull_request' && 'false' || inputs.force || 'false' }}
+          DRY_RUN: ${{ github.event_name == 'pull_request' || inputs.dry_run == true }}
+        run: |
+          set -euo pipefail
+          args=(--dir "$DATA_DIR/data/videos" --passes "$PASSES" --report sweep-report.md)
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node scripts/archive-sweep.mjs "${args[@]}"
+
+      - name: Commit what changed
+        if: github.event_name != 'pull_request' && inputs.dry_run != true
+        run: |
+          set -euo pipefail
+          cd "$DATA_DIR"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
+            exit 0
+          fi
+          listings=$(node -e 'const fs=require("fs");try{console.log(JSON.parse(fs.readFileSync("data/videos/index.json","utf8")).listings)}catch{console.log(0)}')
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "videos: $listings listings stored ($(date -u +%Y-%m-%dT%H:%MZ))"
+          if [ "$(git rev-list --count HEAD)" -ge 500 ]; then
+            # Fold the history into one commit holding the same files.
+            folded=$(git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit-tree "HEAD^{tree}" -m "videos: $listings listings stored (history folded $(date -u +%Y-%m-%d))")
+            git push --force origin "$folded:refs/heads/$DATA_BRANCH"
+          else
+            git push origin "HEAD:refs/heads/$DATA_BRANCH"
+          fi
+
+      - name: Report
+        if: always()
+        run: |
+          if [ -f sweep-report.md ]; then
+            cat sweep-report.md >> "$GITHUB_STEP_SUMMARY"
+          fi

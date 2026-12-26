@@ -1,8 +1,11 @@
 # How hyper-social-connection stores highlight videos — and whether AfterDark can use the same method
 
-Status: **analysis only, nothing built.** This document records what the
-reference repo does, how AfterDark compares today, and a proposed adaptation
-with the decisions it needs first. No runtime behaviour changes.
+Status: **storage built; nothing consumes it yet.** The archive sweeper,
+its scheduled workflow and tests described in §7 have been implemented
+exactly as a storage-only change — the site's design, behaviour and build
+are untouched, and no existing file was modified. This document records
+what the reference repo does, how AfterDark compares, and the decisions
+still open (§5) before anything reads the archive back.
 
 Reference repo: `webcast-com/hyper-social-connection-` (Next.js sports/social
 site). Inspected at commit `775c5cc` on `main`, plus its `highlights-data`
@@ -202,3 +205,27 @@ filter, the id validation, the manual pinned-list prototype, and a
 read-only nightly deploy that a separate data branch wouldn't disturb.
 The work is writing one sweeper script and one workflow, plus a build-time
 merge — not porting 3,000 lines of ESPN-aware indexing code.
+
+## 8. Implementation note (storage only)
+
+Built per the owner's constraint — *keep the repo's design, functionality
+and everything else; all we need is to store videos*:
+
+- `scripts/archive-sweep.mjs` — the sweeper/store in §4, with the plan
+  bounded to pinned listings, latest/top-sort pages and per-category
+  most-popular pages 1–2 (page 2 only when page 1 came back full).
+- `.github/workflows/archive-sweep.yml` — hourly (cron `17 * * * *`) plus
+  manual dispatch; writes only to the `videos-data` branch, folds history
+  at 500 commits. Schedules run from the default branch, so hourly
+  collection starts once this merges to `main`; it can also be run by
+  hand from the Actions tab.
+- `scripts/archive-data/` — the README/`vercel.json` that travel onto the
+  data branch.
+- `src/archive-sweep.test.js` — fixture-provider tests (storage layout,
+  refresh-never-blanks-media, excluded-category rejection, provider-down
+  writes nothing).
+
+Deliberately **not** done: no reader anywhere. The build, the pages and
+the deploy workflow are byte-for-byte what they were; the archive simply
+accumulates on its branch until a later change decides to read it (§5's
+retention question comes first).
