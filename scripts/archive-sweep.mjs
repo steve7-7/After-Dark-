@@ -18,6 +18,10 @@
 //
 //   index.json                  totals, next seq, per-category cube, months
 //   months/YYYY-MM.json         per-day counts for that month
+//   month-listings/YYYY-MM.json every stored row of that month, in seq
+//                               order (regenerated on flush; the build
+//                               reads these to publish an indexed watch
+//                               page per stored listing)
 //   listings/YYYY/MM/DD.json    one UTC day's listings (provider `added`)
 //   listings/undated.json       listings with no usable `added` date
 //   lookup/<shard>.json         listing id -> the day file that holds it
@@ -61,7 +65,7 @@
 // The provider base URL follows the rest of the build:
 // AFTERDARK_API overrides https://www.eporner.com/api/v2 (tests use it).
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { FALLBACK_CATEGORIES, filterSafeTopics } from "../src/content.js";
@@ -105,6 +109,7 @@ export const monthOf = (day) => (day === UNDATED ? UNDATED : day.slice(0, 7));
 export const dayPath = (day) =>
   day === UNDATED ? `listings/${UNDATED}.json` : `listings/${day.slice(0, 4)}/${day.slice(5, 7)}/${day.slice(8, 10)}.json`;
 export const monthPath = (month) => `months/${month}.json`;
+export const monthListingsPath = (month) => `month-listings/${month}.json`;
 
 /** FNV-1a, 32 bit. Only spreads ids over lookup files; strength is irrelevant. */
 function hash(value) {
@@ -377,6 +382,30 @@ export function createFolderStore(dir, now = () => Date.now()) {
     dirty.add(file);
   }
 
+  /** All stored rows of one month (from its day files on disk), seq order. */
+  async function readMonthRows(month) {
+    const files = [];
+    if (month === UNDATED) {
+      files.push(`listings/${UNDATED}.json`);
+    } else {
+      const folder = path.join(dir, "listings", month.slice(0, 4), month.slice(5, 7));
+      const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith(".json")) {
+          files.push(`listings/${month.slice(0, 4)}/${month.slice(5, 7)}/${entry.name}`);
+        }
+      }
+      files.sort();
+    }
+    const rows = [];
+    for (const file of files) {
+      const data = await json(file);
+      if (Array.isArray(data?.rows)) rows.push(...data.rows);
+    }
+    rows.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    return rows;
+  }
+
   async function findRow(id) {
     const shard = await json(lookupPath(id));
     const paths = Array.isArray(shard?.[id]) ? shard[id] : [];
@@ -586,6 +615,25 @@ export function createFolderStore(dir, now = () => Date.now()) {
       } else {
         await writeAtomic(file, pretty(data));
       }
+      written.push(file);
+    }
+    // Month-listings files for build-time readers: regenerated from the
+    // day files just written (plus untouched days read back from disk),
+    // before the index so totals never publish ahead of their files.
+    const touchedMonths = new Set();
+    for (const file of dirty) {
+      if (!file.startsWith("listings/")) continue;
+      if (file === `listings/${UNDATED}.json`) {
+        touchedMonths.add(UNDATED);
+      } else {
+        const [, year, month] = file.split("/");
+        touchedMonths.add(`${year}-${month}`);
+      }
+    }
+    for (const month of touchedMonths) {
+      const file = monthListingsPath(month);
+      const listings = await readMonthRows(month);
+      await writeAtomic(file, pretty({ version: 1, month, listings }));
       written.push(file);
     }
     const idx = await index();

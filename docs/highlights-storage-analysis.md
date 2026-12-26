@@ -219,7 +219,11 @@ and everything else; all we need is to store videos*:
   thumbnails warmed when stale, bounded per pass) and
   `performers/profiles/<slug>.json` for the
   top of the directory — in the same shapes `fetch-content` writes to
-  `snapshot.js`, so a future reader can seed the build from the archive.
+  `snapshot.js`. The build reads the archive back in two places:
+  `fetch-content` seeds the performers snapshot from it, and
+  `generate-seo` publishes an indexed `/watch/<title-slug>-<id>/` page
+  (plus sitemap entry) for every stored listing from the sweeper's
+  `month-listings/YYYY-MM.json` row files.
 - `.github/workflows/archive-sweep.yml` — hourly (cron `17 * * * *`) plus
   manual dispatch; writes only to the `videos-data` branch, folds history
   at 500 commits. Schedules run from the default branch, so hourly

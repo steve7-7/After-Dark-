@@ -35,6 +35,7 @@ async function generate({ budget, cats = CATS }) {
       AFTERDARK_API: `http://127.0.0.1:${port}`,
       AFTERDARK_DIST: dist,
       AFTERDARK_MAX_REQUESTS: String(budget),
+      AFTERDARK_ARCHIVE_LISTINGS: "0",
       FIXTURE_CATS: String(cats),
     },
   });
@@ -171,6 +172,7 @@ describe("request budget configuration", () => {
         AFTERDARK_API: `http://127.0.0.1:${port}`,
         AFTERDARK_DIST: dist,
         AFTERDARK_MAX_REQUESTS: value,
+        AFTERDARK_ARCHIVE_LISTINGS: "0",
         FIXTURE_CATS: "3",
       },
     });

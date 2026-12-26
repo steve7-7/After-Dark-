@@ -32,6 +32,25 @@ beforeAll(async () => {
       res.end(JSON.stringify({ categories }));
       return;
     }
+    if (url.pathname === "/archive/index.json") {
+      res.end(JSON.stringify({ months: { "2026-01": 1 } }));
+      return;
+    }
+    if (url.pathname === "/archive/month-listings/2026-01.json") {
+      res.end(JSON.stringify({
+        version: 1,
+        month: "2026-01",
+        listings: [{
+          seq: 1, id: "stored00001", title: "Stored Archive Clip",
+          keywords: "mature, archive", categories: [{ name: "Mature", slug: "mature" }],
+          length_sec: 600, length_min: "10:00", views: 12345, rate: "4.5",
+          thumb: "https://img.example/stored.jpg",
+          url: "https://provider.example/stored", embed: "https://provider.example/embed/stored",
+          added: "2026-01-15T10:00:00",
+        }],
+      }));
+      return;
+    }
     if (url.pathname === "/video/search/") {
       const videos = mode === "sparse" ? [{ id: ID, title: "Updated listing", views: 5000000, default_thumb: { src: "" } }] : [];
       res.end(JSON.stringify({ videos, total_count: videos.length }));
@@ -55,12 +74,21 @@ async function temp() {
   return dir;
 }
 
-async function generate(state) {
+async function generate(state, { archive = false } = {}) {
   mode = state;
   const dist = await temp();
   await run(process.execPath, ["scripts/generate-seo.mjs"], {
     cwd: ROOT,
-    env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_API: `http://127.0.0.1:${port}`, AFTERDARK_MAX_REQUESTS: "2", AFTERDARK_REQUIRE_SNAPSHOT: "0" },
+    env: {
+      ...process.env,
+      AFTERDARK_DIST: dist,
+      AFTERDARK_API: `http://127.0.0.1:${port}`,
+      AFTERDARK_MAX_REQUESTS: "2",
+      AFTERDARK_REQUIRE_SNAPSHOT: "0",
+      // Fixture builds stay hermetic unless the test opts into the archive.
+      AFTERDARK_ARCHIVE_LISTINGS: archive ? "1" : "0",
+      ...(archive ? { AFTERDARK_ARCHIVE_URL: `http://127.0.0.1:${port}/archive` } : {}),
+    },
   });
   return dist;
 }
@@ -186,6 +214,20 @@ describe("persistent watch URLs", () => {
     expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
     expect(html).toContain(pinnedWatchListing(ID).default_thumb.src);
     expect(occurrences(sitemap, `<loc>https://afterdark.hyper.co.ke/watch/${updatedSegment}/</loc>`)).toBe(1);
+  });
+
+  it("publishes indexed watch pages for stored archive listings the feeds omit", async () => {
+    const dist = await generate("empty", { archive: true });
+    const storedUrl = "https://afterdark.hyper.co.ke/watch/stored-archive-clip-stored00001/";
+    const html = await read(dist, "watch/stored-archive-clip-stored00001/index.html");
+    expect(html).toContain(`<link rel="canonical" href="${storedUrl}">`);
+    expect(html).toContain("Stored Archive Clip");
+    expect(html).toContain('src="https://provider.example/embed/stored"');
+    const sitemap = await read(dist, "sitemap.xml");
+    expect(occurrences(sitemap, `<loc>${storedUrl}</loc>`)).toBe(1);
+    // Legacy id-only URL redirects to the title URL, like every watch page.
+    const stub = await read(dist, "watch/stored00001/index.html");
+    expect(stub).toContain(`content="0;url=${storedUrl}"`);
   });
 
   it("still builds the pinned page when the category provider is down", async () => {

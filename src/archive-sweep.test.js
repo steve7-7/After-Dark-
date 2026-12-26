@@ -275,6 +275,14 @@ describe("archive sweep against a fixture provider", () => {
     expect(star.firstSeenAt).toBe(star.lastSeenAt);
     expect(second.thumb).toBe("");
     expect(second.miss).toBe(true);
+    // Month-listings files mirror the day files for build-time readers:
+    // every stored row of the month, in seq order.
+    const monthListings = await readJson(dir, "month-listings/2026-01.json");
+    expect(monthListings.month).toBe("2026-01");
+    expect(monthListings.listings.map((r) => r.id)).toEqual([A, B, D]);
+    const pinnedMonth = await readJson(dir, "month-listings/2025-12.json");
+    expect(pinnedMonth.listings.map((r) => r.id)).toEqual([PINNED_WATCH_LISTINGS[0].id]);
+
     // Profiles are planned from the stored directory, so they land next run.
     await expect(access(path.join(dir, "performers/profiles/fixture-star.json"))).rejects.toThrow();
 

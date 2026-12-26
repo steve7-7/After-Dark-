@@ -17,6 +17,7 @@ live provider fetches); the video listings are not read by the site yet.
 | `index.json` | Totals, next sequence number, per-category counts, which months hold listings |
 | `months/2026-11.json` | For each day of the month: how many listings, by category |
 | `listings/2026/11/19.json` | The listings added that UTC day, newest first, one per line |
+| `month-listings/2026-11.json` | Every stored row of that month in sequence order (regenerated on flush; the build reads these so each stored listing gets an indexed watch page) |
 | `listings/undated.json` | Listings with no usable provider date |
 | `lookup/<shard>.json` | Listing id → the day file it is in |
 | `state/cells.json` | Which searches were swept, when, and how full they came back |
@@ -27,7 +28,9 @@ Nothing is ever deleted from `listings/`. The performer directory is the
 exception that proves the rule: it is a ranked top-300 snapshot (5 pages
 of 60), refreshed
 in place each sweep (thumbnails are re-checked only when stale), while
-profiles are written per performer under `performers/profiles/`.
+profiles are written per performer under `performers/profiles/`. The
+month-listings files are derived views of `listings/`, regenerated for
+touched months on each flush.
 
 A listing seen again refreshes
 its row in place (view counts, thumbnail, …) but keeps its sequence number,

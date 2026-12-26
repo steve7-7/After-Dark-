@@ -4,6 +4,8 @@
 //   /category/         — index hub linking every category
 //   /watch/<slug>-<id>/ — detail page per unique listing (OG tags, JSON-LD VideoObject);
 //                         the legacy id-only URL redirects to it
+//                         Stored videos-data listings get pages too (see
+//                         fetchArchiveListings below).
 // Plus a fresh sitemap.xml (home + static + categories + watch pages) and robots.txt.
 // Usage: node scripts/generate-seo.mjs   (runs after `vite build`)
 
@@ -204,6 +206,70 @@ const legacyWatchRedirect = (target) => `<!doctype html>
 <body><p>This listing has moved to <a href="${esc(target)}">${esc(target)}</a>.</p></body></html>
 `;
 
+/* ── Stored archive listings (videos-data branch) ────────────────────────
+ * The sweeper's month-listings files hold every stored listing row. The
+ * build reads index.json for the month list, then each month file, so
+ * every stored listing earns the same indexed watch page + sitemap
+ * entry as a build-fetched one, even when today's provider feeds never
+ * surface it. Rows register before the live fetches merge over them, so
+ * fresher provider data still wins field-by-field. Opt out with
+ * AFTERDARK_ARCHIVE_LISTINGS=0; AFTERDARK_ARCHIVE_URL overrides the base
+ * (tests point it at a fixture server). Failure is soft: an unreadable
+ * archive must never break the build. */
+const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
+const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL ?? `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
+const ARCHIVE_LISTINGS_ENABLED = process.env.AFTERDARK_ARCHIVE_LISTINGS !== "0" && ARCHIVE_BASE !== "";
+
+async function fetchArchiveJson(pathname) {
+  const res = await fetch(`${ARCHIVE_BASE}/${pathname}`, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`archive ${pathname} -> HTTP ${res.status}`);
+  return res.json();
+}
+
+/** One stored archive row -> the listing shape the watch templates read. */
+const archiveRowToVideo = (row) => {
+  if (!row?.id || !row?.title) return null;
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    keywords: row.keywords || "",
+    views: Number(row.views) || 0,
+    rate: row.rate || "",
+    url: row.url || "",
+    embed: row.embed || "",
+    added: row.added || "",
+    length_sec: Number(row.length_sec) || 0,
+    length_min: row.length_min || "",
+    default_thumb: { src: row.thumb || "" },
+    categories: (Array.isArray(row.categories) ? row.categories : [])
+      .filter((c) => c?.slug)
+      .map((c) => ({ name: c.name || c.slug, slug: c.slug })),
+    pornstars: Array.isArray(row.pornstars) ? row.pornstars : [],
+  };
+};
+
+/**
+ * Every stored listing, month file by month file. Throws only when the
+ * archive index itself cannot be read; a single bad month skips loudly.
+ */
+async function fetchArchiveListings() {
+  const index = await fetchArchiveJson("index.json");
+  const months = Object.keys(index?.months || {}).sort();
+  const perMonth = await mapConcurrent(months, 8, async (month) => {
+    try {
+      const data = await fetchArchiveJson(`month-listings/${month}.json`);
+      return Array.isArray(data?.listings) ? data.listings : [];
+    } catch (err) {
+      console.warn(`SEO: archive month ${month} unreadable (${err.message}); skipping it`);
+      return [];
+    }
+  });
+  return perMonth.flat().map(archiveRowToVideo).filter(Boolean);
+}
+
 async function mapConcurrent(items, limit, fn) {
   const out = new Array(items.length);
   let i = 0;
@@ -302,6 +368,23 @@ async function main() {
   // Every video linked by the baked homepage or performer profiles deserves a
   // real title-bearing watch document, even when the live provider is down.
   for (const video of [...snapshotListings, ...snapshotProfiles.flatMap(p => p.listings || [])]) registerVideo(video);
+  // Stored archive listings next: every archived id gets a watch page and
+  // a sitemap entry from here on, merged under fresher live data below.
+  if (ARCHIVE_LISTINGS_ENABLED) {
+    try {
+      const archived = await fetchArchiveListings();
+      let added = 0;
+      for (const video of archived) {
+        if (!videoIndex.has(video.id)) added += 1;
+        const slugs = filterSafeTopics(video.categories || [])
+          .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
+        registerVideo(video, slugs);
+      }
+      console.log(`SEO: ${archived.length} stored archive listings read (${added} archive-only watch pages)`);
+    } catch (err) {
+      console.warn(`SEO: stored archive unreadable (${err.message}); continuing without it`);
+    }
+  }
   const byCategory = new Map(); // slug -> videos[] (page 1 + page 2, up to 48)
   const totals = new Map();     // slug -> provider total_count, for honest copy
   const extraPages = [];        // { slug, name, page } for /category/<slug>/page/<n>/
