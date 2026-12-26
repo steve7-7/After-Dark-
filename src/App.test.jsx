@@ -83,17 +83,28 @@ describe("core discovery flows", () => {
     const { container } = render(<App />);
     const heading = await screen.findByRole("heading", { level: 1, name: /ADN-639 English Subtitle/ });
     expect(heading).toBeTruthy();
-    // Own poster first: pressing Play swaps in the provider embed in place;
-    // nothing third-party loads before the click, and the source stays linked.
+    // Own poster first, carrying only the listing ID: pressing Play
+    // generates the provider embed inside a modal overlay; nothing
+    // third-party loads before the click, the card stays untouched
+    // behind the modal, and the source stays linked.
     const poster = container.querySelector("button.watch-poster");
     expect(poster).toBeTruthy();
+    expect(poster.getAttribute("data-video-id")).toBe("x5qpFrPD4CZ");
     expect(poster.textContent).toContain("Play");
     expect(poster.querySelector("img")?.getAttribute("alt")).toContain("ADN-639");
     expect(container.querySelector('iframe[src*="/embed/x5qpFrPD4CZ"]')).toBeNull();
     expect(screen.getByRole("link", { name: /Watch at source instead/ }).getAttribute("href"))
       .toBe("https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/");
     await userEvent.click(poster);
+    expect(container.querySelector(".player-overlay")).toBeTruthy();
     expect(container.querySelector("iframe.player-frame")?.getAttribute("src")).toBe("https://www.eporner.com/embed/x5qpFrPD4CZ/");
+    // The poster card is still there behind the modal; closing removes
+    // the generated iframe entirely.
+    expect(container.querySelector("button.watch-poster")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(container.querySelector(".player-overlay")).toBeNull();
+    expect(container.querySelector('iframe[src*="/embed/x5qpFrPD4CZ"]')).toBeNull();
+    expect(container.querySelector("button.watch-poster")).toBeTruthy();
     expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/');
     // All five core OG tags describe the watch page (type included).
     const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");

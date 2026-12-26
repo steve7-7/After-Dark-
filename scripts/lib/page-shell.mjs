@@ -93,6 +93,11 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 button.watch-poster{padding:0;font:inherit;cursor:pointer}
 .player-frame{width:100%;aspect-ratio:16/9;display:block;border:1px solid var(--line);border-radius:12px;background:#000;margin:14px 0}
 .watch-source-note{color:var(--muted);font-size:13px;margin:-6px 0 14px}
+.player-overlay{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(3,3,5,.88);padding:18px}
+.player-overlay[hidden]{display:none}
+.player-modal{width:min(1024px,100%)}
+.player-modal .player-frame{margin:0}
+.player-close{display:block;margin:0 0 10px auto;width:38px;height:38px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:9px;font-size:17px;cursor:pointer}
 .meta-row{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:10px 0 4px}
 .fact-list{margin:0 0 6px}.fact-list div{display:grid;grid-template-columns:210px 1fr;gap:12px;padding:7px 0;border-top:1px solid var(--line)}.fact-list dt{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.fact-list dd{font-size:13px}@media(max-width:600px){.fact-list div{grid-template-columns:1fr;gap:2px}}
 .kw{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}

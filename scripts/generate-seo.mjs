@@ -638,9 +638,11 @@ async function main() {
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
-    // In-page play facade: our own poster first; a tiny inline script swaps
-    // in the provider embed player (stored `embed` URL) on Play, so nothing
-    // third-party loads until the visitor asks. Without JavaScript the
+    // In-page play without the embed appearing on the player card: the
+    // poster button carries only the listing ID. Pressing Play generates
+    // the provider embed iframe inside a modal overlay (src from the
+    // page-level prerender-player-data block, or derived from the ID);
+    // closing the modal removes the iframe again. Without JavaScript the
     // source link below the poster is the path. Listings with no embed URL
     // keep the direct source handoff.
     const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
@@ -651,7 +653,7 @@ async function main() {
       : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
     const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
     const posterHtml = embedUrl
-      ? `<div class="watch-play"><button type="button" class="watch-poster" data-player-embed="${esc(embedUrl)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}</div><script>(function(){document.querySelectorAll("[data-player-embed]").forEach(function(b){b.addEventListener("click",function(){var f=document.createElement("iframe");f.className="player-frame";f.src=b.getAttribute("data-player-embed");f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");var wrap=b.parentNode;var note=wrap&&wrap.querySelector(".watch-source-note");if(note)note.hidden=true;b.replaceWith(f);});});})();</script>`
+      ? `<div class="watch-play"><button type="button" class="watch-poster" data-video-id="${esc(v.id)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}<div class="player-overlay" hidden role="dialog" aria-modal="true" aria-label="Play ${esc(v.title || "this listing")}"><div class="player-modal"><button type="button" class="player-close" aria-label="Close player">✕</button><div class="player-slot"></div></div></div><script type="application/json" id="prerender-player-data">${ld({ id: v.id, embed: embedUrl })}</script><script>(function(){var b=document.querySelector("[data-video-id]");if(!b)return;var o=document.querySelector(".player-overlay");var slot=o.querySelector(".player-slot");var close=o.querySelector(".player-close");var embed="";try{embed=JSON.parse(document.getElementById("prerender-player-data").textContent).embed||"";}catch(e){}if(!embed)embed="https://www.eporner.com/embed/"+b.getAttribute("data-video-id")+"/";function open(){if(slot.children.length)return;var f=document.createElement("iframe");f.className="player-frame";f.src=embed;f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");slot.appendChild(f);o.hidden=false;close.focus();}function shut(){slot.innerHTML="";o.hidden=true;b.focus();}b.addEventListener("click",open);close.addEventListener("click",shut);o.addEventListener("click",function(e){if(e.target===o)shut();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!o.hidden)shut();});})();</script></div>`
       : sourceUrl
         ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
         : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;

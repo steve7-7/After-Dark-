@@ -151,10 +151,16 @@ describe("persistent watch URLs", () => {
     expect(html).toContain('<meta property="og:title" content="');
     expect(html).toContain('<meta property="og:description" content="');
     expect(html).toContain('<meta name="robots" content="index,follow">');
-    // Own poster facade: Play swaps in the stored embed in place (no iframe
-    // in the served HTML), with the source listing linked below it.
+    // Own poster, ID only: Play generates the embed into a modal overlay
+    // (no iframe or embed URL on the card in the served HTML; the stored
+    // embed lives in the page-level player-data block), with the source
+    // listing linked below the poster.
     expect(html).toContain('class="watch-poster"');
-    expect(html).toContain(`data-player-embed="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).toContain(`data-video-id="${ID}"`);
+    expect(html).not.toContain("data-player-embed");
+    expect(html).toContain('class="player-overlay"');
+    expect(html).toContain('id="prerender-player-data"');
+    expect(html).toContain(`"embed":"https://www.eporner.com/embed/${ID}/"`);
     expect(html).toContain("▶ Play");
     expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
     expect(html).toContain("Watch at source instead");
@@ -235,7 +241,8 @@ describe("persistent watch URLs", () => {
     expect(html).toContain("Stored Archive Clip");
     expect(html).toContain('href="https://provider.example/stored"');
     expect(html).toContain("Watch at source instead");
-    expect(html).toContain('data-player-embed="https://provider.example/embed/stored"');
+    expect(html).toContain('data-video-id="stored00001"');
+    expect(html).toContain('"embed":"https://provider.example/embed/stored"');
     expect(html).not.toContain('src="https://provider.example/embed/stored"');
     const sitemap = await read(dist, "sitemap.xml");
     expect(occurrences(sitemap, `<loc>${storedUrl}</loc>`)).toBe(1);

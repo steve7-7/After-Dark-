@@ -421,6 +421,20 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     if (loading) return undefined;
     return setRobotsMetaTag(video ? "index,follow" : "noindex,follow");
   }, [loading, video]);
+  // Modal player chrome: Esc closes, body scroll locks while open. Closing
+  // unmounts the iframe entirely (setPlaying(false) at the close sites), so
+  // playback stops and no embed remains in the DOM.
+  useEffect(() => {
+    if (!playing) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setPlaying(false); };
+    document.addEventListener("keydown", onKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [playing]);
   useEffect(() => {
     if (!video) return;
     const title = `${video.title || "Video"} — AfterDark`;
@@ -475,11 +489,12 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     topics: categories.map((c) => c.name),
   });
   const durationText = formatListingDuration(video);
-  // In-page play: our own poster first; pressing Play swaps in the
-  // provider's embed player on this page (the stored `embed` URL), so the
-  // visitor never leaves AfterDark. The source listing stays linked below
-  // the player as the secondary path, and is the fallback when a listing
-  // carries no embed URL.
+  // In-page play without the embed appearing on the player card: the poster
+  // button carries only the listing ID; pressing Play generates the
+  // provider embed iframe inside a modal overlay (from the `embed` URL
+  // already in memory) and closing the modal removes it again. The source
+  // listing stays linked below the poster as the secondary path, and is
+  // the only path when a listing carries no embed URL.
   const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
   const embedUrl = /^https?:\/\//i.test(video.embed || "") ? video.embed : "";
   const poster = video.default_thumb?.src || video.thumb || "";
@@ -500,16 +515,22 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
             ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
             : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
         })}</div>}
-        {playing && embedUrl ? (
-          <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
-        ) : embedUrl ? (
+        {embedUrl ? (
           <div className="watch-play">
-            <button type="button" className="watch-poster" onClick={()=>setPlaying(true)} aria-label={`Play “${video.title}” on AfterDark`}>
+            <button type="button" className="watch-poster" data-video-id={video.id} onClick={()=>setPlaying(true)} aria-label={`Play “${video.title}” on AfterDark`}>
               {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
               <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Play</span></span>
               {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
             </button>
             {sourceUrl && <p className="watch-source-note"><ExternalLink size={13}/> <a href={sourceUrl} target="_blank" rel="noreferrer nofollow">Watch at source instead</a></p>}
+            {playing && (
+              <div className="player-overlay" role="dialog" aria-modal="true" aria-label={`Play “${video.title}”`} onClick={(e)=>{ if(e.target===e.currentTarget) setPlaying(false); }}>
+                <div className="player-modal">
+                  <button type="button" className="player-close" onClick={()=>setPlaying(false)} aria-label="Close player" autoFocus><X size={18}/></button>
+                  <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+                </div>
+              </div>
+            )}
           </div>
         ) : sourceUrl ? (
           <a className="watch-poster" href={sourceUrl} target="_blank" rel="noreferrer nofollow" aria-label={`Watch “${video.title}” at the source`}>
