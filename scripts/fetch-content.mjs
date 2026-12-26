@@ -23,9 +23,9 @@ const API = (process.env.AFTERDARK_API || "https://www.eporner.com/api/v2").repl
 // archive's stored directory/profiles when the data branch has them,
 // falling back to the live provider fetches below when it does not (the
 // branch does not exist until the archive workflow first runs on main).
-// Listings follow the same rule: stored month-listings rows (keywords +
-// categories included) backfill the snapshot when the live search answers
-// nothing, so the pages keep working from stored data alone.
+// Listings and topics follow the same rule: the snapshot is written from
+// stored month-listings rows (keywords + categories included) whenever
+// the data branch has them, with live provider fetches only as fallback.
 const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
 const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL || `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
 
@@ -325,7 +325,7 @@ export function normalizeArchiveRow(row) {
  * Month files are read in small concurrent chunks (raw GitHub, not the
  * provider); an unreadable month or index simply yields fewer rows.
  */
-export async function fetchArchiveListings({ archiveBase = ARCHIVE_BASE, fetchImpl = fetch, limit = MAX_LISTINGS } = {}) {
+async function readArchiveRows({ archiveBase, fetchImpl }) {
   const index = await fetchJsonUrl(`${archiveBase}/index.json`, fetchImpl).catch(() => null);
   const months = Object.keys(index?.months || {}).sort();
   const byId = new Map();
@@ -341,9 +341,38 @@ export async function fetchArchiveListings({ archiveBase = ARCHIVE_BASE, fetchIm
       }
     }
   }
-  return [...byId.values()]
+  return byId;
+}
+
+/**
+ * Stored snapshot slices in one archive read: the newest listings
+ * (keywords + categories included) and the topic list counted from those
+ * same stored rows. This is the primary snapshot source whenever the
+ * data branch has rows; the live provider fetches in main() are only the
+ * fallback for a missing/unreadable branch.
+ */
+export async function fetchArchiveSnapshotData({ archiveBase = ARCHIVE_BASE, fetchImpl = fetch, limit = MAX_LISTINGS } = {}) {
+  const byId = await readArchiveRows({ archiveBase, fetchImpl });
+  const all = [...byId.values()];
+  const topicCounts = new Map();
+  for (const v of all) {
+    for (const c of v.categories || []) {
+      const entry = topicCounts.get(c.slug) || { name: c.name, slug: c.slug, count: 0 };
+      entry.count += 1;
+      topicCounts.set(c.slug, entry);
+    }
+  }
+  const topics = [...topicCounts.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, MAX_CATEGORIES);
+  const listings = all
     .sort((a, b) => String(b.added).localeCompare(String(a.added)))
     .slice(0, Math.max(0, limit));
+  return { listings, topics };
+}
+
+export async function fetchArchiveListings(opts = {}) {
+  return (await fetchArchiveSnapshotData(opts)).listings;
 }
 
 async function main() {
@@ -352,45 +381,55 @@ async function main() {
   let performers = [];
   let profiles = [];
 
+  // Stored data first: the snapshot is written from the archive whenever
+  // the data branch has rows (listings + topics here, performers +
+  // profiles below); live provider fetches are the fallback.
+  let archivedTopics = [];
   try {
-    const d = await api("/video/search/", {
-      query: "all", page: "1", per_page: String(MAX_LISTINGS),
-      order: "top-monthly", thumbsize: "medium", thumbs: "default",
-    });
-    listings = cleanListings(d);
-    console.log(`snapshot: ${listings.length} listings`);
+    const archived = await fetchArchiveSnapshotData();
+    if (archived.listings.length) {
+      listings = archived.listings;
+      archivedTopics = archived.topics;
+      console.log(`snapshot: ${listings.length} listings from stored archive`);
+    }
   } catch (err) {
-    console.warn(`snapshot: listings unavailable (${err.message}) — keeping committed fallback`);
+    console.warn(`snapshot: stored archive listings unavailable (${err.message})`);
   }
   if (!listings.length) {
     try {
-      const archivedListings = await fetchArchiveListings();
-      if (archivedListings.length) {
-        listings = archivedListings;
-        console.log(`snapshot: ${listings.length} listings from stored archive (live unavailable)`);
-      }
+      const d = await api("/video/search/", {
+        query: "all", page: "1", per_page: String(MAX_LISTINGS),
+        order: "top-monthly", thumbsize: "medium", thumbs: "default",
+      });
+      listings = cleanListings(d);
+      console.log(`snapshot: ${listings.length} listings`);
     } catch (err) {
-      console.warn(`snapshot: stored archive listings unavailable (${err.message})`);
+      console.warn(`snapshot: listings unavailable (${err.message}) — keeping committed fallback`);
     }
   }
 
-  try {
-    const d = await api("/categories/");
-    categories = (d.categories || [])
-      .filter((c) => c && c.name && !EXCLUDE_SLUGS.has(String(c.slug || c.name).toLowerCase()))
-      .slice(0, MAX_CATEGORIES)
-      .map((c) => {
-        const name = String(c.name);
-        const slug = String(c.slug || name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""));
-        // The categories endpoint returns a video count per category in most
-        // responses; keep whichever count field is present.
-        const count = Number(c.videos ?? c.count ?? c.total_count ?? 0) || 0;
-        return { name, slug, count };
-      })
-      .filter((c) => c.slug);
-    console.log(`snapshot: ${categories.length} topics`);
-  } catch (err) {
-    console.warn(`snapshot: topic list unavailable (${err.message}) — using keyword hubs`);
+  if (archivedTopics.length) {
+    categories = archivedTopics;
+    console.log(`snapshot: ${categories.length} topics from stored archive`);
+  } else {
+    try {
+      const d = await api("/categories/");
+      categories = (d.categories || [])
+        .filter((c) => c && c.name && !EXCLUDE_SLUGS.has(String(c.slug || c.name).toLowerCase()))
+        .slice(0, MAX_CATEGORIES)
+        .map((c) => {
+          const name = String(c.name);
+          const slug = String(c.slug || slugifyLoose(name));
+          // The categories endpoint returns a video count per category in most
+          // responses; keep whichever count field is present.
+          const count = Number(c.videos ?? c.count ?? c.total_count ?? 0) || 0;
+          return { name, slug, count };
+        })
+        .filter((c) => c.slug);
+      console.log(`snapshot: ${categories.length} topics`);
+    } catch (err) {
+      console.warn(`snapshot: topic list unavailable (${err.message}) — using keyword hubs`);
+    }
   }
 
   if (!categories.length && listings.length) {

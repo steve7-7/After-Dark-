@@ -8,7 +8,8 @@ import path from "node:path";
 import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
 import {
-  archiveSlug, fetchArchiveListings, fetchArchivePerformers, normalizeArchiveDirectory,
+  archiveSlug, fetchArchiveListings, fetchArchivePerformers, fetchArchiveSnapshotData,
+  normalizeArchiveDirectory,
   normalizeArchiveProfile, normalizeArchiveRow, snapshotCategoriesOf,
 } from "../scripts/fetch-content.mjs";
 
@@ -76,6 +77,11 @@ beforeAll(async () => {
       const q = url.searchParams.get("query");
       const order = url.searchParams.get("order");
       const fields = url.searchParams.get("fields") || "";
+      if (mode === "archive-up" && order === "top-monthly") {
+        // Live would answer — stored data must still win and this
+        // request must never be made (asserted in the listings test).
+        return json({ videos: [{ id: "LLLLLLLLLLL", title: "Live Should Lose", keywords: "live", categories: [{ name: "Mature", slug: "mature" }], default_thumb: { src: "https://img.example/live.jpg" } }], total_count: 1 });
+      }
       if (order === "top-rated" && fields.includes("pornstars")) {
         return json({ videos: [{ id: "AAAAAAAAAAA", title: "Live Only Star Reel", pornstars: [{ name: "Live Only Star" }], default_thumb: { src: "https://img.example/live.jpg" } }] });
       }
@@ -205,6 +211,12 @@ describe("archive performers reader", () => {
     expect(listings[2].keywords).toBe("a");
     const capped = await fetchArchiveListings({ archiveBase: "http://fixture.test/archive", fetchImpl, limit: 2 });
     expect(capped.map((v) => v.id)).toEqual(["CCCCCCCCCCC", "BBBBBBBBBBB"]);
+    const snapshotData = await fetchArchiveSnapshotData({ archiveBase: "http://fixture.test/archive", fetchImpl });
+    expect(snapshotData.listings.map((v) => v.id)).toEqual(["CCCCCCCCCCC", "BBBBBBBBBBB", "AAAAAAAAAAA"]);
+    expect(snapshotData.topics).toEqual([
+      { name: "Housewives", slug: "housewives", count: 1 },
+      { name: "Mature", slug: "mature", count: 1 },
+    ]);
     await expect(fetchArchiveListings({
       archiveBase: "http://fixture.test/archive",
       fetchImpl: async () => { throw new Error("down"); },
@@ -242,7 +254,9 @@ describe("snapshot build performers source", () => {
     const out = await tempOut();
     const { stdout } = await runSnapshot(out);
     expect(stdout).toContain("listings from stored archive");
-    expect(stdout).toContain("topics derived from listing categories");
+    expect(stdout).toContain("topics from stored archive");
+    // Stored data wins over live: the live listings query was never made.
+    expect(requests.some((r) => r.includes("top-monthly"))).toBe(false);
 
     const snapshot = await readSnapshot(out);
     expect(snapshot.listings.map((v) => v.id)).toEqual(["DDDDDDDDDDD", "CCCCCCCCCCC"]);
@@ -252,9 +266,10 @@ describe("snapshot build performers source", () => {
       thumb: "https://img.example/d.jpg",
     });
     expect(snapshot.listings[1].keywords).toBe("mature, harbour");
+    // Topics counted from the stored rows themselves (Mature x2, Housewives x1).
     expect(snapshot.categories).toEqual([
-      { name: "Mature", slug: "mature", count: 0 },
-      { name: "Housewives", slug: "housewives", count: 0 },
+      { name: "Mature", slug: "mature", count: 2 },
+      { name: "Housewives", slug: "housewives", count: 1 },
     ]);
     // Archive profile listings keep categories too.
     expect(snapshot.performerProfiles[0].listings[0].categories).toEqual([{ name: "Mature", slug: "mature" }]);

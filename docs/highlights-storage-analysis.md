@@ -220,7 +220,8 @@ and everything else; all we need is to store videos*:
   `performers/profiles/<slug>.json` for the
   stored directory — in the same shapes `fetch-content` writes to
   `snapshot.js`. The build reads the archive back in two places:
-  `fetch-content` seeds the performers snapshot from it, and
+  `fetch-content` writes the snapshot (listings, topics, performers,
+  profiles) from stored rows whenever the branch has them, and
   `generate-seo` publishes an indexed `/watch/<title-slug>-<id>/` page
   (plus sitemap entry) for every stored listing from the sweeper's
   `month-listings/YYYY-MM.json` row files.
