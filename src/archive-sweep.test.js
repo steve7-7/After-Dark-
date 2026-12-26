@@ -169,6 +169,7 @@ describe("archive sweep against a fixture provider", () => {
     const index = await readJson(dir, "index.json");
     // pinned listing + A + B + D; C (excluded category only) is skipped.
     expect(index.listings).toBe(4);
+    expect(index.sweptCells).toBeGreaterThan(0);
     expect(index.months).toEqual({ "2025-12": 1, "2026-01": 3 });
     expect(index.cube.mature).toBe(4);
 

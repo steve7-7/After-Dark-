@@ -302,6 +302,8 @@ export function createFolderStore(dir, now = () => Date.now()) {
     const { cells } = await cellsFile();
     cells[cellKey(cell)] = { at: new Date(atMs).toISOString(), rows };
     dirty.add(CELLS_PATH);
+    const idx = await index();
+    idx.sweptCells = (idx.sweptCells || 0) + 1;
   }
 
   /** Insert or refresh one normalised listing. Returns "new" | "seen". */
