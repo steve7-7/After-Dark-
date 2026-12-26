@@ -403,9 +403,10 @@ function setRobotsMetaTag(content) {
 function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   const fallback = pinnedWatchListing(id);
   const [video,setVideo]=useState(fallback), [loading,setLoading]=useState(!fallback), [error,setError]=useState("");
+  const [playing,setPlaying]=useState(false);
   useEffect(() => {
     let active = true;
-    setLoading(!fallback); setVideo(fallback); setError("");
+    setLoading(!fallback); setVideo(fallback); setError(""); setPlaying(false);
     getVideoById(id).then((v) => {
       if (!active) return;
       const listing = v?.id === id && v.title ? mergeWatchListing(fallback, v) : fallback;
@@ -474,9 +475,13 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     topics: categories.map((c) => c.name),
   });
   const durationText = formatListingDuration(video);
-  // No provider player is embedded on AfterDark pages: the detail page shows
-  // our own poster card and hands off to the original listing at the source.
+  // In-page play: our own poster first; pressing Play swaps in the
+  // provider's embed player on this page (the stored `embed` URL), so the
+  // visitor never leaves AfterDark. The source listing stays linked below
+  // the player as the secondary path, and is the fallback when a listing
+  // carries no embed URL.
   const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
+  const embedUrl = /^https?:\/\//i.test(video.embed || "") ? video.embed : "";
   const poster = video.default_thumb?.src || video.thumb || "";
   const posterAlt = listingImageAlt(video);
   const knownTopicSlugs = new Set(
@@ -495,7 +500,18 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
             ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
             : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
         })}</div>}
-        {sourceUrl ? (
+        {playing && embedUrl ? (
+          <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+        ) : embedUrl ? (
+          <div className="watch-play">
+            <button type="button" className="watch-poster" onClick={()=>setPlaying(true)} aria-label={`Play “${video.title}” on AfterDark`}>
+              {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+              <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Play</span></span>
+              {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
+            </button>
+            {sourceUrl && <p className="watch-source-note"><ExternalLink size={13}/> <a href={sourceUrl} target="_blank" rel="noreferrer nofollow">Watch at source instead</a></p>}
+          </div>
+        ) : sourceUrl ? (
           <a className="watch-poster" href={sourceUrl} target="_blank" rel="noreferrer nofollow" aria-label={`Watch “${video.title}” at the source`}>
             {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
             <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Watch at source</span><ExternalLink size={15}/></span>

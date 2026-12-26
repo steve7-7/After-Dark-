@@ -151,10 +151,13 @@ describe("persistent watch URLs", () => {
     expect(html).toContain('<meta property="og:title" content="');
     expect(html).toContain('<meta property="og:description" content="');
     expect(html).toContain('<meta name="robots" content="index,follow">');
-    // Own poster card with a source handoff — no embedded provider player.
+    // Own poster facade: Play swaps in the stored embed in place (no iframe
+    // in the served HTML), with the source listing linked below it.
     expect(html).toContain('class="watch-poster"');
+    expect(html).toContain(`data-player-embed="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).toContain("▶ Play");
     expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
-    expect(html).toContain("Watch at source");
+    expect(html).toContain("Watch at source instead");
     expect(html).toContain('alt="ADN-639');
     expect(html).not.toContain('alt=""');
     expect(html).not.toContain(`src="https://www.eporner.com/embed/${ID}/"`);
@@ -164,7 +167,7 @@ describe("persistent watch URLs", () => {
     expect(html).toContain(pinnedWatchListing(ID).title);
     const video = structuredData(html).find((item) => item["@type"] === "VideoObject");
     expect(video).toMatchObject({ url: URL, name: pinnedWatchListing(ID).title, thumbnailUrl: [pinnedWatchListing(ID).default_thumb.src], uploadDate: "2025-12-25", duration: "PT1H56M42S" });
-    expect(video.embedUrl).toBeUndefined();
+    expect(video.embedUrl).toBe(`https://www.eporner.com/embed/${ID}/`);
     // Original watch-page content built only from verified metadata:
     // factual About copy, a details table with source attribution, and the
     // exact figures — with no invented description of the video itself.
@@ -231,7 +234,8 @@ describe("persistent watch URLs", () => {
     expect(html).toContain(`<link rel="canonical" href="${storedUrl}">`);
     expect(html).toContain("Stored Archive Clip");
     expect(html).toContain('href="https://provider.example/stored"');
-    expect(html).toContain("Watch at source");
+    expect(html).toContain("Watch at source instead");
+    expect(html).toContain('data-player-embed="https://provider.example/embed/stored"');
     expect(html).not.toContain('src="https://provider.example/embed/stored"');
     const sitemap = await read(dist, "sitemap.xml");
     expect(occurrences(sitemap, `<loc>${storedUrl}</loc>`)).toBe(1);

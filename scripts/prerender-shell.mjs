@@ -710,7 +710,7 @@ ${
     : `<p class="sub">No listing thumbnails were available for this performer when the page was built.</p>`
 }
 <h2 style="font-size:16px;margin:26px 0 4px">Videos</h2>
-<p class="sub">Every listing below opens on AfterDark; watching opens the original listing at the source.</p>
+<p class="sub">Every listing below opens on AfterDark, where it plays in-page.</p>
 <div class="grid">${listings.map(profileListingCard).join("\n") || "<p class=\"sub\">No listings matched this performer at build time.</p>"}</div>
 ${
   topics.length

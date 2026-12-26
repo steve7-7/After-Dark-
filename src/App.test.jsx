@@ -83,13 +83,17 @@ describe("core discovery flows", () => {
     const { container } = render(<App />);
     const heading = await screen.findByRole("heading", { level: 1, name: /ADN-639 English Subtitle/ });
     expect(heading).toBeTruthy();
-    // No provider player is embedded: an own poster card hands off to the source.
-    const poster = container.querySelector(".watch-poster");
-    expect(poster?.getAttribute("href")).toBe("https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/");
-    expect(poster.textContent).toContain("Watch at source");
+    // Own poster first: pressing Play swaps in the provider embed in place;
+    // nothing third-party loads before the click, and the source stays linked.
+    const poster = container.querySelector("button.watch-poster");
+    expect(poster).toBeTruthy();
+    expect(poster.textContent).toContain("Play");
     expect(poster.querySelector("img")?.getAttribute("alt")).toContain("ADN-639");
-    expect(container.querySelector(".watch-poster iframe")).toBeNull();
     expect(container.querySelector('iframe[src*="/embed/x5qpFrPD4CZ"]')).toBeNull();
+    expect(screen.getByRole("link", { name: /Watch at source instead/ }).getAttribute("href"))
+      .toBe("https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/");
+    await userEvent.click(poster);
+    expect(container.querySelector("iframe.player-frame")?.getAttribute("src")).toBe("https://www.eporner.com/embed/x5qpFrPD4CZ/");
     expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/');
     // All five core OG tags describe the watch page (type included).
     const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");
@@ -178,16 +182,17 @@ describe("core discovery flows", () => {
     expect(container.querySelector(".catalogue .pagination").nextElementSibling).toBe(first.closest("section"));
   });
 
-  it("loads the live-cam embed on the video page only after age confirmation (never the listing embed)", async () => {
+  it("loads the live-cam embed on the video page only after age confirmation (listing embed stays unloaded until Play)", async () => {
     window.history.replaceState({}, "", "/watch/abcdefghijk/");
     getVideoById.mockResolvedValue({ ...sampleVideo, embed: "https://example.test/player" });
     render(<App />);
     expect(screen.queryByTitle("Live cam on video page")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
     const player = await screen.findByTitle("Live cam on video page");
-    // The listing's own embed URL is never rendered as a player.
+    // The listing's own embed URL is not loaded until Play is pressed:
+    // the poster facade is showing instead.
     expect(document.querySelector('iframe[src="https://example.test/player"]')).toBeNull();
-    expect(screen.getByText("Source link unavailable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /on AfterDark/ })).toBeTruthy();
     const url = new URL(player.getAttribute("src"));
     expect(url.origin + url.pathname).toBe("https://cbxyz.com/in/");
     expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "nJf2", campaign: "xrPIB", track: "embed", disable_sound: "1", embed_video_only: "0", target: "_parent", mobileRedirect: "auto" });

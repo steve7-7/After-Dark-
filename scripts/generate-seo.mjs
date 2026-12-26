@@ -592,6 +592,7 @@ async function main() {
       uploadDate,
       duration: v.length_sec ? isoDuration(v.length_sec) : undefined,
       url: canonical,
+      ...(v.embed && /^https?:\/\//i.test(v.embed) ? { embedUrl: v.embed } : {}),
       ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
     // Original, verifiable page content beyond the provider's raw fields:
@@ -637,17 +638,23 @@ async function main() {
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
-    // No provider player is embedded on watch pages: show our own poster
-    // card that hands off to the original listing at the source.
+    // In-page play facade: our own poster first; a tiny inline script swaps
+    // in the provider embed player (stored `embed` URL) on Play, so nothing
+    // third-party loads until the visitor asks. Without JavaScript the
+    // source link below the poster is the path. Listings with no embed URL
+    // keep the direct source handoff.
     const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
+    const embedUrl = v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
     const poster = v.default_thumb?.src || "";
     const posterMedia = poster
       ? `<img src="${esc(poster)}" alt="${esc(listingImageAlt(v))}" loading="lazy" decoding="async">`
       : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
     const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
-    const posterHtml = sourceUrl
-      ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
-      : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;
+    const posterHtml = embedUrl
+      ? `<div class="watch-play"><button type="button" class="watch-poster" data-player-embed="${esc(embedUrl)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}</div><script>(function(){document.querySelectorAll("[data-player-embed]").forEach(function(b){b.addEventListener("click",function(){var f=document.createElement("iframe");f.className="player-frame";f.src=b.getAttribute("data-player-embed");f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");var wrap=b.parentNode;var note=wrap&&wrap.querySelector(".watch-source-note");if(note)note.hidden=true;b.replaceWith(f);});});})();</script>`
+      : sourceUrl
+        ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
+        : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;
     const html = shell({
       title, description, canonical,
       image: v.default_thumb?.src,
@@ -668,7 +675,7 @@ ${posterHtml}
 <p class="sub">${esc(copy.guidance)}</p>
 <h2 style="margin:22px 0 8px;font-size:15px">Listing details</h2>
 <dl class="fact-list">${factsHtml}</dl>
-<div class="notice">18+ adults only. Title, thumbnail and source link are supplied by a third-party provider through its public API; watching opens the original listing there. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
+<div class="notice">18+ adults only. Title, thumbnail and source link are supplied by a third-party provider through its public API; pressing Play loads the provider's player on this page, and the original listing is linked there too. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Keywords</h2>
 <div class="kw">${kwLinks || "<span>No keywords recorded for this listing.</span>"}</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Appears in</h2>

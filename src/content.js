@@ -45,7 +45,7 @@ export const EDITORIAL = {
   faq: [
     {
       q: "Do you host the videos?",
-      a: "No. AfterDark indexes titles, thumbnails and links that a third-party provider publishes through its API. Watching opens the original listing at the source page.",
+      a: "No. AfterDark indexes titles, thumbnails and links that a third-party provider publishes through its API. Pressing Play on a listing's page loads the provider's player right there; the original listing at the source is linked as well.",
     },
     {
       q: "Why do some searches come back empty?",
@@ -462,11 +462,11 @@ export function listingCopy(listing = {}) {
   if (views > 0) facts.push(`it had recorded ${views.toLocaleString("en-US")} views when this page was built`);
   if (rate) facts.push(`the provider records a rating of ${rate} for it`);
 
-  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and watching opens that source listing. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
+  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and pressing Play loads the provider player on the detail page itself. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
 
   const guidance = topics.length
-    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, with a source watch link and the original listing details.`
-    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, with a source watch link and the original listing details.";
+    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, where it plays in-page with the original listing linked too.`
+    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, where it plays in-page with the original listing linked too.";
 
   return { summary, guidance };
 }

@@ -90,6 +90,9 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .watch-poster-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(5,5,7,.10),rgba(5,5,7,.58));font-weight:700;letter-spacing:.02em;text-shadow:0 1px 8px rgba(0,0,0,.65)}
 .watch-poster-duration{position:absolute;right:10px;bottom:10px;padding:2px 7px;border-radius:5px;background:rgba(8,8,10,.82);color:#fff;font-size:11px;font-weight:700}
 .watch-poster.is-unavailable{cursor:default}
+button.watch-poster{padding:0;font:inherit;cursor:pointer}
+.player-frame{width:100%;aspect-ratio:16/9;display:block;border:1px solid var(--line);border-radius:12px;background:#000;margin:14px 0}
+.watch-source-note{color:var(--muted);font-size:13px;margin:-6px 0 14px}
 .meta-row{display:flex;gap:16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:10px 0 4px}
 .fact-list{margin:0 0 6px}.fact-list div{display:grid;grid-template-columns:210px 1fr;gap:12px;padding:7px 0;border-top:1px solid var(--line)}.fact-list dt{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.08em}.fact-list dd{font-size:13px}@media(max-width:600px){.fact-list div{grid-template-columns:1fr;gap:2px}}
 .kw{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
