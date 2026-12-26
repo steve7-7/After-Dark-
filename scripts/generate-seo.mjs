@@ -2,7 +2,10 @@
 // Fetches the live category list, prerenders real static HTML:
 //   /category/<slug>/  — top listings per category (unique metadata, JSON-LD ItemList)
 //   /category/         — index hub linking every category
-//   /watch/<id>/       — detail page per unique listing (OG tags, JSON-LD VideoObject)
+//   /watch/<slug>-<id>/ — detail page per unique listing (OG tags, JSON-LD VideoObject);
+//                         the legacy id-only URL redirects to it
+//                         Stored videos-data listings get pages too (see
+//                         fetchArchiveListings below).
 // Plus a fresh sitemap.xml (home + static + categories + watch pages) and robots.txt.
 // Usage: node scripts/generate-seo.mjs   (runs after `vite build`)
 
@@ -10,13 +13,14 @@ import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
-  isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotPerformers, snapshotProfiles,
+  FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter,
+  isExcludedTopic, filterSafeTopics, topicCopy, formatCount,
   rankTopicsForDepth, hubDepthTier, relatedTopicsFor, listingCopy, formatListingDuration, formatListingDate,
+  listingImageAlt,
 } from "../src/content.js";
 import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
-import { PINNED_WATCH_LISTINGS, mergeWatchListing } from "../src/watch-index.js";
+import { PINNED_WATCH_LISTINGS, mergeWatchListing, watchPath, watchSlugSegment } from "../src/watch-index.js";
 import {
   buildSitemapXml, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
@@ -185,13 +189,141 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
 
 const videoCard = (v) => {
   const thumb = v.default_thumb?.src || "";
-  return `<a class="card" href="/watch/${esc(v.id)}/">
-  ${thumb ? `<img src="${esc(thumb)}" alt="${esc(v.title || "")}" loading="lazy">` : `<div class="body">No thumbnail</div>`}
+  return `<a class="card" href="${esc(watchPath(v.id, v.title))}">
+  ${thumb ? `<img src="${esc(thumb)}" alt="${esc(listingImageAlt(v, "Listing thumbnail"))}" loading="lazy">` : `<div class="body">No thumbnail</div>`}
   <div class="body"><h2>${esc(v.title || "Untitled")}</h2><small>${compact(v.views)} views · <span class="pill">${esc(v.length_min || "—")}</span></small></div>
 </a>`;
 };
 
-const watchUrl = (id) => `${BASE}/watch/${id}/`;
+const watchUrl = (id, title) => `${BASE}${watchPath(id, title)}`;
+
+// Redirect stub served at the legacy id-only watch URL, pointing at the
+// canonical title URL so previously shared/indexed links keep working.
+const legacyWatchRedirect = (target) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Redirecting…</title>
+<link rel="canonical" href="${esc(target)}">
+<meta name="robots" content="noindex,follow">
+<meta http-equiv="refresh" content="0;url=${esc(target)}"></head>
+<body><p>This listing has moved to <a href="${esc(target)}">${esc(target)}</a>.</p></body></html>
+`;
+
+/* ── Stored archive listings (videos-data branch) ────────────────────────
+ * The sweeper's month-listings files hold every stored listing row. The
+ * build reads index.json for the month list, then each month file, so
+ * every stored listing earns the same indexed watch page + sitemap
+ * entry as a build-fetched one, even when today's provider feeds never
+ * surface it. Rows register before the live fetches merge over them, so
+ * fresher provider data still wins field-by-field. Opt out with
+ * AFTERDARK_ARCHIVE_LISTINGS=0; AFTERDARK_ARCHIVE_URL overrides the base
+ * (tests point it at a fixture server). Failure is soft: an unreadable
+ * archive must never break the build. */
+const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
+const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL ?? `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
+const ARCHIVE_LISTINGS_ENABLED = process.env.AFTERDARK_ARCHIVE_LISTINGS !== "0" && ARCHIVE_BASE !== "";
+
+async function fetchArchiveJson(pathname) {
+  const res = await fetch(`${ARCHIVE_BASE}/${pathname}`, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`archive ${pathname} -> HTTP ${res.status}`);
+  return res.json();
+}
+
+/** One stored archive row -> the listing shape the watch templates read. */
+const archiveRowToVideo = (row) => {
+  if (!row?.id || !row?.title) return null;
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    keywords: row.keywords || "",
+    views: Number(row.views) || 0,
+    rate: row.rate || "",
+    url: row.url || "",
+    embed: row.embed || "",
+    added: row.added || "",
+    length_sec: Number(row.length_sec) || 0,
+    length_min: row.length_min || "",
+    default_thumb: { src: row.thumb || "" },
+    categories: (Array.isArray(row.categories) ? row.categories : [])
+      .filter((c) => c?.slug)
+      .map((c) => ({ name: c.name || c.slug, slug: c.slug })),
+    pornstars: Array.isArray(row.pornstars) ? row.pornstars : [],
+  };
+};
+
+/**
+ * Every stored listing, month file by month file. Throws only when the
+ * archive index itself cannot be read; a single bad month skips loudly.
+ */
+async function fetchArchiveListings() {
+  const index = await fetchArchiveJson("index.json");
+  const months = Object.keys(index?.months || {}).sort();
+  const perMonth = await mapConcurrent(months, 8, async (month) => {
+    try {
+      const data = await fetchArchiveJson(`month-listings/${month}.json`);
+      return Array.isArray(data?.listings) ? data.listings : [];
+    } catch (err) {
+      console.warn(`SEO: archive month ${month} unreadable (${err.message}); skipping it`);
+      return [];
+    }
+  });
+  return perMonth.flat().map(archiveRowToVideo).filter(Boolean);
+}
+
+/**
+ * Stored performer directory + profiles from the archive, same soft-fail
+ * rules as the listings. Directory entries drive the /performers/ sitemap
+ * gate; stored profiles register their listings' watch pages and their own
+ * sitemap entries — the profile the prerenderer writes must never link to
+ * a watch URL this build did not also write.
+ */
+async function fetchArchivePerformers() {
+  let directoryData = null;
+  try {
+    directoryData = await fetchArchiveJson("performers/directory.json");
+  } catch {
+    return { directory: [], profiles: [] };
+  }
+  const directory = (Array.isArray(directoryData?.performers) ? directoryData.performers : [])
+    .filter((p) => p?.name)
+    .map((p) => ({ id: p.id ?? null, name: String(p.name) }));
+  if (!directory.length) return { directory, profiles: [] };
+  const slugs = directory.map((p) => performerSlug(p.name)).filter(Boolean);
+  const payloads = await mapConcurrent(slugs, 8, async (slug) => {
+    try {
+      return await fetchArchiveJson(`performers/profiles/${slug}.json`);
+    } catch {
+      return null;
+    }
+  });
+  const profiles = payloads
+    .filter((p) => p?.name && Array.isArray(p.listings) && p.listings.length)
+    .map((p) => ({ ...p, slug: String(p.slug || performerSlug(p.name)) }));
+  return { directory, profiles };
+}
+
+/** Page-1 listings embedded in a hub/collection document for the SPA topic
+ * page (readPrerenderTopicData in src/content.js). */
+const topicDataScript = (slug, videos) => `<script type="application/json" id="prerender-topic-data">${ld({
+  slug,
+  listings: videos.map((v) => ({
+    id: v.id,
+    title: v.title || "",
+    keywords: v.keywords || "",
+    categories: Array.isArray(v.categories) ? v.categories : [],
+    added: v.added || "",
+    length_min: v.length_min || "",
+    length_sec: Number(v.length_sec) || 0,
+    views: Number(v.views) || 0,
+    rate: v.rate || "",
+    url: v.url || "",
+    embed: v.embed || "",
+    pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
+    quality: v.quality && typeof v.quality === "object" ? v.quality : null,
+    thumb: v.default_thumb?.src || v.thumb || "",
+  })),
+})}</script>`;
 
 async function mapConcurrent(items, limit, fn) {
   const out = new Array(items.length);
@@ -206,17 +338,18 @@ async function mapConcurrent(items, limit, fn) {
 }
 
 /**
- * A build with no listings and no provider writes 108 empty hubs marked
- * noindex,follow and omitted from sitemap.xml. Say so once here
+ * A build with no stored listings and no provider writes 108 empty hubs
+ * marked noindex,follow and omitted from sitemap.xml. Say so once here
  * instead of leaving it to be discovered in Search Console later.
- * `AFTERDARK_REQUIRE_SNAPSHOT=1` turns it into a failure for CI that must not
- * ship an empty site.
+ * `AFTERDARK_REQUIRE_LISTINGS=1` turns it into a failure for CI that must not
+ * ship an empty site. (The old AFTERDARK_REQUIRE_SNAPSHOT name is still
+ * honoured as an alias.)
  */
 function warnIfThinBuild(listings) {
   if (listings.length) return;
-  const message = "SEO: no listings in the snapshot — empty topic hubs will be marked noindex,follow and omitted from sitemap.xml. Run `npm run content` (or a build with the provider reachable) to bake a starter snapshot.";
-  if (String(process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
-    console.error(`${message} AFTERDARK_REQUIRE_SNAPSHOT=1, so this build fails.`);
+  const message = "SEO: no listings in the stored archive and the provider is unreachable — empty topic hubs will be marked noindex,follow and omitted from sitemap.xml. Run the archive sweep first (or build with the provider reachable).";
+  if (String(process.env.AFTERDARK_REQUIRE_LISTINGS || process.env.AFTERDARK_REQUIRE_SNAPSHOT || "") === "1") {
+    console.error(`${message} AFTERDARK_REQUIRE_LISTINGS=1, so this build fails.`);
     process.exitCode = 1;
     return;
   }
@@ -224,7 +357,6 @@ function warnIfThinBuild(listings) {
 }
 
 async function main() {
-  warnIfThinBuild(snapshotListings);
   console.log("SEO: fetching categories…");
   let categories;
   let originalCategoryCount = 0;
@@ -265,9 +397,8 @@ async function main() {
   await mkdir(watchDir, { recursive: true });
 
   // 1) fetch top listings per category, dedup globally.
-  //    When the provider is unreachable we still have the build-time snapshot,
-  //    so pages and /watch routes are built from it rather than skipped: the
-  //    snapshot is what the app itself falls back to on a failed request.
+  //    When the provider is unreachable we still have the stored archive,
+  //    so pages and /watch routes are built from it rather than skipped.
   const videoIndex = new Map(); // id -> { video, cats: Set<slug> }
   const registerVideo = (video, slugs = []) => {
     if (!video?.title || !/^[A-Za-z0-9]{11}$/.test(String(video.id || ""))) return;
@@ -288,16 +419,53 @@ async function main() {
       .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
     registerVideo(video, slugs);
   }
-  // Every video linked by the baked homepage or performer profiles deserves a
-  // real title-bearing watch document, even when the live provider is down.
-  for (const video of [...snapshotListings, ...snapshotProfiles.flatMap(p => p.listings || [])]) registerVideo(video);
+  // Stored archive next: every archived id gets a watch page and a sitemap
+  // entry from here on, merged under fresher live data below. The same
+  // stored rows are the offline pool if the provider cannot be reached.
+  let archivedListings = [];
+  let archivedDirectory = [];
+  let archivedProfiles = [];
+  if (ARCHIVE_LISTINGS_ENABLED) {
+    try {
+      archivedListings = await fetchArchiveListings();
+      let added = 0;
+      for (const video of archivedListings) {
+        if (!videoIndex.has(video.id)) added += 1;
+        const slugs = filterSafeTopics(video.categories || [])
+          .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
+        registerVideo(video, slugs);
+      }
+      console.log(`SEO: ${archivedListings.length} stored archive listings read (${added} archive-only watch pages)`);
+    } catch (err) {
+      console.warn(`SEO: stored archive listings unreadable (${err.message}); continuing without them`);
+    }
+    try {
+      const storedPerformers = await fetchArchivePerformers();
+      archivedDirectory = storedPerformers.directory;
+      archivedProfiles = storedPerformers.profiles;
+      let profileAdded = 0;
+      for (const profile of archivedProfiles) {
+        for (const row of profile.listings || []) {
+          const video = archiveRowToVideo(row);
+          if (!video) continue;
+          if (!videoIndex.has(video.id)) profileAdded += 1;
+          const slugs = filterSafeTopics(video.categories || [])
+            .map((cat) => cat.slug).filter((slug) => availableSlugs.has(slug));
+          registerVideo(video, slugs);
+        }
+      }
+      console.log(`SEO: ${archivedDirectory.length} stored directory performers, ${archivedProfiles.length} stored profiles read (${profileAdded} profile-only watch pages)`);
+    } catch (err) {
+      console.warn(`SEO: stored archive performers unreadable (${err.message}); continuing without them`);
+    }
+  }
+  if (!providerAvailable) warnIfThinBuild(archivedListings);
   const byCategory = new Map(); // slug -> videos[] (page 1 + page 2, up to 48)
   const totals = new Map();     // slug -> provider total_count, for honest copy
   const extraPages = [];        // { slug, name, page } for /category/<slug>/page/<n>/
-  const usingArchive = !providerAvailable && snapshotListings.length > 0;
+  const usingArchive = !providerAvailable && archivedListings.length > 0;
   if (usingArchive) {
-    console.warn(`SEO: provider unavailable; building from the ${snapshotListings.length}-listing snapshot instead of skipping.`);
-    for (const video of snapshotListings) registerVideo(video);
+    console.warn(`SEO: provider unavailable; building hubs from the ${archivedListings.length} stored archive listings instead of skipping.`);
   }
   for (const cat of categories) {
     let videos = [];
@@ -307,7 +475,7 @@ async function main() {
       // 108 hubs, which would be 108 near-duplicate pages and invite a Google
       // duplicate-content filter. Hubs with no real match stay honestly empty.
       const name = String(cat.name).toLowerCase();
-      videos = snapshotListings.filter((v) => {
+      videos = archivedListings.filter((v) => {
         const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
         return haystack.includes(name);
       }).slice(0, 12);
@@ -322,7 +490,7 @@ async function main() {
   }
   // Rank before fetching: the request budget is spent in list order, so the
   // topics that earn the most pages must be at the front of the queue.
-  categories = rankTopicsForDepth(categories, snapshotListings);
+  categories = rankTopicsForDepth(categories, archivedListings);
   categories.sort((a, b) => (a.rank || 0) - (b.rank || 0));
   console.log(`SEO: depth plan — ${categories.slice(0, 3).map((c) => `${c.name} (${c.depthPages}p)`).join(", ")}, ${categories.filter((c) => c.depthPages === 1).length} single-page topics`);
   let hubBudget = { spent: 0, stopped: "" };
@@ -334,12 +502,12 @@ async function main() {
   }
 
   // Editorial topic collections — fetched only from remaining request budget so
-  // they never starve plain category hubs, and backed by the build-time snapshot
+  // they never starve plain category hubs, and backed by the stored archive
   // when the provider is unreachable.
   const byCollection = new Map();
   for (const col of COLLECTIONS) {
     if (!providerAvailable) {
-      const matched = snapshotListings.filter((v) => {
+      const matched = archivedListings.filter((v) => {
         const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
         return col.keywords.some((kw) => haystack.includes(kw));
       });
@@ -398,10 +566,10 @@ async function main() {
     return scored.slice(0, 8).map((s) => s.other);
   };
 
-  // 2) prerender /watch/<id>/ detail pages
+  // 2) prerender /watch/<slug>-<id>/ detail pages (+ legacy id-only redirect stubs)
   let watchWritten = 0;
   await mapConcurrent([...videoIndex.values()], 8, async ({ video: v, cats }) => {
-    const canonical = watchUrl(v.id);
+    const canonical = watchUrl(v.id, v.title);
     const title = `${v.title || "Untitled"} — AfterDark`;
     const kw = String(v.keywords || "").split(",").map((s) => s.trim()).filter(Boolean);
     const description = `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 190);
@@ -423,8 +591,8 @@ async function main() {
       thumbnailUrl: v.default_thumb?.src ? [v.default_thumb.src] : undefined,
       uploadDate,
       duration: v.length_sec ? isoDuration(v.length_sec) : undefined,
-      embedUrl: v.embed,
       url: canonical,
+      ...(v.embed && /^https?:\/\//i.test(v.embed) ? { embedUrl: v.embed } : {}),
       ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
     // Original, verifiable page content beyond the provider's raw fields:
@@ -470,6 +638,25 @@ async function main() {
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
+    // In-page play without the embed appearing on the player card: the
+    // poster button carries only the listing ID. Pressing Play generates
+    // the provider embed iframe inside a modal overlay (src from the
+    // page-level prerender-player-data block, or derived from the ID);
+    // closing the modal removes the iframe again. Without JavaScript the
+    // source link below the poster is the path. Listings with no embed URL
+    // keep the direct source handoff.
+    const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
+    const embedUrl = v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
+    const poster = v.default_thumb?.src || "";
+    const posterMedia = poster
+      ? `<img src="${esc(poster)}" alt="${esc(listingImageAlt(v))}" loading="lazy" decoding="async">`
+      : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
+    const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
+    const posterHtml = embedUrl
+      ? `<div class="watch-play"><button type="button" class="watch-poster" data-video-id="${esc(v.id)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}<div class="player-overlay" hidden role="dialog" aria-modal="true" aria-label="Play ${esc(v.title || "this listing")}"><div class="player-modal"><button type="button" class="player-close" aria-label="Close player">✕</button><div class="player-slot"></div></div></div><script type="application/json" id="prerender-player-data">${ld({ id: v.id, embed: embedUrl })}</script><script>(function(){var b=document.querySelector("[data-video-id]");if(!b)return;var o=document.querySelector(".player-overlay");var slot=o.querySelector(".player-slot");var close=o.querySelector(".player-close");var embed="";try{embed=JSON.parse(document.getElementById("prerender-player-data").textContent).embed||"";}catch(e){}if(!embed)embed="https://www.eporner.com/embed/"+b.getAttribute("data-video-id")+"/";function open(){if(slot.children.length)return;var f=document.createElement("iframe");f.className="player-frame";f.src=embed;f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");slot.appendChild(f);o.hidden=false;close.focus();}function shut(){slot.innerHTML="";o.hidden=true;b.focus();}b.addEventListener("click",open);close.addEventListener("click",shut);o.addEventListener("click",function(e){if(e.target===o)shut();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!o.hidden)shut();});})();</script></div>`
+      : sourceUrl
+        ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
+        : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;
     const html = shell({
       title, description, canonical,
       image: v.default_thumb?.src,
@@ -477,7 +664,7 @@ async function main() {
       ogType: "video.other",
       body: `<main class="wrap">
 <p><a href="/">← Back to discover</a></p>
-${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${esc(v.title || "Video player")}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="eager"></iframe></div>` : ""}
+${posterHtml}
 <h1>${esc(v.title || "Untitled")}</h1>
 <div class="meta-row">
   <span>${compact(v.views)} views</span>
@@ -490,7 +677,7 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
 <p class="sub">${esc(copy.guidance)}</p>
 <h2 style="margin:22px 0 8px;font-size:15px">Listing details</h2>
 <dl class="fact-list">${factsHtml}</dl>
-<div class="notice">18+ adults only. Title, thumbnail and player are supplied by a third-party provider through its public API. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
+<div class="notice">18+ adults only. Title, thumbnail and source link are supplied by a third-party provider through its public API; pressing Play loads the provider's player on this page, and the original listing is linked there too. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Keywords</h2>
 <div class="kw">${kwLinks || "<span>No keywords recorded for this listing.</span>"}</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Appears in</h2>
@@ -501,14 +688,22 @@ ${relatedHtml}
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
     });
-    const dir = path.join(watchDir, v.id);
+    const segment = watchSlugSegment(v.id, v.title);
+    const dir = path.join(watchDir, segment);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "index.html"), html);
+    // The legacy id-only URL stays alive as a redirect stub to the
+    // canonical title URL (previously shared/indexed links keep working).
+    if (segment !== v.id) {
+      const legacyDir = path.join(watchDir, v.id);
+      await mkdir(legacyDir, { recursive: true });
+      await writeFile(path.join(legacyDir, "index.html"), legacyWatchRedirect(canonical));
+    }
     watchWritten += 1;
   });
-  console.log(`SEO: wrote ${watchWritten} /watch/<id>/ pages`);
+  console.log(`SEO: wrote ${watchWritten} /watch/<slug>-<id>/ pages`);
 
-  // 3) prerender /category/<slug>/ pages (linking to /watch/<id>/ and related
+  // 3) prerender /category/<slug>/ pages (linking to /watch/<slug>-<id>/ and related
   //    topic hubs), plus editorial topic collections and hub continuation pages.
   //    Each page is a real, self-canonical document with its own title,
   //    description and ItemList — not a JS-driven "page 2" that Google sees as
@@ -564,7 +759,7 @@ ${collectionBlock}
         url: canonical,
         numberOfItems: videos.length,
         itemListElement: videos.map((v, i) => ({
-          "@type": "ListItem", position: (pageNo - 1) * HUB_PAGE_SIZE + i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+          "@type": "ListItem", position: (pageNo - 1) * HUB_PAGE_SIZE + i + 1, url: watchUrl(v.id, v.title), name: v.title || "Untitled",
         })),
       };
       const breadcrumbLd = {
@@ -636,6 +831,7 @@ ${(() => {
 ${newestHtml}
 ${pager}
 ${buildRelatedTopicsNav(cat.slug)}
+${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
 <script type="application/ld+json">${ld(itemList)}</script>
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
@@ -673,7 +869,7 @@ ${buildRelatedTopicsNav(cat.slug)}
       url: canonical,
       numberOfItems: videos.length,
       itemListElement: videos.map((v, i) => ({
-        "@type": "ListItem", position: i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+        "@type": "ListItem", position: i + 1, url: watchUrl(v.id, v.title), name: v.title || "Untitled",
       })),
     };
     const breadcrumbLd = {
@@ -696,6 +892,7 @@ ${buildRelatedTopicsNav(cat.slug)}
 <div class="notice">18+ adults only. Curated keyword union drawn from third-party catalogue metadata. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings matched this collection when the page was last built. The collection refreshes automatically when the catalogue updates.</p>"}</div>
 ${buildRelatedTopicsNav(col.slug)}
+${topicDataScript(col.slug, videos)}
 <script type="application/ld+json">${ld(itemList)}</script>
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
@@ -729,7 +926,7 @@ ${buildRelatedTopicsNav(col.slug)}
 
   const hubCopy = [
     "AfterDark groups the catalogue into topic hubs. A hub is a saved search: it collects the listings the data provider returns for that keyword, ordered by the provider's own popularity figures, and it is rebuilt on every deployment. Browse it like a shelf rather than a curated collection — the contents rotate as new listings appear upstream.",
-    "Pick a topic below to see its most-watched listings, or use the search box on the home page for anything that is not listed. Every listing opens a detail page here with the player, running time and related topics; the underlying file always stays with the original publisher.",
+    "Pick a topic below to see its most-watched listings, or use the search box on the home page for anything that is not listed. Every listing opens a detail page here with the poster, running time, source link and related topics; the underlying file always stays with the original publisher.",
     "These are keyword matches, not a verified category taxonomy: a listing can appear under several topics, and a topic can be thin on a given day. Pages exclude keywords that would suggest minors, and every listing must involve consenting adults. If something is mislabelled, use the report page.",
   ];
 
@@ -822,7 +1019,7 @@ ${sections}
   const staticPages = [];
   for (const pagePath of staticPageCandidates) {
     if (pagePath === "/performers/") {
-      if (snapshotPerformers.length > 0) staticPages.push(pagePath);
+      if (archivedDirectory.length > 0) staticPages.push(pagePath);
       continue;
     }
     if (!pagePath.endsWith(".html")) {
@@ -860,16 +1057,18 @@ ${sections}
     // Curated collections — listed only when they actually hold listings (same
     // thin-page sitemap rule as plain hubs).
     ...collectionsWithContent.map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
-    // Performer profiles baked into this build. The live app serves any profile,
-    // but only these have a static document with real content, so only these are
-    // advertised here (a sitemap must not list JS-only shells).
-    ...snapshotProfiles.map((p) => ({ loc: `${BASE}/performers/${p.slug}/` })),
+    // Stored performer profiles read from the archive. The live app serves
+    // any profile, but only these have a static document with real content,
+    // so only these are advertised here (a sitemap must not list JS-only
+    // shells). The prerenderer appends the same URLs; appendSitemapUrls
+    // dedupes.
+    ...archivedProfiles.map((p) => ({ loc: `${BASE}/performers/${p.slug}/` })),
     // Continuation pages. Only listed when they hold real listings.
     ...extraPages.map((p) => ({ loc: `${BASE}/category/${p.slug}/page/${p.page}/` })),
     // No <lastmod> on watch pages either: `v.added` is the provider publish
     // date, not this page's modification date (see note above). It is still
     // emitted truthfully as `uploadDate` in the VideoObject JSON-LD.
-    ...[...videoIndex.values()].map(({ video: v }) => ({ loc: watchUrl(v.id) })),
+    ...[...videoIndex.values()].map(({ video: v }) => ({ loc: watchUrl(v.id, v.title) })),
   ];
   const sitemap = buildSitemapXml(urls);
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
@@ -904,8 +1103,8 @@ ${feedItems.map((v) => {
     const desc = `${v.title || "Listing"}${v.length_min ? ` · ${v.length_min}` : ""}${v.views ? ` · ${compact(v.views)} views` : ""}. Adults only, 18+.`;
     return `<item>
 <title>${esc(v.title || "Untitled")}</title>
-<link>${esc(watchUrl(v.id))}</link>
-<guid isPermaLink="true">${esc(watchUrl(v.id))}</guid>${pub ? `\n<pubDate>${pub}</pubDate>` : ""}
+<link>${esc(watchUrl(v.id, v.title))}</link>
+<guid isPermaLink="true">${esc(watchUrl(v.id, v.title))}</guid>${pub ? `\n<pubDate>${pub}</pubDate>` : ""}
 <description>${esc(desc)}</description>
 </item>`;
   }).join("\n")}

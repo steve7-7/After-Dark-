@@ -3,6 +3,8 @@
 // a new page cannot drift into its own variant.
 import { useState } from "react";
 import { Eye, Heart, Play, Star, Search } from "lucide-react";
+import { watchPath } from "./watch-index.js";
+import { listingImageAlt } from "./content.js";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -14,9 +16,9 @@ export default function VideoCard({ video, saved = false, onToggleSave = () => {
     || String(video.keywords || "").split(",").map(k => k.trim()).find(Boolean);
   const relatedHref = relatedTopic ? `/?q=${encodeURIComponent(relatedTopic)}` : null;
   return <article className="video-card">
-    <a className="video-open" href={`/watch/${video.id}/`} aria-label={`Open details for ${video.title}`}>
+    <a className="video-open" href={watchPath(video.id, video.title)} aria-label={`Open details for ${video.title}`}>
       <div className="thumb-wrap">
-        {thumb && !thumbFailed ? <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setThumbFailed(true)}/> : <div className="thumb-placeholder"><Play/></div>}
+        {thumb && !thumbFailed ? <img src={thumb} alt={listingImageAlt(video)} loading="lazy" decoding="async" onError={() => setThumbFailed(true)}/> : <div className="thumb-placeholder"><Play/></div>}
         {video.quality?.hd && <span className="quality-badge">{Number(video.quality.fps) >= 60 ? "HD · 60 FPS" : "HD"}</span>}
         <span className="duration">{video.length_min || "—"}</span><span className="play-overlay"><Play fill="currentColor" size={25}/></span>
       </div>

@@ -241,7 +241,7 @@ export async function resolvePerformerImage(performer) {
  * Seed the caches with thumbnails and misses captured at build time, so a page
  * of performers the build already resolved needs no requests at all.
  */
-export function primeFromSnapshot(performers = []) {
+export function primePerformerImages(performers = []) {
   for (const p of performers) {
     if (!p?.name) continue;
     const key = norm(p.name);

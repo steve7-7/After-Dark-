@@ -43,7 +43,7 @@ describe("galleryFromVideos", () => {
   it("builds a deduplicated gallery: cover, frames, then one image per listing", () => {
     const videos = [listing(1), listing(2, { default_thumb: { src: "https://cdn.test/1.jpg" } }), listing(3)];
     const gallery = galleryFromVideos(videos, {
-      fallback: "https://cdn.test/cover.jpg",
+      fallback: "https://cdn.test/cover.jpg", subject: "Fixture Star",
       frames: [{ src: "https://x.test/frame.jpg", videoId: videos[0].id, title: "Listing 1" }],
     });
     // The duplicated thumbnail on listing 2 is dropped, not shown twice.
@@ -54,6 +54,7 @@ describe("galleryFromVideos", () => {
       "https://cdn.test/3.jpg",
     ]);
     expect(gallery[0].kind).toBe("cover");
+    expect(gallery[0].label).toBe("Fixture Star — performer cover from a listing");
     expect(gallery[1].kind).toBe("frame");
     expect(gallery[1].videoId).toBe(videos[0].id);
     expect(gallery[2].label).toContain("Listing 1");

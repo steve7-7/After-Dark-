@@ -6,34 +6,43 @@
 // docs/highlights-storage-analysis.md: a scheduled GitHub Action
 // (.github/workflows/archive-sweep.yml) runs this script and commits the
 // folder to the `videos-data` branch; the folder is the record. Only
-// metadata is stored — id, title, thumbnail, source page and embed URLs —
-// exactly the fields the build-time snapshot already keeps. No video file
+// metadata is stored — id, title, thumbnail, source page and embed URLs,
+// performer tags and quality flags. No video file
 // is downloaded or hosted. This script's only job is to accumulate the
 // archive; the site's design and behaviour are unchanged. (The build does
-// read the performers files back — see fetchArchivePerformers in
-// scripts/fetch-content.mjs.)
+// read the archive back — listings, directory and profiles — in
+// generate-seo.mjs and prerender-shell.mjs.)
 //
 // Layout under --dir (one JSON file per line for day files, so git diffs
 // stay readable; index.json is written last on every flush):
 //
-//   index.json                  totals, next seq, per-category cube, months
+//   index.json                  totals, next seq, per-category cube, months,
+//                               provider category totals
 //   months/YYYY-MM.json         per-day counts for that month
+//   month-listings/YYYY-MM.json every stored row of that month, in seq
+//                               order (regenerated on flush; the build
+//                               reads these to publish an indexed watch
+//                               page per stored listing)
 //   listings/YYYY/MM/DD.json    one UTC day's listings (provider `added`)
 //   listings/undated.json       listings with no usable `added` date
 //   lookup/<shard>.json         listing id -> the day file that holds it
 //   state/cells.json            sweep cursor: query/order/page -> last swept
-//   performers/directory.json   latest performer directory snapshot — the
-//                               same payload fetch-content puts in
-//                               snapshot.js/performers (the /performers
-//                               page is built from that snapshot)
+//   performers/directory.json   latest performer directory (top 300:
+//                               5 pages of 60) — the payload the static
+//                               /performers/ page and the SPA directory
+//                               seed are built from
 //   performers/profiles/<slug>.json
-//                               top-of-directory profiles (matched listings
-//                               + topics), as in snapshot.js/performerProfiles
+//                               performer profiles for the whole stored
+//                               directory (matched listings + topics); the
+//                               build publishes a page per stored profile
 //
 // Rules (mirroring the reference implementation):
 //   - one row per listing id; re-seeing a listing refreshes it in place
 //   - `seq` and `discovered_at` never change; a row never moves day files
 //   - thumb/url/embed are never overwritten with empty values
+//   - performer tags and quality refresh only when the provider supplies
+//     them (a non-empty tag list / a quality object), never blanked by
+//     a response that omitted those fields
 //   - nothing is ever deleted from the day files
 //   - requests are sequential (the provider asks for one at a time) and
 //     every pass is bounded; cells swept recently are skipped so a run's
@@ -49,10 +58,11 @@
 //   --cells-per-pass <n>  provider cells per pass (default 24, at most 200)
 //   --pause <ms>          wait between passes (default 4000)
 //   --performer-thumbs <n>  directory thumbnails to resolve per pass
-//                           (default 12, at most 60; like media warming,
+//                           (default 48, at most 300; like media warming,
 //                           only entries never checked or stale are due)
-//   --profiles <n>          performer profiles to sweep per pass, from the
-//                           top of the stored directory (default 6)
+//   --profiles <n>          performer profiles planned per pass, from the
+//                           stored directory (default 300, the whole
+//                           directory; due cells rotate through it)
 //   --force               ignore cell intervals (manual/backfill runs)
 //   --dry-run             ask the provider and report, but write nothing
 //   --report <file>       also write the run report as Markdown
@@ -60,7 +70,7 @@
 // The provider base URL follows the rest of the build:
 // AFTERDARK_API overrides https://www.eporner.com/api/v2 (tests use it).
 
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { FALLBACK_CATEGORIES, filterSafeTopics } from "../src/content.js";
@@ -75,12 +85,14 @@ const REQUEST_TIMEOUT_MS = 15000;
 export const LATEST_INTERVAL_MS = 50 * 60_000;
 export const CELL_INTERVAL_MS = 24 * 60 * 60_000;
 export const PINNED_INTERVAL_MS = 30 * 24 * 60 * 60_000;
-// Performer thumbnail checks: the snapshot reader honours a miss for 3 days
+// Performer thumbnail checks: the directory reader honours a miss for 3 days
 // (PERFORMER_MISS_TTL in src/content.js) before asking again; a resolved
 // thumbnail is only re-checked monthly.
 export const PERFORMER_MISS_TTL_MS = 3 * 24 * 60 * 60_000;
 export const PERFORMER_THUMB_TTL_MS = 30 * 24 * 60 * 60_000;
+// The stored directory is the top of the provider index: 5 pages of 60.
 export const PERFORMER_DIRECTORY_SIZE = 60;
+export const PERFORMER_DIRECTORY_PAGES = 5;
 // Sweep-cursor entries older than this are forgotten on flush.
 const KEEP_CELLS_MS = 40 * 24 * 60 * 60_000;
 
@@ -102,6 +114,7 @@ export const monthOf = (day) => (day === UNDATED ? UNDATED : day.slice(0, 7));
 export const dayPath = (day) =>
   day === UNDATED ? `listings/${UNDATED}.json` : `listings/${day.slice(0, 4)}/${day.slice(5, 7)}/${day.slice(8, 10)}.json`;
 export const monthPath = (month) => `months/${month}.json`;
+export const monthListingsPath = (month) => `month-listings/${month}.json`;
 
 /** FNV-1a, 32 bit. Only spreads ids over lookup files; strength is irrelevant. */
 function hash(value) {
@@ -138,6 +151,7 @@ export const emptyIndex = () => ({
   lastSweepAt: null,
   sweptCells: 0,
   cube: {},
+  providerCategories: {},
   months: {},
 });
 
@@ -170,6 +184,99 @@ function normaliseCategories(raw) {
   return filterSafeTopics(rows);
 }
 
+const providerCountOf = (raw) => {
+  for (const key of ["videos", "count", "total_count", "total_videos"]) {
+    const value = raw?.[key];
+    if (value !== undefined && value !== null && value !== "") {
+      const n = Number(value);
+      return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : null;
+    }
+  }
+  return null;
+};
+
+/**
+ * One provider category total -> the shape stored in index.json under
+ * `providerCategories[slug]`, or null when the provider published no
+ * usable count. Counts may come from a count field on /categories/ or
+ * from a category search's `total_count` (see runSweep).
+ */
+export function normalizeProviderCategoryTotal(raw, source = "categories") {
+  const name = text(raw?.name, 120);
+  const slug = text(raw?.slug) || slugify(name);
+  const total = providerCountOf(raw);
+  if (!name || !slug || total === null) return null;
+  return { slug, name, total_count: total, source };
+}
+
+/**
+ * Provider performer tags on a listing -> stored `pornstars` rows. The
+ * search endpoint returns `{ id, name, url }`; any extra directory-style
+ * fields the provider sends (gender / videos / photos) are kept when
+ * present. Tags are deduped by id, falling back to the normalised name.
+ */
+export function normalizePornstars(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const tag of Array.isArray(raw) ? raw : []) {
+    const name = text(typeof tag === "string" ? tag : tag?.name, 120);
+    if (!name) continue;
+    const id = tag && typeof tag === "object"
+      && (typeof tag.id === "number" || (typeof tag.id === "string" && tag.id.trim()))
+      ? tag.id
+      : null;
+    const entry = { id, name, url: text(typeof tag === "object" ? tag?.url : "", 500) };
+    if (tag && typeof tag === "object") {
+      if (tag.gender !== undefined) entry.gender = text(tag.gender, 40);
+      if (tag.videos !== undefined) entry.videos = Number(tag.videos) || 0;
+      if (tag.photos !== undefined) entry.photos = Number(tag.photos) || 0;
+    }
+    const key = String(id ?? "").trim()
+      || name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+
+/**
+ * Provider quality block (`{ max, available, hd, fps, vr }`) -> the stored
+ * `quality` shape, or null when the response carried no quality data.
+ * `hd` keeps the provider's own flag when sent and is otherwise derived
+ * from the resolutions offered.
+ */
+export function normalizeQuality(raw) {
+  const source = typeof raw === "string" ? { max: raw } : raw;
+  if (!source || typeof source !== "object") return null;
+  if (!["max", "available", "hd", "fps", "vr"].some((k) => Object.hasOwn(source, k))) return null;
+  const available = [...new Set(
+    (Array.isArray(source.available) ? source.available : [])
+      .map((v) => text(v, 16))
+      .filter(Boolean),
+  )].slice(0, 12);
+  let max = text(source.max, 16);
+  if (!max && available.length) max = available[available.length - 1];
+  const pixels = (value) => {
+    const match = String(value).match(/^(\d{3,4})p$/i);
+    if (match) return Number(match[1]);
+    return /^4k$/i.test(String(value)) ? 2160 : 0;
+  };
+  const maxPixels = Math.max(pixels(max), ...available.map(pixels));
+  const bool = (v) => v === true || v === 1 || v === "true";
+  const hd = typeof source.hd === "boolean" ? source.hd
+    : source.hd !== undefined ? bool(source.hd)
+    : maxPixels >= 720;
+  return {
+    max,
+    available,
+    hd,
+    fps: Math.max(0, Math.trunc(Number(source.fps) || 0)),
+    vr: bool(source.vr),
+  };
+}
+
 /**
  * One provider listing -> the fields an archive row carries (before `seq`
  * and the discovered/seen stamps are added), or null when the listing must
@@ -189,6 +296,8 @@ export function normalizeVideo(raw, cell) {
     title,
     keywords: text(raw.keywords, 400),
     categories,
+    pornstars: normalizePornstars(raw.pornstars),
+    quality: normalizeQuality(raw.quality),
     length_sec: Number(raw.length_sec) || 0,
     length_min: text(raw.length_min),
     views: Number(raw.views) || 0,
@@ -212,12 +321,21 @@ export function mergeRow(row, incoming, seenAt) {
   const set = (key, value) => {
     if (value !== row[key]) { row[key] = value; changed.fields = true; }
   };
+  const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   if (incoming.title && !/^(untitled(?: listing)?|video)$/i.test(incoming.title)) set("title", incoming.title);
   if (incoming.keywords) set("keywords", incoming.keywords);
   if (!row.categories?.length && incoming.categories?.length) {
     row.categories = incoming.categories;
     changed.fields = true;
     changed.categoriesFilled = true;
+  }
+  if (incoming.pornstars?.length && !sameJson(incoming.pornstars, row.pornstars || [])) {
+    row.pornstars = incoming.pornstars;
+    changed.fields = true;
+  }
+  if (incoming.quality && !sameJson(incoming.quality, row.quality || null)) {
+    row.quality = incoming.quality;
+    changed.fields = true;
   }
   if (incoming.length_sec > 0) set("length_sec", incoming.length_sec);
   if (incoming.length_min) set("length_min", incoming.length_min);
@@ -230,7 +348,7 @@ export function mergeRow(row, incoming, seenAt) {
   return changed;
 }
 
-/* ── Performer rows (the snapshot the /performers page is built from) ──── */
+/* ── Performer rows (the stored directory the /performers page is built from) ── */
 
 const normName = (value = "") => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
@@ -260,8 +378,8 @@ export function performerThumbDue(entry, atMs = Date.now()) {
 }
 
 /**
- * Pick a representative listing thumbnail for a performer, mirroring
- * fetch-content: a listing the provider ties to them, or whose title names
+ * Pick a representative listing thumbnail for a performer: a listing the
+ * provider ties to them, or whose title names
  * them, else the first listing returned. "" when nothing usable came back.
  */
 export function pickPerformerThumb(name, rawListings = []) {
@@ -279,7 +397,7 @@ export function pickPerformerThumb(name, rawListings = []) {
 
 /**
  * A stored performer profile from the directory entry plus raw search
- * listings, mirroring fetch-content's matching: listings the provider tags
+ * listings, matched strictly: listings the provider tags
  * with the performer (exact name) or whose title names them. Returns null
  * when nothing matched, so no empty profile file is written.
  */
@@ -372,6 +490,30 @@ export function createFolderStore(dir, now = () => Date.now()) {
       entry.cube[slug] = (entry.cube[slug] || 0) + 1;
     }
     dirty.add(file);
+  }
+
+  /** All stored rows of one month (from its day files on disk), seq order. */
+  async function readMonthRows(month) {
+    const files = [];
+    if (month === UNDATED) {
+      files.push(`listings/${UNDATED}.json`);
+    } else {
+      const folder = path.join(dir, "listings", month.slice(0, 4), month.slice(5, 7));
+      const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        if (entry.isFile() && entry.name.endsWith(".json")) {
+          files.push(`listings/${month.slice(0, 4)}/${month.slice(5, 7)}/${entry.name}`);
+        }
+      }
+      files.sort();
+    }
+    const rows = [];
+    for (const file of files) {
+      const data = await json(file);
+      if (Array.isArray(data?.rows)) rows.push(...data.rows);
+    }
+    rows.sort((a, b) => (a.seq || 0) - (b.seq || 0));
+    return rows;
   }
 
   async function findRow(id) {
@@ -478,6 +620,33 @@ export function createFolderStore(dir, now = () => Date.now()) {
     return file;
   }
 
+  /**
+   * Record provider category totals in the index. Only safe (moderated)
+   * topics are stored. A total published by /categories/ itself wins over
+   * one derived from a category search, so a search snapshot never
+   * replaces the endpoint's own figure within the same archive.
+   */
+  async function saveProviderCategoryTotals(rows, atMs, source = "categories") {
+    const idx = await index();
+    idx.providerCategories ??= {};
+    let saved = 0;
+    for (const raw of rows || []) {
+      const total = normalizeProviderCategoryTotal(raw, source);
+      if (!total || !filterSafeTopics([total]).length) continue;
+      const existing = idx.providerCategories[total.slug];
+      if (source !== "categories" && existing?.source === "categories") continue;
+      idx.providerCategories[total.slug] = {
+        name: total.name,
+        total_count: total.total_count,
+        source,
+        checkedAt: new Date(atMs).toISOString(),
+      };
+      saved += 1;
+    }
+    if (saved) dirty.add(INDEX_PATH);
+    return saved;
+  }
+
   /** Insert or refresh one normalised listing. Returns "new" | "seen". */
   async function upsert(incoming, atMs) {
     const seenAt = new Date(atMs).toISOString().slice(0, 10);
@@ -511,6 +680,8 @@ export function createFolderStore(dir, now = () => Date.now()) {
       title: incoming.title,
       keywords: incoming.keywords,
       categories: incoming.categories,
+      pornstars: incoming.pornstars || [],
+      quality: incoming.quality || null,
       length_sec: incoming.length_sec,
       length_min: incoming.length_min,
       views: incoming.views,
@@ -585,6 +756,38 @@ export function createFolderStore(dir, now = () => Date.now()) {
       }
       written.push(file);
     }
+    // Month-listings files for build-time readers: regenerated from the
+    // day files just written (plus untouched days read back from disk),
+    // before the index so totals never publish ahead of their files.
+    const touchedMonths = new Set();
+    for (const file of dirty) {
+      if (!file.startsWith("listings/")) continue;
+      if (file === `listings/${UNDATED}.json`) {
+        touchedMonths.add(UNDATED);
+      } else {
+        const [, year, month] = file.split("/");
+        touchedMonths.add(`${year}-${month}`);
+      }
+    }
+    for (const month of touchedMonths) {
+      const file = monthListingsPath(month);
+      const listings = await readMonthRows(month);
+      await writeAtomic(file, pretty({ version: 1, month, listings }));
+      written.push(file);
+    }
+    // Backfill any recorded month whose derived file is missing (months
+    // stored before month-listings existed): the first flush after the
+    // reader shipped regenerates the full set, then this existence
+    // check is the only cost on later sweeps.
+    const idxForMonths = await index();
+    for (const month of Object.keys(idxForMonths.months || {})) {
+      if (touchedMonths.has(month)) continue;
+      const file = monthListingsPath(month);
+      if (await json(file)) continue;
+      const listings = await readMonthRows(month);
+      await writeAtomic(file, pretty({ version: 1, month, listings }));
+      written.push(file);
+    }
     const idx = await index();
     idx.updatedAt = new Date(atMs).toISOString();
     idx.lastSweepAt = idx.updatedAt;
@@ -602,12 +805,13 @@ export function createFolderStore(dir, now = () => Date.now()) {
   return {
     dir, index, summary, upsert, findRow, cellDue, markCell, flush,
     loadDirectoryEntries, saveDirectory, warmPerformerThumb, saveProfile,
+    saveProviderCategoryTotals,
   };
 }
 
 /* ── Sweep plan ────────────────────────────────────────────────────────── */
 
-const countOf = (c) => Number(c?.videos ?? c?.count ?? c?.total_count ?? 0) || 0;
+const countOf = (c) => providerCountOf(c) || 0;
 
 /**
  * The cells a run may walk, freshest/most-often-changing first. Directory
@@ -615,7 +819,7 @@ const countOf = (c) => Number(c?.videos ?? c?.count ?? c?.total_count ?? 0) || 0
  * starved by it; profile cells are planned from the directory stored by
  * earlier runs (a first run stores the directory, profiles follow).
  */
-export function buildPlan(categories = [], directoryEntries = [], profileLimit = 6) {
+export function buildPlan(categories = [], directoryEntries = [], profileLimit = 300) {
   const cells = [{ kind: "pinned", query: "__pinned__", order: "pinned", page: 1 }];
   for (let page = 1; page <= 3; page += 1) cells.push({ query: "all", order: "latest", page });
   cells.push({ query: "all", order: "top-monthly", page: 1 });
@@ -628,8 +832,8 @@ export function buildPlan(categories = [], directoryEntries = [], profileLimit =
     (a, b) => countOf(b) - countOf(a) || String(a.name).localeCompare(String(b.name)),
   );
   for (const cat of ranked) {
-    cells.push({ query: cat.name, order: "most-popular", page: 1 });
-    cells.push({ query: cat.name, order: "most-popular", page: 2 });
+    cells.push({ kind: "category", query: cat.name, order: "most-popular", page: 1, category: cat });
+    cells.push({ kind: "category", query: cat.name, order: "most-popular", page: 2, category: cat });
   }
   return cells;
 }
@@ -642,13 +846,13 @@ export function buildPlan(categories = [], directoryEntries = [], profileLimit =
  */
 export async function runSweep({
   store, categories, fetchPage, fetchDirectory = null, fetchThumbSearch = null,
-  fetchProfileSearch = null, performerThumbLimit = 12, profileLimit = 6,
+  fetchProfileSearch = null, performerThumbLimit = 48, profileLimit = 300,
   now = () => Date.now(), force = false, maxCells = 24,
 }) {
   const stats = {
     ok: true, reason: null, cells: 0, requests: 0, answered: 0,
     newListings: 0, refreshedListings: 0, skippedListings: 0, truncated: false,
-    performersStored: 0, thumbsChecked: 0, profilesStored: 0,
+    performersStored: 0, thumbsChecked: 0, profilesStored: 0, providerCategoryTotals: 0,
   };
   const priorDirectory = store.loadDirectoryEntries ? await store.loadDirectoryEntries() : [];
   const plan = buildPlan(categories, priorDirectory, profileLimit);
@@ -683,9 +887,15 @@ export async function runSweep({
       stats.performersStored = saved.length;
       // Warm thumbnails for due entries only, bounded per pass. The
       // directory endpoint has no picture field, so each check is one
-      // search — the same trade fetch-content makes at build time.
+      // search — the trade the profile matching rules make.
       if (fetchThumbSearch) {
-        const due = saved.filter((e) => performerThumbDue(e, atMs)).slice(0, Math.max(0, performerThumbLimit));
+        const due = saved
+          .filter((e) => performerThumbDue(e, atMs))
+          // Never-checked entries first (checkedAt 0), then the stalest:
+          // with a 300-wide directory the budget works down the list
+          // instead of re-checking early misses.
+          .sort((a, b) => (Number(a.checkedAt) || 0) - (Number(b.checkedAt) || 0))
+          .slice(0, Math.max(0, performerThumbLimit));
         for (const entry of due) {
           const rows = await ask(`performer-thumb:${entry.name}`, () => fetchThumbSearch(entry.name));
           if (rows === null) continue;
@@ -718,6 +928,13 @@ export async function runSweep({
     } else {
       rawRows = await ask(cellKey(cell), () => fetchPage(cell));
       if (rawRows === null) continue;
+    }
+
+    if (cell.kind === "category" && store.saveProviderCategoryTotals
+      && cell.category && rawRows.totalCount !== undefined && rawRows.totalCount !== null) {
+      stats.providerCategoryTotals += await store.saveProviderCategoryTotals(
+        [{ ...cell.category, total_count: rawRows.totalCount }], atMs, "search-total_count",
+      );
     }
 
     for (const raw of rawRows) {
@@ -760,9 +977,11 @@ async function fetchPage(cell) {
     order: cell.order,
     thumbsize: "big",
     thumbs: "default",
-    fields: "categories",
+    fields: "categories,pornstars,quality",
   });
-  return data?.videos || [];
+  const videos = data?.videos || [];
+  videos.totalCount = Number.isFinite(Number(data?.total_count)) ? Number(data.total_count) : null;
+  return videos;
 }
 
 async function fetchCategories() {
@@ -772,10 +991,27 @@ async function fetchCategories() {
     .filter((c) => (seen.has(c.slug) ? false : (seen.add(c.slug), true)));
 }
 
-/** The performer directory page, as fetch-content reads it for the snapshot. */
+/**
+ * The top of the performer directory (5 pages of 60) as stored for the
+ * build. A short page ends the walk; a failed later
+ * page keeps what was already read, only a failed first page fails the cell.
+ */
 async function fetchDirectory() {
-  const data = await api("/pornstars/", { page: "1", per_page: String(PERFORMER_DIRECTORY_SIZE) });
-  return data?.pornstars || [];
+  const all = [];
+  for (let page = 1; page <= PERFORMER_DIRECTORY_PAGES; page += 1) {
+    let rows;
+    try {
+      const data = await api("/pornstars/", { page: String(page), per_page: String(PERFORMER_DIRECTORY_SIZE) });
+      rows = data?.pornstars || [];
+    } catch (err) {
+      if (page === 1) throw err;
+      console.warn(`archive: performer directory page ${page} failed (${err.message}); keeping ${all.length} read so far`);
+      break;
+    }
+    all.push(...rows);
+    if (rows.length < PERFORMER_DIRECTORY_SIZE) break;
+  }
+  return all;
 }
 
 /** One thumbnail-hunting search for a performer (no picture field exists). */
@@ -791,7 +1027,7 @@ async function fetchThumbSearch(name) {
 async function fetchProfileSearch(name) {
   const data = await api("/video/search/", {
     query: name, page: "1", per_page: "12", order: "most-popular",
-    thumbsize: "medium", thumbs: "default", fields: "pornstars,categories",
+    thumbsize: "medium", thumbs: "default", fields: "categories,pornstars,quality",
   });
   return data?.videos || [];
 }
@@ -799,7 +1035,7 @@ async function fetchProfileSearch(name) {
 /* ── CLI ───────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
-  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 12, profiles: 6, force: false, dryRun: false, report: null };
+  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 48, profiles: 300, force: false, dryRun: false, report: null };
   const number = (name, value, min, max) => {
     const n = Number(value);
     if (!Number.isFinite(n)) throw new Error(`${name} needs a number`);
@@ -812,8 +1048,8 @@ function parseArgs(argv) {
     else if (arg === "--passes") options.passes = number(arg, value(), 1, 60);
     else if (arg === "--cells-per-pass") options.cellsPerPass = number(arg, value(), 1, 200);
     else if (arg === "--pause") options.pause = number(arg, value(), 0, 60_000);
-    else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 60);
-    else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 60);
+    else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 300);
+    else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 300);
     else if (arg === "--report") options.report = value() ?? null;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;
@@ -832,9 +1068,14 @@ async function main() {
   const before = (await store.summary()).listings;
 
   let categories;
+  let providerCategoryTotals = 0;
   try {
     categories = await fetchCategories();
     if (!categories.length) throw new Error("provider returned no categories");
+    providerCategoryTotals = await store.saveProviderCategoryTotals(categories, Date.now(), "categories");
+    if (providerCategoryTotals) {
+      console.log(`archive: stored ${providerCategoryTotals} provider category totals from /categories/`);
+    }
   } catch (err) {
     console.warn(`archive: category fetch failed (${err.message}); using offline topics`);
     categories = FALLBACK_CATEGORIES;
@@ -853,7 +1094,7 @@ async function main() {
       `pass ${pass + 1}: ${result.ok ? "ok" : `not run (${result.reason ?? "unknown"})`}` +
       ` · ${result.cells} cells · ${result.requests} requests` +
       ` · ${result.newListings} new · ${result.refreshedListings} refreshed` +
-      ` · ${result.skippedListings} skipped · ${result.performersStored} performers · ${result.profilesStored} profiles${result.truncated ? " · more waiting" : ""}`,
+      ` · ${result.skippedListings} skipped · ${result.performersStored} performers · ${result.profilesStored} profiles · ${result.providerCategoryTotals} category totals${result.truncated ? " · more waiting" : ""}`,
     );
     if (!result.ok) break;
     // Nothing was due and nothing remains: every cell is inside its interval.
@@ -891,6 +1132,7 @@ async function main() {
     `- Passes: ${ran.length} of ${options.passes} allowed${ran.at(-1)?.truncated ? " (more cells are waiting for the next run)" : ""}`,
     `- Cells swept: ${total("cells")} · requests to provider: ${total("requests")}`,
     `- Performers: ${ran.at(-1)?.performersStored || 0} in directory · ${total("thumbsChecked")} thumbnail checks · ${total("profilesStored")} profiles stored`,
+    `- Provider category totals: ${providerCategoryTotals + total("providerCategoryTotals")} stored in index.json`,
     `- Files written: ${options.dryRun || failed ? "none" : written.length}`,
     "",
   ].join("\n");

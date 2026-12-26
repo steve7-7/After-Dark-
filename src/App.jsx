@@ -8,12 +8,13 @@ import { searchVideos, getCategories, getVideoById, getPerformers } from "./api"
 import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import {
-  SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES,
+  SITE, EDITORIAL, FALLBACK_CATEGORIES,
   filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics,
-  listingCopy, formatListingDuration, formatListingDate
+  readPrerenderPerformersData,
+  listingCopy, formatListingDuration, formatListingDate, listingImageAlt
 } from "./content";
 import { COLLECTIONS } from "./collections";
-import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
+import { resolvePerformerImage, resolvePerformerImages, primePerformerImages, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
 import { loadAds } from "./ads.js";
 import AdBanner from "./AdBanner.jsx";
 import VideoCard from "./VideoCard";
@@ -22,14 +23,15 @@ import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
 import LiveCams, { LiveEntry } from "./LiveCams";
 import { LIVE_DIRECTORY, LIVE_PATH, placement } from "./live.js";
-import { pinnedWatchListing, mergeWatchListing } from "./watch-index.js";
+import { pinnedWatchListing, mergeWatchListing, watchPath, watchIdFromSegment } from "./watch-index.js";
 
 const LIVE_AVAILABLE = import.meta.env.DEV || import.meta.env.LIVE_CAMS_CONFIGURED;
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
 // /browse and /browse/<slug>/ are dense catalogue views over the search endpoint.
-const SPA_PATH = /^\/watch\/[A-Za-z0-9]{11}\/?$/;
+// Watch URLs are /watch/<title-slug>-<id>/; the legacy id-only form parses too.
+const SPA_PATH = /^\/watch\/(?:[a-z0-9-]*-)?[A-Za-z0-9]{11}\/?$/;
 const BROWSE_PATH = /^\/browse(?:\/[a-z0-9-]+)?\/?$/;
 // A performer profile is /performers/<normalised-name>/. The directory itself
 // keeps its own route, so the two never collide.
@@ -54,8 +56,9 @@ function routeFromPath() {
   }
   const sorted = path.match(SORT_PATH);
   if (sorted && SORTS.some(([v]) => v === sorted[1])) return { page: "sort", sort: sorted[1] };
-  const detail = path.match(/^\/watch\/([A-Za-z0-9]{11})\/?$/);
-  if (detail) return { page: "video", id: detail[1] };
+  const detail = path.match(/^\/watch\/([^/]+)\/?$/);
+  const detailId = detail ? watchIdFromSegment(detail[1]) : null;
+  if (detailId) return { page: "video", id: detailId };
   const browse = path.match(/^\/browse(?:\/([a-z0-9-]+))?\/?$/);
   if (browse) return { page: "browse", topic: browse[1] || "" };
   const profile = path.match(PERFORMER_PROFILE_PATH);
@@ -70,7 +73,7 @@ function routeFromPath() {
 function legacyHashTarget() {
   const hash = window.location.hash || "";
   const detail = hash.match(/^#\/video\/([A-Za-z0-9]{11})/);
-  if (detail) return `/watch/${detail[1]}/`;
+  if (detail) return watchPath(detail[1]);
   if (hash.startsWith("#/performers/")) {
     const slug = hash.slice("#/performers/".length).replace(/[^a-z0-9-]/gi, "").toLowerCase();
     if (slug) return `/performers/${slug}/`;
@@ -244,10 +247,10 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
         <label className="sort-control">Production <select value={production} onChange={e => setProduction(e.target.value)} title="Classified from the provider's category tags">{PRODUCTION_OPTIONS.map(o=><option value={o.value} key={o.value}>{o.label}</option>)}</select></label>
         {duration!=="all"&&<button className="clear-filter" onClick={clearDuration}>Clear duration</button>}</div>
     </div>
-    {showingBakedListings && <p className="subtle fallback-note">A snapshot of the catalogue written at build time. Confirm you are 18+ to load live results.</p>}
+    {showingBakedListings && <p className="subtle fallback-note">Popular listings from the stored catalogue, rebuilt when this site was last built. Confirm you are 18+ to load live results.</p>}
     {error && <div className="error-panel"><p>{error}</p><button onClick={retry}>Try again</button></div>}
     {!loading && error && fallback.length > 0 && <>
-      <p className="subtle fallback-note">Live results are unavailable, so the listings below are a snapshot of the catalogue saved when this site was last built. They still open in full.</p>
+      <p className="subtle fallback-note">Live results are unavailable, so the listings below are from the stored catalogue saved when this site was last built. They still open in full.</p>
       <div className="video-grid">{fallback.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>
     </>}
     {loading && <div className="loading-grid">{Array.from({length:24}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
@@ -400,9 +403,10 @@ function setRobotsMetaTag(content) {
 function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   const fallback = pinnedWatchListing(id);
   const [video,setVideo]=useState(fallback), [loading,setLoading]=useState(!fallback), [error,setError]=useState("");
+  const [playing,setPlaying]=useState(false);
   useEffect(() => {
     let active = true;
-    setLoading(!fallback); setVideo(fallback); setError("");
+    setLoading(!fallback); setVideo(fallback); setError(""); setPlaying(false);
     getVideoById(id).then((v) => {
       if (!active) return;
       const listing = v?.id === id && v.title ? mergeWatchListing(fallback, v) : fallback;
@@ -417,11 +421,31 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     if (loading) return undefined;
     return setRobotsMetaTag(video ? "index,follow" : "noindex,follow");
   }, [loading, video]);
+  // Modal player chrome: Esc closes, body scroll locks while open. Closing
+  // unmounts the iframe entirely (setPlaying(false) at the close sites), so
+  // playback stops and no embed remains in the DOM.
+  useEffect(() => {
+    if (!playing) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") setPlaying(false); };
+    document.addEventListener("keydown", onKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [playing]);
   useEffect(() => {
     if (!video) return;
     const title = `${video.title || "Video"} — AfterDark`;
     const description = `${video.title || "Video"}. ${compact(video.views)} views${video.length_min ? ` · ${video.length_min}` : ""}. Adults only, 18+.`.slice(0,190);
-    const canonical = `${SITE.baseUrl}/watch/${video.id}/`;
+    const canonicalPath = watchPath(video.id, video.title);
+    const canonical = `${SITE.baseUrl}${canonicalPath}`;
+    // Keep the address bar on the canonical title URL: legacy id-only
+    // links and stale slugs upgrade in place, without a navigation.
+    if (window.location.pathname !== canonicalPath) {
+      window.history.replaceState({}, "", canonicalPath);
+    }
     const previousTitle = document.title;
     const changes = [];
     const update = (selector, attribute, value) => {
@@ -465,8 +489,18 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     topics: categories.map((c) => c.name),
   });
   const durationText = formatListingDuration(video);
+  // In-page play without the embed appearing on the player card: the poster
+  // button carries only the listing ID; pressing Play generates the
+  // provider embed iframe inside a modal overlay (from the `embed` URL
+  // already in memory) and closing the modal removes it again. The source
+  // listing stays linked below the poster as the secondary path, and is
+  // the only path when a listing carries no embed URL.
+  const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
+  const embedUrl = /^https?:\/\//i.test(video.embed || "") ? video.embed : "";
+  const poster = video.default_thumb?.src || video.thumb || "";
+  const posterAlt = listingImageAlt(video);
   const knownTopicSlugs = new Set(
-    [...snapshotCategories, ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
+    [...initialHomeTopics(), ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
   );
   for (const c of COLLECTIONS) knownTopicSlugs.add(c.slug);
   return <main className="detail-page">
@@ -481,7 +515,36 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
             ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
             : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
         })}</div>}
-        <div className="player-frame"><iframe src={video.embed} title={video.title} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div>
+        {embedUrl ? (
+          <div className="watch-play">
+            <button type="button" className="watch-poster" data-video-id={video.id} onClick={()=>setPlaying(true)} aria-label={`Play “${video.title}” on AfterDark`}>
+              {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+              <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Play</span></span>
+              {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
+            </button>
+            {sourceUrl && <p className="watch-source-note"><ExternalLink size={13}/> <a href={sourceUrl} target="_blank" rel="noreferrer nofollow">Watch at source instead</a></p>}
+            {playing && (
+              <div className="player-overlay" role="dialog" aria-modal="true" aria-label={`Play “${video.title}”`} onClick={(e)=>{ if(e.target===e.currentTarget) setPlaying(false); }}>
+                <div className="player-modal">
+                  <button type="button" className="player-close" onClick={()=>setPlaying(false)} aria-label="Close player" autoFocus><X size={18}/></button>
+                  <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : sourceUrl ? (
+          <a className="watch-poster" href={sourceUrl} target="_blank" rel="noreferrer nofollow" aria-label={`Watch “${video.title}” at the source`}>
+            {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+            <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Watch at source</span><ExternalLink size={15}/></span>
+            {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
+          </a>
+        ) : (
+          <div className="watch-poster is-unavailable">
+            {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+            <span className="watch-poster-overlay"><span>Source link unavailable</span></span>
+            {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
+          </div>
+        )}
         <h1>{video.title}</h1>
         <div className="detail-actions"><span><Eye size={15}/> {compact(video.views)} views</span><span><Star size={15}/> {video.rate || "—"}</span><span><Clock3 size={15}/> {video.length_min || "—"}</span><button className={saved?"is-saved":""} onClick={()=>toggleSave(video)}><Heart size={15} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save listing"}</button></div>
         <section className="detail-panel"><h3>Listing information</h3>
@@ -490,7 +553,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
           {durationText && <p><Clock3 size={15}/> Duration: {durationText}</p>}
           {Number(video.views) > 0 && <p><Eye size={15}/> Views recorded: {Number(video.views).toLocaleString("en-US")}</p>}
           {video.rate && <p><Star size={15}/> Provider rating: {video.rate}</p>}
-          {video.url && <p><ExternalLink size={15}/> Source: <a href={video.url} target="_blank" rel="noreferrer nofollow">Open original listing</a></p>}
+          {sourceUrl && <p><ExternalLink size={15}/> Source: <a href={video.url} target="_blank" rel="noreferrer nofollow">Open original listing</a></p>}
           {video.quality && <p><Star size={15}/> Quality: {video.quality.hd ? "HD" : "Standard"}{video.quality.fps ? ` · ${video.quality.fps} FPS` : ""}</p>}
         </section>
         <section className="detail-panel"><h3>About this listing</h3><p>{copy.summary}</p><p>{copy.guidance}</p></section>
@@ -527,7 +590,7 @@ function EditorialSections() {
 // A performer card. The directory API supplies no pictures, so the image is
 // resolved separately (src/performers.js) from thumbnails tagged with the
 // performer; until then — or if nothing resolves — an initials tile is shown.
-function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
+function PerformerCard({ performer, thumb: knownThumb, baked }) {
   const [thumb,setThumb]=useState(knownThumb||"");
   const [failed,setFailed]=useState(false);
   const hue=hueOf(performer.name);
@@ -535,9 +598,9 @@ function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
     if(knownThumb){setThumb(knownThumb);return;}
     if(performer.thumb){setThumb(performer.thumb);return;}
     let active=true;
-    resolvePerformerImage({...performer,miss:snapshot?.miss,checkedAt:snapshot?.checkedAt}).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
+    resolvePerformerImage({...performer,miss:baked?.miss,checkedAt:baked?.checkedAt}).then(url=>{if(active&&url)setThumb(url);}).catch(()=>{});
     return ()=>{active=false;};
-  },[performer.id,performer.name,knownThumb,performer.thumb,snapshot?.miss,snapshot?.checkedAt]);
+  },[performer.id,performer.name,knownThumb,performer.thumb,baked?.miss,baked?.checkedAt]);
   const showImage=thumb&&!failed;
   // The card opens the profile on this site, not the source page. The exit is
   // kept as its own explicit link so a reader is never sent away by a mis-tap.
@@ -560,11 +623,13 @@ function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
 }
 
 function PerformersPage() {
-  // Snapshot-seeded first paint: the build-time directory renders instantly
-  // (and survives a failed live refresh), then the live /pornstars/ page
-  // replaces it. Deep links carry ?page=N, as robots.txt allows.
+  // Prerender-seeded first paint: the stored directory embedded in the
+  // static /performers/ document renders instantly (and survives a failed
+  // live refresh), then the live /pornstars/ page replaces it. Deep links
+  // carry ?page=N, as robots.txt allows.
   const initialPage=Math.max(1, Number(new URLSearchParams(window.location.search).get("page")) || 1);
-  const seeded = initialPage===1 ? snapshotPerformers : [];
+  const bakedPerformers = useMemo(() => readPrerenderPerformersData(), []);
+  const seeded = initialPage===1 ? bakedPerformers : [];
   const [items,setItems]=useState(seeded),[page,setPage]=useState(initialPage),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(seeded.length===0),[error,setError]=useState("");
   const [names,setNames]=useState({}),[count,setCount]=useState(seeded.length);
   const [reload,setReload]=useState(0);
@@ -583,9 +648,9 @@ function PerformersPage() {
     window.addEventListener("popstate",onPop);
     return ()=>window.removeEventListener("popstate",onPop);
   },[]);
-  // Build-time thumbnails and misses are seeded once, before the first request.
+  // Stored thumbnails and misses are seeded once, before the first request.
   const primed=useRef(false);
-  if(!primed.current){primeFromSnapshot(snapshotPerformers);primed.current=true;}
+  if(!primed.current){primePerformerImages(bakedPerformers);primed.current=true;}
   // Canonical/OG/title parity for client-side arrivals (static document
   // already carries them; nodes created if reached via the SPA shell).
   useEffect(()=>{
@@ -643,7 +708,7 @@ function PerformersPage() {
   },[loading,items.length]);
   useEffect(()=>{
     let active=true;
-    // Keep the snapshot-seeded grid on screen during the first refresh;
+    // Keep the prerender-seeded grid on screen during the first refresh;
     // later navigations show the usual loading grid.
     if(firstFetch.current){ firstFetch.current=false; if(items.length===0) setLoading(true); }
     else setLoading(true);
@@ -659,18 +724,19 @@ function PerformersPage() {
     }).catch(e=>{
       if(!active)return;
       setError(e.message);
-      // Live directory unreachable: fall back to the build-time snapshot
-      // (page 1 is the snapshot's page) instead of an empty grid.
-      if(page===1 && snapshotPerformers.length){ setItems(snapshotPerformers); setCount(snapshotPerformers.length); }
+      // Live directory unreachable: fall back to the stored directory
+      // embedded in this document (page 1 is that directory's page).
+      if(page===1 && bakedPerformers.length){ setItems(bakedPerformers); setCount(bakedPerformers.length); }
     }).finally(()=>active&&setLoading(false));
     return ()=>{active=false;};
   },[page,reload]);
-  // Performer thumbnails captured at build time are a free, instant fallback.
-  const snapshotByName=useMemo(()=>Object.fromEntries(snapshotPerformers.map(p=>[p.name,p])),[]);
-  const photoCount=items.filter(p=>names[p.id]||snapshotByName[p.name]?.thumb||p.thumb).length;
+  // Performer thumbnails stored in the archive directory are a free,
+  // instant fallback.
+  const bakedByName=useMemo(()=>Object.fromEntries(bakedPerformers.map(p=>[p.name,p])),[bakedPerformers]);
+  const photoCount=items.filter(p=>names[p.id]||bakedByName[p.name]?.thumb||p.thumb).length;
   return <main className="directory-page"><div className="section-heading"><div><span className="eyebrow">DIRECTORY</span><h1>Pornstars</h1><p className="subtle">The {count?compact(count)+" ":"public "}performer index, most popular first. Pictures come from listing thumbnails — the directory API does not publish profile photos.</p></div></div>
     {error&&<div className="error-panel"><p>{error}</p><button onClick={()=>loadPage(page)}>Try again</button></div>}
-    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]?.thumb||p.thumb||""} snapshot={snapshotByName[p.name]}/>)}</div>}
+    {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||bakedByName[p.name]?.thumb||p.thumb||""} baked={bakedByName[p.name]}/>)}</div>}
     {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
     {!loading&&!error&&items.length>0&&<p className="subtle performer-note">{photoCount} of {items.length} cards on this page resolved a listing thumbnail; the rest show initials.</p>}
     <div className="pagination"><button disabled={page<=1||loading} onClick={()=>loadPage(page-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>loadPage(page+1)}>Next <ChevronRight size={17}/></button></div>
@@ -999,7 +1065,7 @@ export default function App() {
       setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);setProduction(productionValue);setCatalogueFallback([]);
     } catch(e) {
       if(id!==requestId.current)return;
-      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(snapshotListings.length?snapshotListings:bakedHome.listings);
+      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(bakedHome.listings);
     } finally { if(id===requestId.current)setLoading(false); }
   }
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
@@ -1030,15 +1096,15 @@ export default function App() {
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
   // One moderation rule for the generated pages, the sitemap and these chips.
-  const topicSource=filterSafeTopics(categories.length?categories:(snapshotCategories.length?snapshotCategories:(bakedHome.topics.length?bakedHome.topics:FALLBACK_CATEGORIES)));
+  const topicSource=filterSafeTopics(categories.length?categories:(bakedHome.topics.length?bakedHome.topics:FALLBACK_CATEGORIES));
   const suggestedCategories=topicSource.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
   const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,14);
   const matchingCollections=COLLECTIONS.filter(c=>!categoryTerm.trim()||c.name.toLowerCase().includes(categoryTerm.trim().toLowerCase())||c.keywords.some(k=>k.includes(categoryTerm.trim().toLowerCase())));
-  // Counts come from the build-time snapshot or prerendered home data: the live
+  // Counts come from the prerendered home data (stored archive): the live
   // category endpoint does not publish per-topic totals.
   const topicCounts=useMemo(()=>{
     const counts={};
-    const source=snapshotCategories.length?snapshotCategories:bakedHome.topics;
+    const source=bakedHome.topics;
     for(const c of source){
       const key=String(c.name||"").toLowerCase();
       if(!key||!c.count)continue;

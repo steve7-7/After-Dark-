@@ -83,13 +83,34 @@ describe("core discovery flows", () => {
     const { container } = render(<App />);
     const heading = await screen.findByRole("heading", { level: 1, name: /ADN-639 English Subtitle/ });
     expect(heading).toBeTruthy();
-    expect(container.querySelector('.player-frame iframe').getAttribute('src')).toBe('https://www.eporner.com/embed/x5qpFrPD4CZ/');
-    expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/');
+    // Own poster first, carrying only the listing ID: pressing Play
+    // generates the provider embed inside a modal overlay; nothing
+    // third-party loads before the click, the card stays untouched
+    // behind the modal, and the source stays linked.
+    const poster = container.querySelector("button.watch-poster");
+    expect(poster).toBeTruthy();
+    expect(poster.getAttribute("data-video-id")).toBe("x5qpFrPD4CZ");
+    expect(poster.textContent).toContain("Play");
+    expect(poster.querySelector("img")?.getAttribute("alt")).toContain("ADN-639");
+    expect(container.querySelector('iframe[src*="/embed/x5qpFrPD4CZ"]')).toBeNull();
+    expect(screen.getByRole("link", { name: /Watch at source instead/ }).getAttribute("href"))
+      .toBe("https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/");
+    await userEvent.click(poster);
+    expect(container.querySelector(".player-overlay")).toBeTruthy();
+    expect(container.querySelector("iframe.player-frame")?.getAttribute("src")).toBe("https://www.eporner.com/embed/x5qpFrPD4CZ/");
+    // The poster card is still there behind the modal; closing removes
+    // the generated iframe entirely.
+    expect(container.querySelector("button.watch-poster")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(container.querySelector(".player-overlay")).toBeNull();
+    expect(container.querySelector('iframe[src*="/embed/x5qpFrPD4CZ"]')).toBeNull();
+    expect(container.querySelector("button.watch-poster")).toBeTruthy();
+    expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/');
     // All five core OG tags describe the watch page (type included).
     const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");
     expect(og("og:title")).toContain("ADN-639 English Subtitle");
     expect(og("og:description")).toContain("ADN-639 English Subtitle");
-    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/");
+    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/");
     expect(og("og:type")).toBe("video.other");
     expect(og("og:image")).toMatch(/^https?:\/\//);
     // Listing information and About panels carry the verified metadata and
@@ -98,9 +119,9 @@ describe("core discovery flows", () => {
     expect(screen.getAllByText(/4,487,328/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/25 December 2025/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/1h 56m 42s/).length).toBeGreaterThan(0);
-    const sourceLink = container.querySelector('a[href="https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/"]');
-    expect(sourceLink).toBeTruthy();
-    expect(sourceLink.textContent).toContain("Open original listing");
+    const sourceLinks = [...container.querySelectorAll('a[href="https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/"]')];
+    expect(sourceLinks.length).toBeGreaterThan(0);
+    expect(sourceLinks.some((a) => a.textContent.includes("Open original listing"))).toBe(true);
     // A keyword that is a real topic hub links to the hub, not search.
     expect(container.querySelector('.keyword-list a[href="/category/mature/"]')).toBeTruthy();
     expect(screen.queryByText("Catalogue offline")).toBeNull();
@@ -172,13 +193,17 @@ describe("core discovery flows", () => {
     expect(container.querySelector(".catalogue .pagination").nextElementSibling).toBe(first.closest("section"));
   });
 
-  it("loads the video page embed only after age confirmation", async () => {
+  it("loads the live-cam embed on the video page only after age confirmation (listing embed stays unloaded until Play)", async () => {
     window.history.replaceState({}, "", "/watch/abcdefghijk/");
     getVideoById.mockResolvedValue({ ...sampleVideo, embed: "https://example.test/player" });
     render(<App />);
     expect(screen.queryByTitle("Live cam on video page")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "I am 18 or older" }));
     const player = await screen.findByTitle("Live cam on video page");
+    // The listing's own embed URL is not loaded until Play is pressed:
+    // the poster facade is showing instead.
+    expect(document.querySelector('iframe[src="https://example.test/player"]')).toBeNull();
+    expect(screen.getByRole("button", { name: /on AfterDark/ })).toBeTruthy();
     const url = new URL(player.getAttribute("src"));
     expect(url.origin + url.pathname).toBe("https://cbxyz.com/in/");
     expect(Object.fromEntries(url.searchParams)).toEqual({ tour: "nJf2", campaign: "xrPIB", track: "embed", disable_sound: "1", embed_video_only: "0", target: "_parent", mobileRedirect: "auto" });
@@ -378,7 +403,7 @@ describe("core discovery flows", () => {
 
     // Every listing links to the in-app watch page, never to the source.
     const card = container.querySelector("#profile-videos .video-grid article a.video-open");
-    expect(card.getAttribute("href")).toBe("/watch/adaaaaaaaac/");
+    expect(card.getAttribute("href")).toBe("/watch/ada-stone-feature-adaaaaaaaac/");
 
     // Photos tab: one thumbnail per matched listing, opened in a lightbox.
     const photosTab = screen.getByRole("button", { name: /^Photos/ });
@@ -665,7 +690,7 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
     script.id = "prerender-home-data";
     script.textContent = JSON.stringify({
       listings: [
-        { id: "bake0000001", title: "Baked Prerender Listing", views: 4200, length_min: "12:30", thumb: "https://cdn.example/baked.jpg" },
+        { id: "bake0000001", title: "Baked Prerender Listing", views: 4200, length_min: "12:30", thumb: "https://cdn.example/baked.jpg", pornstars: [{ name: "Ada Stone" }] },
       ],
       topics: [{ id: "amateur", name: "Amateur", slug: "amateur", count: 150 }],
     });
@@ -680,8 +705,11 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
     expect(container.querySelector("h1").textContent).toBe("Adult Video Discovery — Browse by Topic");
     expect(searchVideos).not.toHaveBeenCalled();
     expect(screen.getByText("Baked Prerender Listing")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/bake0000001/");
+    expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/baked-prerender-listing-bake0000001/");
     expect(container.querySelectorAll(".catalogue .video-grid article")).toHaveLength(1);
+    // Homepage card images carry descriptive alt text from markup that was
+    // prerendered from the stored archive — no snapshot involved.
+    expect(container.querySelector(".catalogue .video-card img")?.getAttribute("alt")).toBe("Baked Prerender Listing — featuring Ada Stone");
     expect(screen.queryByText("No listings found")).toBeNull();
   });
 

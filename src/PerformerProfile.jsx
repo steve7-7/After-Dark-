@@ -23,7 +23,8 @@ import {
   hueOf, initialsOf, nameFromSlug, performerSlug, resolvePerformerImage, sourcePerformerUrl,
 } from "./performers";
 import { galleryFromVideos, loadFramesForVideos } from "./photos";
-import { SITE, snapshotProfiles } from "./content";
+import { SITE, readPrerenderProfileData } from "./content";
+import { watchPath } from "./watch-index.js";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -96,7 +97,7 @@ function Lightbox({ items, index, onClose, onIndex }) {
     </div>
     <div className="lightbox-caption">
       <span>{item.label}</span>
-      {item.videoId && <a href={`/watch/${item.videoId}/`} onClick={onClose}>Open the listing <ArrowUpRight size={13}/></a>}
+      {item.videoId && <a href={watchPath(item.videoId, item.title)} onClick={onClose}>Open the listing <ArrowUpRight size={13}/></a>}
     </div>
   </div>;
 }
@@ -113,9 +114,10 @@ function ProfileLoading() {
 
 export default function PerformerProfile({ slug, savedIds = [], toggleSave = () => {}, ageOk = false }) {
   const initialName = useMemo(() => nameFromSlug(slug), [slug]);
-  // A profile baked at build time paints immediately and still works offline;
-  // the live request below then replaces it when it succeeds.
-  const baked = useMemo(() => snapshotProfiles.find((p) => p.slug === slug) || null, [slug]);
+  // A profile embedded in the prerendered document paints immediately and
+  // still works offline; the live request below then replaces it when it
+  // succeeds.
+  const baked = useMemo(() => readPrerenderProfileData(slug), [slug]);
   const [record, setRecord] = useState(baked
     ? { id: baked.id, name: baked.name, gender: baked.gender, videos: baked.videos, photos: baked.photos, url: baked.url, found: true }
     : null);
@@ -197,7 +199,7 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
   }
 
   const cover = useMemo(() => videos[0]?.default_thumb?.src || "", [videos]);
-  const gallery = useMemo(() => galleryFromVideos(videos, { frames, fallback: cover }), [videos, frames, cover]);
+  const gallery = useMemo(() => galleryFromVideos(videos, { frames, fallback: cover, subject: name }), [videos, frames, cover, name]);
   const topics = useMemo(() => topicsFor(videos), [videos]);
   const copy = useMemo(() => performerCopy({
     name, gender: record?.gender, videos: record?.videos, photos: record?.photos,
@@ -352,7 +354,7 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
     <section className="profile-about" aria-labelledby="profile-about-title">
       <h2 id="profile-about-title">About this page</h2>
       <p>Listings are matched to {name} by the provider's own tags: a listing appears only when its performer list names {name} exactly, or its title does. That is stricter than a keyword search, which is why a page can be shorter than the search total.</p>
-      <p>Video playback uses the player this site already embeds for every listing. Pictures are the thumbnails and sampled frames the provider attaches to those listings; they are loaded from the publisher and are never copied, hosted or re-encoded here. If a picture or a credit is wrong, use the <a href="/report.html">report page</a>.</p>
+      <p>Watching a listing plays the provider's player on its detail page here; AfterDark does not host or re-encode the file itself. Pictures are the thumbnails and sampled frames the provider attaches to those listings; they are loaded from the publisher and are never copied, hosted or re-encoded here. If a picture or a credit is wrong, use the <a href="/report.html">report page</a>.</p>
       <div className="profile-about-meta">
         <span><CalendarDays size={13}/> Counts come from the source index, refreshed on each visit.</span>
         <span><Heart size={13}/> Save any listing to keep it in this browser.</span>

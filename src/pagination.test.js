@@ -35,6 +35,7 @@ async function generate({ budget, cats = CATS }) {
       AFTERDARK_API: `http://127.0.0.1:${port}`,
       AFTERDARK_DIST: dist,
       AFTERDARK_MAX_REQUESTS: String(budget),
+      AFTERDARK_ARCHIVE_LISTINGS: "0",
       FIXTURE_CATS: String(cats),
     },
   });
@@ -78,7 +79,8 @@ afterAll(async () => {
 });
 
 const read = (dist, rel) => readFile(path.join(dist, rel), "utf8");
-const cards = (html) => new Set([...html.matchAll(/\/watch\/([a-z0-9]{11})\//g)].map((m) => m[1]));
+// Watch hrefs are /watch/<title-slug>-<id>/ now; capture the trailing id.
+const cards = (html) => new Set([...html.matchAll(/\/watch\/(?:[a-z0-9-]+-)?([A-Za-z0-9]{11})\//g)].map((m) => m[1]));
 
 describe("hub pagination", () => {
   let dist;
@@ -170,6 +172,7 @@ describe("request budget configuration", () => {
         AFTERDARK_API: `http://127.0.0.1:${port}`,
         AFTERDARK_DIST: dist,
         AFTERDARK_MAX_REQUESTS: value,
+        AFTERDARK_ARCHIVE_LISTINGS: "0",
         FIXTURE_CATS: "3",
       },
     });

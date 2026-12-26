@@ -6,8 +6,9 @@
 // through the topic with the live catalogue, so a topic is a real destination
 // instead of a keyword search on the home page.
 //
-// The first page comes from the build-time snapshot (instant paint, and it
-// works when the provider is unreachable); the live request replaces it.
+// The first page comes from the prerendered hub document's embedded
+// listings (instant paint, and it works when the provider is unreachable);
+// the live request replaces it.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Search } from "lucide-react";
@@ -15,7 +16,7 @@ import VideoCard from "./VideoCard";
 import ListingCreatives from "./ListingCreatives";
 import { searchVideos } from "./api";
 import { DEFAULT_SORT, SORTS } from "./sorts";
-import { SITE, snapshotListings, snapshotCategories, FALLBACK_CATEGORIES, formatCount, topicCopy, relatedTopicsFor, formatListingDate } from "./content";
+import { SITE, FALLBACK_CATEGORIES, formatCount, topicCopy, relatedTopicsFor, formatListingDate, initialHomeListings, initialHomeTopics, readPrerenderTopicData } from "./content";
 import { collectionBySlug, resolveCollectionPage, mergeCollectionResults } from "./collections";
 import { matchesProduction, PRODUCTION, PRODUCTION_OPTIONS } from "./production";
 
@@ -29,7 +30,7 @@ export function nameFromTopicSlug(slug = "") {
   if (!clean) return "";
   const col = collectionBySlug(clean);
   if (col?.name) return col.name;
-  const known = [...snapshotCategories, ...FALLBACK_CATEGORIES]
+  const known = [...initialHomeTopics(), ...FALLBACK_CATEGORIES]
     .find((c) => String(c.slug || "").toLowerCase() === clean);
   if (known?.name) return known.name;
   return clean.split("-").filter(Boolean)
@@ -37,17 +38,17 @@ export function nameFromTopicSlug(slug = "") {
     .join(" ");
 }
 
-/** Build-time listings whose own keywords or title mention the topic. */
-function snapshotListingsFor(name) {
+/** Prerendered listings whose own keywords or title mention the topic. */
+function bakedListingsFor(pool, name) {
   const needle = String(name).toLowerCase();
   if (!needle) return [];
-  return snapshotListings.filter((v) => `${v.keywords || ""} ${v.title || ""}`.toLowerCase().includes(needle));
+  return pool.filter((v) => `${v.keywords || ""} ${v.title || ""}`.toLowerCase().includes(needle));
 }
 
-/** Build-time listings matching any keyword in a curated collection. */
-function snapshotListingsForCollection(collection) {
+/** Prerendered listings matching any keyword in a curated collection. */
+function bakedListingsForCollection(pool, collection) {
   if (!collection?.keywords?.length) return [];
-  const matched = snapshotListings.filter((v) => {
+  const matched = pool.filter((v) => {
     const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
     return collection.keywords.some((kw) => haystack.includes(kw));
   });
@@ -57,10 +58,15 @@ function snapshotListingsForCollection(collection) {
 export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, ageOk = false }) {
   const collection = useMemo(() => collectionBySlug(slug), [slug]);
   const topicName = useMemo(() => nameFromTopicSlug(slug), [slug]);
-  const baked = useMemo(
-    () => (collection ? snapshotListingsForCollection(collection) : snapshotListingsFor(topicName)),
-    [collection, topicName],
-  );
+  const baked = useMemo(() => {
+    // The hub document this page hydrated from already carries its page-1
+    // listings; use them as-is. On client-side arrivals there is no embed,
+    // so fall back to filtering the prerendered homepage pool.
+    const embedded = readPrerenderTopicData(slug);
+    if (embedded?.length) return embedded;
+    const pool = initialHomeListings();
+    return collection ? bakedListingsForCollection(pool, collection) : bakedListingsFor(pool, topicName);
+  }, [collection, topicName, slug]);
 
   // A shared link may carry ?page=N; start there rather than on page 1.
   const startPage = (() => {
@@ -82,10 +88,11 @@ export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, 
   const requestId = useRef(0);
   const seen = useRef(new Set());
 
+  const bakedTopics = useMemo(() => initialHomeTopics(), []);
   const category = useMemo(
-    () => [...snapshotCategories, ...FALLBACK_CATEGORIES]
+    () => [...bakedTopics, ...FALLBACK_CATEGORIES]
       .find((c) => String(c.slug || "").toLowerCase() === String(slug).toLowerCase()) || null,
-    [slug],
+    [slug, bakedTopics],
   );
 
   // Every page change is a real history entry, so back/forward and shared links
@@ -254,12 +261,12 @@ export default function TopicPage({ slug, savedIds = [], toggleSave = () => {}, 
   }, [topicName, videos]);
 
   const siblings = useMemo(() => {
-    const base = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+    const base = bakedTopics.length ? bakedTopics : FALLBACK_CATEGORIES;
     const populated = new Set(
-      snapshotCategories.filter((c) => Number(c.count) > 0).map((c) => String(c.slug || "").toLowerCase()),
+      bakedTopics.filter((c) => Number(c.count) > 0).map((c) => String(c.slug || "").toLowerCase()),
     );
     return relatedTopicsFor(slug, base, populated, 8);
-  }, [slug]);
+  }, [slug, bakedTopics]);
 
   return <main className="topic-page">
     <a className="back-link" href="/"><ArrowLeft size={16}/> Back to discover</a>

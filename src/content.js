@@ -1,7 +1,7 @@
 // Editorial copy and static content shared by the React app and the
 // build-time prerenderer (scripts/generate-seo.mjs). Keep this file plain
 // JavaScript with no JSX and no Vite-only imports so Node can import it too.
-import snapshot from "./snapshot.js";
+import { filterSafeTopics, isExcludedTopic } from "./moderation.js";
 
 export const SITE = {
   name: "AfterDark",
@@ -45,7 +45,7 @@ export const EDITORIAL = {
   faq: [
     {
       q: "Do you host the videos?",
-      a: "No. AfterDark indexes titles, thumbnails and links that a third-party provider publishes through its API. Playback happens in the provider's player, embedded or opened at the source page.",
+      a: "No. AfterDark indexes titles, thumbnails and links that a third-party provider publishes through its API. Pressing Play on a listing's page loads the provider's player right there; the original listing at the source is linked as well.",
     },
     {
       q: "Why do some searches come back empty?",
@@ -64,8 +64,8 @@ export const EDITORIAL = {
 
 
 // The live room API uses the same moderation floor without importing the
-// catalogue snapshot into its server function.
-export { isExcludedTopic, filterSafeTopics } from "./moderation.js";
+// catalogue content into its server function.
+export { filterSafeTopics, isExcludedTopic };
 
 // Topic keywords used when the provider's category endpoint is unreachable,
 // and the floor for the /category/ index. These are search terms, not a claim
@@ -107,7 +107,7 @@ export const FALLBACK_CATEGORIES = [...new Set(TOPIC_KEYWORDS)]
 //
 // Order of signals:
 //   1. the category's own listing count, when the provider reports one;
-//   2. failing that, how many snapshot listings actually mention the topic;
+//   2. failing that, how many stored listings actually mention the topic;
 //   3. failing both, alphabetical position (deterministic, so a build with no
 //      data still produces the same handful of head topics every time).
 
@@ -124,12 +124,12 @@ export function hubDepthTier(rank = 0) {
 }
 
 /**
- * Rank topics for depth: reported count first, then snapshot mentions, then name.
+ * Rank topics for depth: reported count first, then stored-listing mentions, then name.
  * Returns a new array with `rank` (1-based) and `depthPages` attached.
  */
-export function rankTopicsForDepth(topics = [], snapshot = []) {
+export function rankTopicsForDepth(topics = [], listings = []) {
   const mentions = new Map();
-  for (const v of snapshot) {
+  for (const v of listings) {
     const haystack = `${v?.keywords || ""} ${v?.title || ""}`.toLowerCase();
     for (const t of topics) {
       const key = String(t?.name || "").toLowerCase();
@@ -165,29 +165,26 @@ export function groupTopicsByLetter(topics = []) {
   return [...groups.entries()];
 }
 
-// Listings captured at build time by scripts/fetch-content.mjs. Rendered when
-// the live request fails, so the page never degrades into an empty grid.
-export const SNAPSHOT = snapshot;
+// Categories stored on archive/baked listings (kept beside keywords so
+// baked listings stay fully usable). Moderation is applied here, at read
+// time — the same single rule the live pages use.
+const storedCategories = (v) =>
+  filterSafeTopics(Array.isArray(v?.categories) ? v.categories : [])
+    .map((c) => ({ name: String(c.name), slug: String(c.slug) }));
 
-export const snapshotListings = (SNAPSHOT.listings || [])
-  .filter((v) => v && typeof v.id === "string" && /^[A-Za-z0-9]{11}$/.test(v.id))
-  .map((v) => ({
-    id: v.id,
-    title: v.title || "Untitled listing",
-    keywords: v.keywords || "",
-    added: v.added || "",
-    length_min: v.length_min || "",
-    length_sec: Number(v.length_sec) || 0,
-    views: Number(v.views) || 0,
-    rate: v.rate || "",
-    url: v.url || "",
-    embed: v.embed || "",
-    default_thumb: v.thumb ? { src: v.thumb } : undefined,
-  }));
-
-export const snapshotCategories = (SNAPSHOT.categories || [])
-  .filter((c) => c && c.slug && c.name)
-  .map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: Number(c.count) || 0 }));
+/**
+ * Descriptive alt text for a listing thumbnail/poster: the listing title,
+ * with credited performers appended when the row carries them. Built only
+ * from supplied metadata — never invented scene description.
+ */
+export function listingImageAlt(video, fallback = "Listing thumbnail") {
+  const title = String(video?.title || "").trim();
+  const performers = (Array.isArray(video?.pornstars) ? video.pornstars : [])
+    .map((p) => String(typeof p === "string" ? p : p?.name || "").trim())
+    .filter(Boolean);
+  const base = title || fallback;
+  return performers.length ? `${base} — featuring ${performers.join(", ")}` : base;
+}
 
 // Build-time homepage data embedded in dist/index.html by scripts/prerender-shell.mjs.
 // React reads it on mount so prerendered listings and topics survive JS hydration
@@ -213,6 +210,7 @@ function normaliseHomeListing(v) {
     id: v.id,
     title: v.title || "Untitled listing",
     keywords: v.keywords || "",
+    categories: storedCategories(v),
     added: v.added || "",
     length_min: v.length_min || "",
     length_sec: Number(v.length_sec) || 0,
@@ -220,6 +218,8 @@ function normaliseHomeListing(v) {
     rate: v.rate || "",
     url: v.url || "",
     embed: v.embed || "",
+    pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
+    quality: v.quality && typeof v.quality === "object" ? v.quality : null,
     default_thumb: v.default_thumb?.src
       ? { src: v.default_thumb.src }
       : v.thumb
@@ -228,14 +228,17 @@ function normaliseHomeListing(v) {
   };
 }
 
+// The prerendered homepage data is the homepage's build-time source: it is
+// what the served HTML already shows (read from the stored archive at build
+// time), so hydrating from it keeps React and the static document identical.
+// There is no snapshot bundle anymore; a page whose prerender baked nothing
+// simply starts empty and fills from the live catalogue.
 export function initialHomeListings(prerenderData = readPrerenderHomeData()) {
-  if (snapshotListings.length > 0) return snapshotListings;
   const baked = Array.isArray(prerenderData?.listings) ? prerenderData.listings : [];
   return baked.map(normaliseHomeListing).filter(Boolean);
 }
 
 export function initialHomeTopics(prerenderData = readPrerenderHomeData()) {
-  if (snapshotCategories.length > 0) return snapshotCategories;
   const baked = Array.isArray(prerenderData?.topics) ? prerenderData.topics : [];
   return baked
     .filter((t) => t && t.slug && t.name)
@@ -245,25 +248,39 @@ export function initialHomeTopics(prerenderData = readPrerenderHomeData()) {
 // The /pornstars/ endpoint returns id, name, url, gender, videos and photos —
 // no image field of any kind. Performer pictures are therefore derived at
 // runtime from video thumbnails tagged with the performer (see
-// performers.js), and the build-time snapshot stores those thumbnails here.
-// Entries with `miss: true` mean the build tried and found nothing; they are
-// honoured for a while (so the client does not repeat a doomed request) but not
-// forever, in case the provider gains a usable thumbnail later.
+// performers.js), and the stored archive's directory carries the thumbnails
+// the sweeper already resolved. Entries with `miss: true` mean the sweep
+// tried and found nothing; they are honoured for a while (so the client does
+// not repeat a doomed request) but not forever, in case the provider gains a
+// usable thumbnail later.
 const PERFORMER_MISS_TTL = 1000 * 60 * 60 * 24 * 3;
 
-export const snapshotPerformers = (SNAPSHOT.performers || [])
-  .filter((p) => p && p.name)
-  .filter((p) => (p.thumb ? true : !p.checkedAt || Date.now() - p.checkedAt < PERFORMER_MISS_TTL))
-  .map((p) => ({ id: p.id, name: p.name, thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 }));
+function normalisePerformerEntry(p) {
+  if (!p?.name) return null;
+  if (!p.thumb && p.checkedAt && Date.now() - p.checkedAt >= PERFORMER_MISS_TTL) return null;
+  return { id: p.id, name: String(p.name), thumb: p.thumb || "", miss: !p.thumb, checkedAt: p.checkedAt || 0 };
+}
 
-// Performer profiles baked at build time (scripts/fetch-content.mjs). Each one
-// ships a handful of matched listings and their topics, so a profile renders
-// with real content before any live request and keeps working if the API does
-// not answer. Only the top of the directory is baked; every other profile is
-// assembled live from the same matching rules.
-export const snapshotProfiles = (SNAPSHOT.performerProfiles || [])
-  .filter((p) => p && p.name && Array.isArray(p.listings))
-  .map((p) => ({
+// Stored-directory performers embedded in the prerendered /performers/
+// document (scripts/prerender-shell.mjs). Seeds the SPA directory's first
+// paint and its thumbnail cache; absent on any other document.
+export function readPrerenderPerformersData(root = typeof document !== "undefined" ? document : null) {
+  try {
+    const node = root?.getElementById?.("prerender-performers-data");
+    if (!node?.textContent) return [];
+    const parsed = JSON.parse(node.textContent);
+    const rows = Array.isArray(parsed?.performers) ? parsed.performers : [];
+    return rows.map(normalisePerformerEntry).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function normaliseBakedProfile(p) {
+  if (!p?.name || !Array.isArray(p.listings)) return null;
+  const listings = p.listings.map(normaliseHomeListing).filter(Boolean);
+  if (!listings.length) return null;
+  return {
     id: p.id ?? null,
     name: String(p.name),
     slug: String(p.slug || String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")),
@@ -272,23 +289,43 @@ export const snapshotProfiles = (SNAPSHOT.performerProfiles || [])
     photos: Number(p.photos) || 0,
     url: p.url || "",
     topics: Array.isArray(p.topics) ? p.topics.filter((t) => t && t.name) : [],
-    listings: p.listings
-      .filter((v) => v && typeof v.id === "string" && /^[A-Za-z0-9]{11}$/.test(v.id))
-      .map((v) => ({
-        id: v.id,
-        title: v.title || "Untitled listing",
-        keywords: v.keywords || "",
-        views: Number(v.views) || 0,
-        rate: v.rate || "",
-        length_min: v.length_min || "",
-        length_sec: Number(v.length_sec) || 0,
-        added: v.added || "",
-        url: v.url || "",
-        embed: v.embed || "",
-        default_thumb: v.thumb ? { src: v.thumb } : undefined,
-      })),
-  }))
-  .filter((p) => p.listings.length > 0);
+    listings,
+  };
+}
+
+// One stored profile embedded in its prerendered /performers/<slug>/
+// document. The SPA profile paints from it before any live request and
+// keeps working if the API does not answer; every other profile is
+// assembled live from the same matching rules.
+export function readPrerenderProfileData(slug = "", root = typeof document !== "undefined" ? document : null) {
+  try {
+    const node = root?.getElementById?.("prerender-profile-data");
+    if (!node?.textContent) return null;
+    const profile = normaliseBakedProfile(JSON.parse(node.textContent));
+    if (!profile) return null;
+    return slug && profile.slug !== slug ? null : profile;
+  } catch {
+    return null;
+  }
+}
+
+// Page-1 listings embedded in the prerendered topic hub / curated
+// collection document (scripts/generate-seo.mjs). The SPA topic page paints
+// from them and keeps them if the live request fails.
+export function readPrerenderTopicData(slug = "", root = typeof document !== "undefined" ? document : null) {
+  try {
+    const node = root?.getElementById?.("prerender-topic-data");
+    if (!node?.textContent) return null;
+    const parsed = JSON.parse(node.textContent);
+    if (slug && parsed?.slug !== slug) return null;
+    const listings = (Array.isArray(parsed?.listings) ? parsed.listings : [])
+      .map(normaliseHomeListing)
+      .filter(Boolean);
+    return listings.length ? listings : null;
+  } catch {
+    return null;
+  }
+}
 
 // Shown when the directory cannot be reached at all, so the page still has
 // topics to browse instead of an empty grid. No performer names are invented.
@@ -350,8 +387,8 @@ export function topicCopy(hub = {}) {
   return {
     intro: `This hub collects ${count} ${topic} ${count === 1 ? "listing" : "listings"} — the most-watched results the provider returned for the keyword when the page was built${built ? ` on ${built}` : ""}.${length}${addedRange}${lead ? ` The most-viewed right now is ${lead}.` : ""}`,
     context: views
-      ? `Between them these listings carry roughly ${formatCount(views)} views, which is a fair signal of what the ${topic} audience actually watches rather than what ranks highest in a text search. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`
-      : `Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`,
+      ? `Between them these listings carry roughly ${formatCount(views)} views, which is a fair signal of what the ${topic} audience actually watches rather than what ranks highest in a text search. Each card opens a detail page here with the poster, running time, source link and related topics; the file itself stays with the original publisher.`
+      : `Each card opens a detail page here with the poster, running time, source link and related topics; the file itself stays with the original publisher.`,
     tips: `Popularity is measured at build time, so the order rotates as new ${topic} listings are added upstream. Want something narrower? Search for a phrase on the home page, or step back to the <a href="/category/">full topic index</a>.`,
   };
 }
@@ -425,11 +462,11 @@ export function listingCopy(listing = {}) {
   if (views > 0) facts.push(`it had recorded ${views.toLocaleString("en-US")} views when this page was built`);
   if (rate) facts.push(`the provider records a rating of ${rate} for it`);
 
-  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and the player embeds that source. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
+  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and pressing Play loads the provider player on the detail page itself. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
 
   const guidance = topics.length
-    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, with the source player and a link back to the original listing.`
-    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, with the source player and a link back to the original listing.";
+    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, where it plays in-page with the original listing linked too.`
+    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, where it plays in-page with the original listing linked too.";
 
   return { summary, guidance };
 }

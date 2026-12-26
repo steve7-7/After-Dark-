@@ -65,7 +65,7 @@ describe("topic page routing", () => {
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ query: "Amateur", page: 1, perPage: 60 }));
     expect(screen.getByText(/72 listings/)).toBeTruthy();
     // Cards open the in-app watch page.
-    expect(container.querySelector(".video-grid a.video-open").getAttribute("href")).toBe("/watch/topicvid001/");
+    expect(container.querySelector(".video-grid a.video-open").getAttribute("href")).toBe("/watch/topic-listing-1-topicvid001/");
     // Related topics and the index stay one click away.
     expect(container.querySelectorAll('a[href^="/category/"]').length).toBeGreaterThan(0);
     expect(container.querySelector('a[href="/category/"]')).toBeTruthy();
