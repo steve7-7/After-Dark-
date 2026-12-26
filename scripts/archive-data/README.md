@@ -7,8 +7,10 @@ merge it anywhere.
 catalogue provider: titles, keywords, categories, lengths, view counts,
 dates, and the addresses of the provider's thumbnails, source pages and
 embed players. No video file is stored here — playback stays with the
-provider, as it does everywhere else on the site. The site does not read
-this branch yet; writing the archive is the whole job for now.
+provider, as it does everywhere else on the site. The build reads the
+performers files from this branch when present (scripts/fetch-content.mjs
+seeds the snapshot the `/performers` page is built from, falling back to
+live provider fetches); the video listings are not read by the site yet.
 
 | Path | What it holds |
 |---|---|

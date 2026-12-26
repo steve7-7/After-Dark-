@@ -8,9 +8,10 @@
 // folder to the `videos-data` branch; the folder is the record. Only
 // metadata is stored — id, title, thumbnail, source page and embed URLs —
 // exactly the fields the build-time snapshot already keeps. No video file
-// is downloaded or hosted, and nothing here is read by the site yet: this
-// script's only job is to accumulate the archive. The site, its design and
-// its behaviour are unchanged.
+// is downloaded or hosted. This script's only job is to accumulate the
+// archive; the site's design and behaviour are unchanged. (The build does
+// read the performers files back — see fetchArchivePerformers in
+// scripts/fetch-content.mjs.)
 //
 // Layout under --dir (one JSON file per line for day files, so git diffs
 // stay readable; index.json is written last on every flush):

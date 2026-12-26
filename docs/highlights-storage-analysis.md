@@ -230,7 +230,10 @@ and everything else; all we need is to store videos*:
   refresh-never-blanks-media, excluded-category rejection, provider-down
   writes nothing).
 
-Deliberately **not** done: no reader anywhere. The build, the pages and
-the deploy workflow are byte-for-byte what they were; the archive simply
-accumulates on its branch until a later change decides to read it (§5's
-retention question comes first).
+Deliberately **not** done at that stage: no reader anywhere. A later
+change wired the first reader: `scripts/fetch-content.mjs` now seeds the
+snapshot's performers + profiles from this branch's stored directory when
+present (the performers page was built from that snapshot), falling back
+to the previous live fetches when the branch is absent. The video
+listings themselves are still not read by the site (§5's retention
+question still comes first for those).
