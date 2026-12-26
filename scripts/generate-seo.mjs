@@ -2,7 +2,8 @@
 // Fetches the live category list, prerenders real static HTML:
 //   /category/<slug>/  — top listings per category (unique metadata, JSON-LD ItemList)
 //   /category/         — index hub linking every category
-//   /watch/<id>/       — detail page per unique listing (OG tags, JSON-LD VideoObject)
+//   /watch/<slug>-<id>/ — detail page per unique listing (OG tags, JSON-LD VideoObject);
+//                         the legacy id-only URL redirects to it
 // Plus a fresh sitemap.xml (home + static + categories + watch pages) and robots.txt.
 // Usage: node scripts/generate-seo.mjs   (runs after `vite build`)
 
@@ -16,7 +17,7 @@ import {
 } from "../src/content.js";
 import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
-import { PINNED_WATCH_LISTINGS, mergeWatchListing } from "../src/watch-index.js";
+import { PINNED_WATCH_LISTINGS, mergeWatchListing, watchPath, watchSlugSegment } from "../src/watch-index.js";
 import {
   buildSitemapXml, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
@@ -185,13 +186,23 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
 
 const videoCard = (v) => {
   const thumb = v.default_thumb?.src || "";
-  return `<a class="card" href="/watch/${esc(v.id)}/">
+  return `<a class="card" href="${esc(watchPath(v.id, v.title))}">
   ${thumb ? `<img src="${esc(thumb)}" alt="${esc(v.title || "")}" loading="lazy">` : `<div class="body">No thumbnail</div>`}
   <div class="body"><h2>${esc(v.title || "Untitled")}</h2><small>${compact(v.views)} views · <span class="pill">${esc(v.length_min || "—")}</span></small></div>
 </a>`;
 };
 
-const watchUrl = (id) => `${BASE}/watch/${id}/`;
+const watchUrl = (id, title) => `${BASE}${watchPath(id, title)}`;
+
+// Redirect stub served at the legacy id-only watch URL, pointing at the
+// canonical title URL so previously shared/indexed links keep working.
+const legacyWatchRedirect = (target) => `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Redirecting…</title>
+<link rel="canonical" href="${esc(target)}">
+<meta name="robots" content="noindex,follow">
+<meta http-equiv="refresh" content="0;url=${esc(target)}"></head>
+<body><p>This listing has moved to <a href="${esc(target)}">${esc(target)}</a>.</p></body></html>
+`;
 
 async function mapConcurrent(items, limit, fn) {
   const out = new Array(items.length);
@@ -398,10 +409,10 @@ async function main() {
     return scored.slice(0, 8).map((s) => s.other);
   };
 
-  // 2) prerender /watch/<id>/ detail pages
+  // 2) prerender /watch/<slug>-<id>/ detail pages (+ legacy id-only redirect stubs)
   let watchWritten = 0;
   await mapConcurrent([...videoIndex.values()], 8, async ({ video: v, cats }) => {
-    const canonical = watchUrl(v.id);
+    const canonical = watchUrl(v.id, v.title);
     const title = `${v.title || "Untitled"} — AfterDark`;
     const kw = String(v.keywords || "").split(",").map((s) => s.trim()).filter(Boolean);
     const description = `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 190);
@@ -501,14 +512,22 @@ ${relatedHtml}
 <script type="application/ld+json">${ld(breadcrumbLd)}</script>
 </main>`,
     });
-    const dir = path.join(watchDir, v.id);
+    const segment = watchSlugSegment(v.id, v.title);
+    const dir = path.join(watchDir, segment);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "index.html"), html);
+    // The legacy id-only URL stays alive as a redirect stub to the
+    // canonical title URL (previously shared/indexed links keep working).
+    if (segment !== v.id) {
+      const legacyDir = path.join(watchDir, v.id);
+      await mkdir(legacyDir, { recursive: true });
+      await writeFile(path.join(legacyDir, "index.html"), legacyWatchRedirect(canonical));
+    }
     watchWritten += 1;
   });
-  console.log(`SEO: wrote ${watchWritten} /watch/<id>/ pages`);
+  console.log(`SEO: wrote ${watchWritten} /watch/<slug>-<id>/ pages`);
 
-  // 3) prerender /category/<slug>/ pages (linking to /watch/<id>/ and related
+  // 3) prerender /category/<slug>/ pages (linking to /watch/<slug>-<id>/ and related
   //    topic hubs), plus editorial topic collections and hub continuation pages.
   //    Each page is a real, self-canonical document with its own title,
   //    description and ItemList — not a JS-driven "page 2" that Google sees as
@@ -564,7 +583,7 @@ ${collectionBlock}
         url: canonical,
         numberOfItems: videos.length,
         itemListElement: videos.map((v, i) => ({
-          "@type": "ListItem", position: (pageNo - 1) * HUB_PAGE_SIZE + i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+          "@type": "ListItem", position: (pageNo - 1) * HUB_PAGE_SIZE + i + 1, url: watchUrl(v.id, v.title), name: v.title || "Untitled",
         })),
       };
       const breadcrumbLd = {
@@ -673,7 +692,7 @@ ${buildRelatedTopicsNav(cat.slug)}
       url: canonical,
       numberOfItems: videos.length,
       itemListElement: videos.map((v, i) => ({
-        "@type": "ListItem", position: i + 1, url: watchUrl(v.id), name: v.title || "Untitled",
+        "@type": "ListItem", position: i + 1, url: watchUrl(v.id, v.title), name: v.title || "Untitled",
       })),
     };
     const breadcrumbLd = {
@@ -869,7 +888,7 @@ ${sections}
     // No <lastmod> on watch pages either: `v.added` is the provider publish
     // date, not this page's modification date (see note above). It is still
     // emitted truthfully as `uploadDate` in the VideoObject JSON-LD.
-    ...[...videoIndex.values()].map(({ video: v }) => ({ loc: watchUrl(v.id) })),
+    ...[...videoIndex.values()].map(({ video: v }) => ({ loc: watchUrl(v.id, v.title) })),
   ];
   const sitemap = buildSitemapXml(urls);
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
@@ -904,8 +923,8 @@ ${feedItems.map((v) => {
     const desc = `${v.title || "Listing"}${v.length_min ? ` · ${v.length_min}` : ""}${v.views ? ` · ${compact(v.views)} views` : ""}. Adults only, 18+.`;
     return `<item>
 <title>${esc(v.title || "Untitled")}</title>
-<link>${esc(watchUrl(v.id))}</link>
-<guid isPermaLink="true">${esc(watchUrl(v.id))}</guid>${pub ? `\n<pubDate>${pub}</pubDate>` : ""}
+<link>${esc(watchUrl(v.id, v.title))}</link>
+<guid isPermaLink="true">${esc(watchUrl(v.id, v.title))}</guid>${pub ? `\n<pubDate>${pub}</pubDate>` : ""}
 <description>${esc(desc)}</description>
 </item>`;
   }).join("\n")}

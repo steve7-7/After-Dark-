@@ -22,14 +22,15 @@ import PerformerProfile from "./PerformerProfile";
 import TopicPage from "./TopicPage";
 import LiveCams, { LiveEntry } from "./LiveCams";
 import { LIVE_DIRECTORY, LIVE_PATH, placement } from "./live.js";
-import { pinnedWatchListing, mergeWatchListing } from "./watch-index.js";
+import { pinnedWatchListing, mergeWatchListing, watchPath, watchIdFromSegment } from "./watch-index.js";
 
 const LIVE_AVAILABLE = import.meta.env.DEV || import.meta.env.LIVE_CAMS_CONFIGURED;
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: n >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
 // /browse and /browse/<slug>/ are dense catalogue views over the search endpoint.
-const SPA_PATH = /^\/watch\/[A-Za-z0-9]{11}\/?$/;
+// Watch URLs are /watch/<title-slug>-<id>/; the legacy id-only form parses too.
+const SPA_PATH = /^\/watch\/(?:[a-z0-9-]*-)?[A-Za-z0-9]{11}\/?$/;
 const BROWSE_PATH = /^\/browse(?:\/[a-z0-9-]+)?\/?$/;
 // A performer profile is /performers/<normalised-name>/. The directory itself
 // keeps its own route, so the two never collide.
@@ -54,8 +55,9 @@ function routeFromPath() {
   }
   const sorted = path.match(SORT_PATH);
   if (sorted && SORTS.some(([v]) => v === sorted[1])) return { page: "sort", sort: sorted[1] };
-  const detail = path.match(/^\/watch\/([A-Za-z0-9]{11})\/?$/);
-  if (detail) return { page: "video", id: detail[1] };
+  const detail = path.match(/^\/watch\/([^/]+)\/?$/);
+  const detailId = detail ? watchIdFromSegment(detail[1]) : null;
+  if (detailId) return { page: "video", id: detailId };
   const browse = path.match(/^\/browse(?:\/([a-z0-9-]+))?\/?$/);
   if (browse) return { page: "browse", topic: browse[1] || "" };
   const profile = path.match(PERFORMER_PROFILE_PATH);
@@ -70,7 +72,7 @@ function routeFromPath() {
 function legacyHashTarget() {
   const hash = window.location.hash || "";
   const detail = hash.match(/^#\/video\/([A-Za-z0-9]{11})/);
-  if (detail) return `/watch/${detail[1]}/`;
+  if (detail) return watchPath(detail[1]);
   if (hash.startsWith("#/performers/")) {
     const slug = hash.slice("#/performers/".length).replace(/[^a-z0-9-]/gi, "").toLowerCase();
     if (slug) return `/performers/${slug}/`;
@@ -421,7 +423,13 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     if (!video) return;
     const title = `${video.title || "Video"} — AfterDark`;
     const description = `${video.title || "Video"}. ${compact(video.views)} views${video.length_min ? ` · ${video.length_min}` : ""}. Adults only, 18+.`.slice(0,190);
-    const canonical = `${SITE.baseUrl}/watch/${video.id}/`;
+    const canonicalPath = watchPath(video.id, video.title);
+    const canonical = `${SITE.baseUrl}${canonicalPath}`;
+    // Keep the address bar on the canonical title URL: legacy id-only
+    // links and stale slugs upgrade in place, without a navigation.
+    if (window.location.pathname !== canonicalPath) {
+      window.history.replaceState({}, "", canonicalPath);
+    }
     const previousTitle = document.title;
     const changes = [];
     const update = (selector, attribute, value) => {

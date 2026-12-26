@@ -78,7 +78,8 @@ afterAll(async () => {
 });
 
 const read = (dist, rel) => readFile(path.join(dist, rel), "utf8");
-const cards = (html) => new Set([...html.matchAll(/\/watch\/([a-z0-9]{11})\//g)].map((m) => m[1]));
+// Watch hrefs are /watch/<title-slug>-<id>/ now; capture the trailing id.
+const cards = (html) => new Set([...html.matchAll(/\/watch\/(?:[a-z0-9-]+-)?([A-Za-z0-9]{11})\//g)].map((m) => m[1]));
 
 describe("hub pagination", () => {
   let dist;

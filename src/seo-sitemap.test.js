@@ -234,14 +234,14 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     // undated watch pages, hubs, static pages and /live/ are all loc-only —
     // a stale publish date must never masquerade as a page modification date.
     expect(sitemap).not.toContain("<lastmod>");
-    expect(sitemap).toContain(`<url><loc>${BASE}/watch/aaaaaaaaaaa/</loc></url>`);
-    expect(sitemap).toContain(`<url><loc>${BASE}/watch/bbbbbbbbbbb/</loc></url>`);
+    expect(sitemap).toContain(`<url><loc>${BASE}/watch/dated-listing-aaaaaaaaaaa/</loc></url>`);
+    expect(sitemap).toContain(`<url><loc>${BASE}/watch/older-listing-bbbbbbbbbbb/</loc></url>`);
     expect(sitemap).toContain(`<url><loc>${BASE}/</loc></url>`);
     expect(sitemap).toContain(`<url><loc>${BASE}/category/amateur/</loc></url>`);
     expect(sitemap).toContain(`<url><loc>${BASE}/live/</loc></url>`);
     // The publish date is not lost — it still appears where it is truthful:
     // as uploadDate in the dated listing's VideoObject structured data.
-    const watchHtml = await read(dist, "watch/aaaaaaaaaaa/index.html");
+    const watchHtml = await read(dist, "watch/dated-listing-aaaaaaaaaaa/index.html");
     expect(watchHtml).toContain('"uploadDate":"2025-11-10"');
     // Watch pages carry original, metadata-derived content: factual About
     // copy, a Listing details table with source attribution, and related
@@ -254,7 +254,7 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     expect(watchHtml).toContain("Listing details");
     expect(watchHtml).toContain("aaaaaaaaaaa");
     expect(watchHtml).toContain("Related listings");
-    expect(watchHtml).toContain('href="/watch/bbbbbbbbbbb/"');
+    expect(watchHtml).toContain('href="/watch/older-listing-bbbbbbbbbbb/"');
 
     // Five core OG tags in <head> on every generated document. The only
     // exceptions: 404.html omits og:url by design (it must not claim an
@@ -300,6 +300,15 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
       if (TOKEN_FILES.has(rel)) continue;
       const html = await read(dist, rel);
       const head = html.split("</head>")[0];
+      if (/^watch\/[A-Za-z0-9]{11}\/index\.html$/.test(rel) && head.includes('http-equiv="refresh"')) {
+        // Legacy id-only watch URL: a redirect stub to the canonical title
+        // URL. It canonicalizes to the slug page (checked here) and stays
+        // out of the sitemap; the slug page itself gets the full checks.
+        const stubCanonical = head.match(/<link rel="canonical" href="([^"]+)"/)?.[1] || "";
+        expect(stubCanonical, `${rel} stub must canonicalize to its title URL`).toMatch(/\/watch\/[a-z0-9-]+-[A-Za-z0-9]{11}\/$/);
+        expect(sitemapLocs.has(expectedUrl(rel)), `${rel} stub must not be in sitemap.xml`).toBe(false);
+        continue;
+      }
       for (const prop of CORE_OG) {
         if (rel === "404.html" && prop === "og:url") continue;
         expect(head, `${rel} must contain ${prop}`).toContain(`property="${prop}"`);
@@ -333,7 +342,7 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     expect(hubFull).toContain("between 5 October 2025 and 10 November 2025");
     expect(hubFull).toContain("Newest additions on this hub");
     const newestSection = hubFull.split("Newest additions on this hub")[1] || "";
-    expect(newestSection.indexOf("/watch/aaaaaaaaaaa/")).toBeLessThan(newestSection.indexOf("/watch/bbbbbbbbbbb/"));
+    expect(newestSection.indexOf("/watch/dated-listing-aaaaaaaaaaa/")).toBeLessThan(newestSection.indexOf("/watch/older-listing-bbbbbbbbbbb/"));
 
     // Hub prose is deterministic (no nightly build date injected into copy).
     const hubHtml = await read(dist, "category/amateur/index.html");
@@ -518,9 +527,9 @@ describe("backlink readiness, internal linking & editorial collections", () => {
       expect(colHtml).toContain("Curated collection");
       expect(colHtml).toContain("Built from:");
       expect(colHtml).toContain("<code>amateur</code>");
-      expect(colHtml).toContain('href="/watch/11111111111/"');
-      expect(colHtml).toContain('href="/watch/33333333333/"');
-      expect(colHtml).toContain('href="/watch/44444444444/"');
+      expect(colHtml).toContain('href="/watch/amateur-sample-11111111111/"');
+      expect(colHtml).toContain('href="/watch/homemade-sample-33333333333/"');
+      expect(colHtml).toContain('href="/watch/wife-sample-44444444444/"');
 
       // Empty editorial collection (retro-vintage matched 0 listings) stays reachable with noindex,follow and out of sitemap.
       const emptyColHtml = await read(dist, "category/retro-vintage/index.html");

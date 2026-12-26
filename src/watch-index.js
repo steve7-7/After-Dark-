@@ -30,6 +30,40 @@ export function pinnedWatchListing(id) {
   return PINNED_WATCH_LISTINGS.find((video) => video.id === id) || null;
 }
 
+/* ── Watch URL segments ──────────────────────────────────────────────────
+ * Canonical watch URLs carry the listing title: /watch/<title-slug>-<id>/
+ * The 11-character id stays at the end, so the segment parses back to the
+ * listing whatever the slug says (and the legacy id-only URL still parses).
+ * Titles come from stored/provider metadata; when a title yields no slug
+ * the segment is the bare id, exactly the old URL. */
+
+export const WATCH_ID_RE = /^[A-Za-z0-9]{11}$/;
+const WATCH_SLUG_MAX = 80;
+
+export function watchTitleSlug(title = "") {
+  const raw = String(title || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  if (raw.length <= WATCH_SLUG_MAX) return raw;
+  const cut = raw.slice(0, WATCH_SLUG_MAX);
+  const lastHyphen = cut.lastIndexOf("-");
+  return (lastHyphen > 40 ? cut.slice(0, lastHyphen) : cut).replace(/-+$/, "");
+}
+
+export function watchSlugSegment(id, title = "") {
+  const slug = watchTitleSlug(title);
+  return slug ? `${slug}-${id}` : String(id || "");
+}
+
+export function watchPath(id, title = "") {
+  return `/watch/${watchSlugSegment(id, title)}/`;
+}
+
+export function watchIdFromSegment(segment = "") {
+  const seg = String(segment || "").trim();
+  if (WATCH_ID_RE.test(seg)) return seg;
+  const match = seg.match(/-([A-Za-z0-9]{11})$/);
+  return match ? match[1] : null;
+}
+
 const present = (value) => value != null && value !== "" && (!Array.isArray(value) || value.length > 0);
 const categoryKey = (category) => String(category?.slug || category?.name || "").toLowerCase();
 

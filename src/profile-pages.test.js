@@ -84,8 +84,8 @@ describe("prerendered performer profile", () => {
     expect(html).toContain("14 photo sets");
 
     // Every listing opens on this site, not at the source.
-    expect(html).toContain('href="/watch/profilevid1/"');
-    expect(html).toContain('href="/watch/profilevid2/"');
+    expect(html).toContain('href="/watch/ada-stone-scene-1-profilevid1/"');
+    expect(html).toContain('href="/watch/ada-stone-scene-2-profilevid2/"');
     expect(html).toContain("Ada Stone scene 3");
 
     // Pictures come from the provider's own URLs, shown, not rehosted.

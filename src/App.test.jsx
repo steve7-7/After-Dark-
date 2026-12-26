@@ -84,12 +84,12 @@ describe("core discovery flows", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: /ADN-639 English Subtitle/ });
     expect(heading).toBeTruthy();
     expect(container.querySelector('.player-frame iframe').getAttribute('src')).toBe('https://www.eporner.com/embed/x5qpFrPD4CZ/');
-    expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/');
+    expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/');
     // All five core OG tags describe the watch page (type included).
     const og = (prop) => document.head.querySelector(`meta[property="${prop}"]`)?.getAttribute("content");
     expect(og("og:title")).toContain("ADN-639 English Subtitle");
     expect(og("og:description")).toContain("ADN-639 English Subtitle");
-    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/watch/x5qpFrPD4CZ/");
+    expect(og("og:url")).toBe("https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/");
     expect(og("og:type")).toBe("video.other");
     expect(og("og:image")).toMatch(/^https?:\/\//);
     // Listing information and About panels carry the verified metadata and
@@ -378,7 +378,7 @@ describe("core discovery flows", () => {
 
     // Every listing links to the in-app watch page, never to the source.
     const card = container.querySelector("#profile-videos .video-grid article a.video-open");
-    expect(card.getAttribute("href")).toBe("/watch/adaaaaaaaac/");
+    expect(card.getAttribute("href")).toBe("/watch/ada-stone-feature-adaaaaaaaac/");
 
     // Photos tab: one thumbnail per matched listing, opened in a lightbox.
     const photosTab = screen.getByRole("button", { name: /^Photos/ });
@@ -680,7 +680,7 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
     expect(container.querySelector("h1").textContent).toBe("Adult Video Discovery — Browse by Topic");
     expect(searchVideos).not.toHaveBeenCalled();
     expect(screen.getByText("Baked Prerender Listing")).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/bake0000001/");
+    expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/baked-prerender-listing-bake0000001/");
     expect(container.querySelectorAll(".catalogue .video-grid article")).toHaveLength(1);
     expect(screen.queryByText("No listings found")).toBeNull();
   });

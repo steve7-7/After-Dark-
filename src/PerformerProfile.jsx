@@ -24,6 +24,7 @@ import {
 } from "./performers";
 import { galleryFromVideos, loadFramesForVideos } from "./photos";
 import { SITE, snapshotProfiles } from "./content";
+import { watchPath } from "./watch-index.js";
 
 const compact = (n = 0) => Intl.NumberFormat("en", { notation: Number(n) >= 10000 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(n) || 0);
 
@@ -96,7 +97,7 @@ function Lightbox({ items, index, onClose, onIndex }) {
     </div>
     <div className="lightbox-caption">
       <span>{item.label}</span>
-      {item.videoId && <a href={`/watch/${item.videoId}/`} onClick={onClose}>Open the listing <ArrowUpRight size={13}/></a>}
+      {item.videoId && <a href={watchPath(item.videoId, item.title)} onClick={onClose}>Open the listing <ArrowUpRight size={13}/></a>}
     </div>
   </div>;
 }

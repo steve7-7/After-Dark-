@@ -26,6 +26,7 @@ import {
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
 import { shell, liveNav } from "./lib/page-shell.mjs";
+import { watchPath } from "../src/watch-index.js";
 import { LIVE_DIRECTORY, LIVE_ROOM } from "../src/live.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -54,7 +55,7 @@ const byPopularity = (a, b) => (b.views || 0) - (a.views || 0);
 
 export function listingGridMarkup(listings, { heading = "Popular listings", note } = {}) {
   const cards = [...listings].sort(byPopularity).slice(0, 24).map((v) => `<article class="video-card">
-        <a class="video-open" href="/watch/${esc(v.id)}/">
+        <a class="video-open" href="${esc(watchPath(v.id, v.title))}">
           <div class="thumb-wrap">${v.default_thumb?.src
             ? `<img src="${esc(v.default_thumb.src)}" alt="" loading="lazy" decoding="async"/>`
             : `<div class="thumb-placeholder"></div>`}
@@ -286,7 +287,7 @@ function homeJsonLd(listings) {
       itemListElement: [...listings].sort(byPopularity).slice(0, 24).map((v, i) => ({
         "@type": "ListItem",
         position: i + 1,
-        url: `${BASE}/watch/${v.id}/`,
+        url: `${BASE}${watchPath(v.id, v.title)}`,
         name: v.title,
       })),
     });
@@ -467,7 +468,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", canonical]])}
 // once hydrated: the same listings, the same thumbnails from the same provider
 // URLs, the same explanation of what the pictures are.
 function profileListingCard(v) {
-  return `<a class="card" href="/watch/${esc(v.id)}/">
+  return `<a class="card" href="${esc(watchPath(v.id, v.title))}">
   ${v.default_thumb?.src ? `<img src="${esc(v.default_thumb.src)}" alt="" loading="lazy">` : ""}
   <div class="body"><h2>${esc(v.title)}</h2>
   <small>${compact(v.views)} views${v.length_min ? ` · <span class="pill">${esc(v.length_min)}</span>` : ""}</small></div>
@@ -498,7 +499,7 @@ async function writeSortPages() {
       <div class="grid">${listings.map(profileListingCard).join("\n")}</div>
       ${populated ? "" : '<p>Listings are temporarily unavailable. Try the interactive catalogue or return later.</p>'}
       <script type="application/ld+json">${ld({"@context":"https://schema.org", "@type":"CollectionPage", name:label, url:canonical, description,
-        mainEntity:{"@type":"ItemList",itemListElement:listings.map((v,i)=>({"@type":"ListItem",position:i+1,url:`${BASE}/watch/${v.id}/`,name:v.title}))}})}</script>${breadcrumbScript([["Home", `${BASE}/`], [label, canonical]])}</main>`});
+        mainEntity:{"@type":"ItemList",itemListElement:listings.map((v,i)=>({"@type":"ListItem",position:i+1,url:`${BASE}${watchPath(v.id, v.title)}`,name:v.title}))}})}</script>${breadcrumbScript([["Home", `${BASE}/`], [label, canonical]])}</main>`});
     const dir = path.join(DIST, "videos", order);
     await mkdir(dir, {recursive:true});
     await writeFile(path.join(dir, "index.html"), html);
@@ -568,7 +569,7 @@ ${
           name: `${p.name} listings`,
           numberOfItems: listings.length,
           itemListElement: listings.map((v, i) => ({
-            "@type": "ListItem", position: i + 1, url: `${BASE}/watch/${v.id}/`, name: v.title,
+            "@type": "ListItem", position: i + 1, url: `${BASE}${watchPath(v.id, v.title)}`, name: v.title,
           })),
         },
       ],

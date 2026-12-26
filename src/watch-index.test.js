@@ -6,13 +6,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
-import { PINNED_WATCH_LISTINGS, mergeWatchListing, pinnedWatchListing } from "./watch-index.js";
+import {
+  PINNED_WATCH_LISTINGS, mergeWatchListing, pinnedWatchListing,
+  watchPath, watchTitleSlug, watchSlugSegment, watchIdFromSegment,
+} from "./watch-index.js";
 import { filterSafeTopics } from "./content.js";
 
 const run = promisify(execFile);
 const ROOT = path.resolve(__dirname, "..");
 const ID = "x5qpFrPD4CZ";
-const URL = `https://afterdark.hyper.co.ke/watch/${ID}/`;
+const SEGMENT = watchSlugSegment(ID, PINNED_WATCH_LISTINGS[0].title);
+const URL = `https://afterdark.hyper.co.ke/watch/${SEGMENT}/`;
 const categories = [
   { name: "Mature", slug: "mature" },
   { name: "Housewives", slug: "housewives" },
@@ -68,6 +72,29 @@ function structuredData(html) {
   return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
 }
 
+describe("watch title URLs", () => {
+  it("builds /watch/<title-slug>-<id>/ segments and parses them back", () => {
+    expect(watchPath("W45kUpHNK3p", "Harbour Lights at Dawn")).toBe("/watch/harbour-lights-at-dawn-W45kUpHNK3p/");
+    expect(watchIdFromSegment("harbour-lights-at-dawn-W45kUpHNK3p")).toBe("W45kUpHNK3p");
+  });
+
+  it("keeps the bare id when the title yields no slug, and parses legacy URLs", () => {
+    expect(watchPath("W45kUpHNK3p", "!!!")).toBe("/watch/W45kUpHNK3p/");
+    expect(watchPath("W45kUpHNK3p", "")).toBe("/watch/W45kUpHNK3p/");
+    expect(watchIdFromSegment("W45kUpHNK3p")).toBe("W45kUpHNK3p");
+    expect(watchIdFromSegment("not-a-watch-segment")).toBeNull();
+    expect(watchIdFromSegment("short")).toBeNull();
+  });
+
+  it("caps long title slugs at a word boundary", () => {
+    const slug = watchTitleSlug(PINNED_WATCH_LISTINGS[0].title);
+    expect(slug.length).toBeLessThanOrEqual(80);
+    expect(slug.endsWith("-")).toBe(false);
+    expect(slug).toContain("mother-in-law");
+    expect(watchIdFromSegment(watchSlugSegment(ID, PINNED_WATCH_LISTINGS[0].title))).toBe(ID);
+  });
+});
+
 describe("persistent watch URLs", () => {
   it("keeps verified fallback data separate from the rotating snapshot", () => {
     const listing = pinnedWatchListing(ID);
@@ -86,7 +113,7 @@ describe("persistent watch URLs", () => {
 
   it("publishes the reported URL and sitemap entry when today's feeds omit it", async () => {
     const dist = await generate("empty");
-    const html = await read(dist, `watch/${ID}/index.html`);
+    const html = await read(dist, `watch/${SEGMENT}/index.html`);
     const sitemap = await read(dist, "sitemap.xml");
     expect(html).toContain(`<link rel="canonical" href="${URL}">`);
     expect(html).toContain(`<meta property="og:url" content="${URL}">`);
@@ -123,6 +150,13 @@ describe("persistent watch URLs", () => {
     // date above remains in VideoObject uploadDate, where it is truthful.
     expect(sitemap).toContain(`<url><loc>${URL}</loc></url>`);
     expect(sitemap).not.toContain("<lastmod>");
+    // The legacy id-only URL redirects to the canonical title URL and
+    // stays out of the sitemap.
+    const stub = await read(dist, `watch/${ID}/index.html`);
+    expect(stub).toContain(`<link rel="canonical" href="${URL}">`);
+    expect(stub).toContain(`content="0;url=${URL}"`);
+    expect(stub).toContain('name="robots" content="noindex,follow"');
+    expect(sitemap).not.toContain(`<loc>https://afterdark.hyper.co.ke/watch/${ID}/</loc>`);
   });
 
   it("allows every crawler while marking empty category hubs noindex and omitting them from the sitemap", async () => {
@@ -145,17 +179,18 @@ describe("persistent watch URLs", () => {
 
   it("retains richer fallback fields when a live search returns the same ID", async () => {
     const dist = await generate("sparse");
-    const html = await read(dist, `watch/${ID}/index.html`);
+    const updatedSegment = watchSlugSegment(ID, "Updated listing");
+    const html = await read(dist, `watch/${updatedSegment}/index.html`);
     const sitemap = await read(dist, "sitemap.xml");
     expect(html).toContain("Updated listing");
     expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
     expect(html).toContain(pinnedWatchListing(ID).default_thumb.src);
-    expect(occurrences(sitemap, `<loc>${URL}</loc>`)).toBe(1);
+    expect(occurrences(sitemap, `<loc>https://afterdark.hyper.co.ke/watch/${updatedSegment}/</loc>`)).toBe(1);
   });
 
   it("still builds the pinned page when the category provider is down", async () => {
     const dist = await generate("offline");
-    const html = await read(dist, `watch/${ID}/index.html`);
+    const html = await read(dist, `watch/${SEGMENT}/index.html`);
     expect(html).toContain(`<link rel="canonical" href="${URL}">`);
     expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
     expect(html).toContain('href="/category/mature/"');
