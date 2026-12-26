@@ -1,0 +1,40 @@
+# Stored catalogue videos
+
+This branch is written by a scheduled job. Do not edit it by hand, and do not
+merge it anywhere.
+
+`data/videos/` is the archive of listings the sweeper has read from the
+catalogue provider: titles, keywords, categories, lengths, view counts,
+dates, and the addresses of the provider's thumbnails, source pages and
+embed players. No video file is stored here — playback stays with the
+provider, as it does everywhere else on the site. The build reads the
+performers files from this branch when present (scripts/fetch-content.mjs
+seeds the snapshot the `/performers` page is built from, falling back to
+live provider fetches); the video listings are not read by the site yet.
+
+| Path | What it holds |
+|---|---|
+| `index.json` | Totals, next sequence number, per-category counts, which months hold listings |
+| `months/2026-11.json` | For each day of the month: how many listings, by category |
+| `listings/2026/11/19.json` | The listings added that UTC day, newest first, one per line |
+| `listings/undated.json` | Listings with no usable provider date |
+| `lookup/<shard>.json` | Listing id → the day file it is in |
+| `state/cells.json` | Which searches were swept, when, and how full they came back |
+| `performers/directory.json` | Latest performer directory snapshot (the payload the `/performers` page is built from), with first/last-seen stamps |
+| `performers/profiles/<slug>.json` | Top-of-directory performer profiles: matched listings and topics |
+
+Nothing is ever deleted from `listings/`. The performer directory is the
+exception that proves the rule: it is a ranked top-60 snapshot, refreshed
+in place each sweep (thumbnails are re-checked only when stale), while
+profiles are written per performer under `performers/profiles/`.
+
+A listing seen again refreshes
+its row in place (view counts, thumbnail, …) but keeps its sequence number,
+first-seen date and day file. History on this branch is folded into a
+single commit once it passes 500 commits, so the repository stays small;
+the files are the record, not the commits.
+
+The job is `.github/workflows/archive-sweep.yml` on the default branch.
+The format is described in `scripts/archive-sweep.mjs`.
+
+`vercel.json` here only tells Vercel not to build this branch.
