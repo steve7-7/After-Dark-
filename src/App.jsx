@@ -560,10 +560,29 @@ function PerformerCard({ performer, thumb: knownThumb, snapshot }) {
 }
 
 function PerformersPage() {
-  const [items,setItems]=useState([]),[page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(true),[error,setError]=useState("");
-  const [names,setNames]=useState({}),[count,setCount]=useState(0);
+  // Snapshot-seeded first paint: the build-time directory renders instantly
+  // (and survives a failed live refresh), then the live /pornstars/ page
+  // replaces it. Deep links carry ?page=N, as robots.txt allows.
+  const initialPage=Math.max(1, Number(new URLSearchParams(window.location.search).get("page")) || 1);
+  const seeded = initialPage===1 ? snapshotPerformers : [];
+  const [items,setItems]=useState(seeded),[page,setPage]=useState(initialPage),[totalPages,setTotalPages]=useState(1),[loading,setLoading]=useState(seeded.length===0),[error,setError]=useState("");
+  const [names,setNames]=useState({}),[count,setCount]=useState(seeded.length);
   const [reload,setReload]=useState(0);
-  function loadPage(next){setPage(next);setReload(n=>n+1);}
+  const firstFetch=useRef(true);
+  function loadPage(next){
+    const target=Math.max(1,next);
+    setPage(target);setReload(n=>n+1);
+    if(target!==page) window.history.pushState({}, "", target>1?`/performers?page=${target}`:"/performers");
+  }
+  // Back/forward between ?page= URLs re-pages the directory.
+  useEffect(()=>{
+    const onPop=()=>{
+      const nextPage=Math.max(1, Number(new URLSearchParams(window.location.search).get("page")) || 1);
+      setPage(prev=>prev===nextPage?prev:nextPage);
+    };
+    window.addEventListener("popstate",onPop);
+    return ()=>window.removeEventListener("popstate",onPop);
+  },[]);
   // Build-time thumbnails and misses are seeded once, before the first request.
   const primed=useRef(false);
   if(!primed.current){primeFromSnapshot(snapshotPerformers);primed.current=true;}
@@ -623,14 +642,27 @@ function PerformersPage() {
     };
   },[loading,items.length]);
   useEffect(()=>{
-    let active=true;setLoading(true);setError("");
+    let active=true;
+    // Keep the snapshot-seeded grid on screen during the first refresh;
+    // later navigations show the usual loading grid.
+    if(firstFetch.current){ firstFetch.current=false; if(items.length===0) setLoading(true); }
+    else setLoading(true);
+    setError("");
     getPerformers({page,perPage:60}).then(d=>{
       if(!active)return;
+      const pages=Number(d.total_pages)||1;
+      if(page>pages){ setTotalPages(pages); loadPage(pages); return; }
       const list=d.pornstars||[];
-      setItems(list);setTotalPages(d.total_pages||1);setCount(d.total_count||0);
+      setItems(list);setTotalPages(pages);setCount(d.total_count||0);
       // Resolve pictures in the background, in small batches, so the grid paints first.
       resolvePerformerImages(list).then(map=>{if(active)setNames(Object.fromEntries(map));}).catch(()=>{});
-    }).catch(e=>active&&setError(e.message)).finally(()=>active&&setLoading(false));
+    }).catch(e=>{
+      if(!active)return;
+      setError(e.message);
+      // Live directory unreachable: fall back to the build-time snapshot
+      // (page 1 is the snapshot's page) instead of an empty grid.
+      if(page===1 && snapshotPerformers.length){ setItems(snapshotPerformers); setCount(snapshotPerformers.length); }
+    }).finally(()=>active&&setLoading(false));
     return ()=>{active=false;};
   },[page,reload]);
   // Performer thumbnails captured at build time are a free, instant fallback.
@@ -641,7 +673,7 @@ function PerformersPage() {
     {loading?<div className="loading-grid">{Array.from({length:12}).map((_,i)=><div className="skeleton" key={i}><div/><span/></div>)}</div>:<div className="performer-grid">{items.map(p=><PerformerCard key={p.id} performer={p} thumb={names[p.id]||snapshotByName[p.name]?.thumb||p.thumb||""} snapshot={snapshotByName[p.name]}/>)}</div>}
     {!loading&&!error&&items.length===0&&<div className="empty-state"><Users size={28}/><h3>No performers returned</h3><p>The directory did not return any entries. Try again in a moment.</p></div>}
     {!loading&&!error&&items.length>0&&<p className="subtle performer-note">{photoCount} of {items.length} cards on this page resolved a listing thumbnail; the rest show initials.</p>}
-    <div className="pagination"><button disabled={page<=1||loading} onClick={()=>setPage(p=>p-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>setPage(p=>p+1)}>Next <ChevronRight size={17}/></button></div>
+    <div className="pagination"><button disabled={page<=1||loading} onClick={()=>loadPage(page-1)}><ChevronLeft size={17}/> Previous</button><span>Page <b>{page}</b> of {totalPages}</span><button disabled={page>=totalPages||loading} onClick={()=>loadPage(page+1)}>Next <ChevronRight size={17}/></button></div>
   </main>;
 }
 
