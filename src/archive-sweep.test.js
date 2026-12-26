@@ -8,7 +8,8 @@ import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
 import {
   buildPlan, buildProfile, dayOf, dayPath, lookupPath, mergeRow, normalizePerformer,
-  normalizeVideo, performerSlug, performerThumbDue, pickPerformerThumb,
+  normalizePornstars, normalizeProviderCategoryTotal, normalizeQuality, normalizeVideo,
+  performerSlug, performerThumbDue, pickPerformerThumb,
 } from "../scripts/archive-sweep.mjs";
 import { PINNED_WATCH_LISTINGS } from "./watch-index.js";
 
@@ -45,10 +46,12 @@ beforeAll(async () => {
     if (mode === "down") { res.statusCode = 503; res.end("{}"); return; }
     if (url.pathname === "/categories/") {
       res.end(JSON.stringify({
-        categories: [
-          { name: "Mature", slug: "mature", videos: 120 },
-          { name: "Teen", slug: "teen", videos: 999 },
-        ],
+        categories: mode === "search-total"
+          ? [{ name: "Mature", slug: "mature" }]
+          : [
+              { name: "Mature", slug: "mature", videos: 120 },
+              { name: "Teen", slug: "teen", videos: 999 },
+            ],
       }));
       return;
     }
@@ -98,7 +101,10 @@ beforeAll(async () => {
               makeVideo({ id: B, title: "Quiet Harbour Morning", views: 200 }),
             ]
           : [
-              makeVideo(),
+              makeVideo({
+                pornstars: [{ id: 101, name: "Fixture Star", url: "https://provider.example/star" }],
+                quality: { max: "1080p", available: ["360p", "720p", "1080p"], hd: true, fps: 30, vr: false },
+              }),
               makeVideo({ id: B, title: "Quiet Harbour Morning", views: 200 }),
             ];
       } else if (q === "all" && order === "top-monthly" && page === "1") {
@@ -110,7 +116,8 @@ beforeAll(async () => {
       } else if (q === "Mature" && order === "most-popular" && page === "1") {
         videos = [makeVideo({ id: D, title: "Mature Harbour Special", added: "2026-01-03 04:05:06" })];
       }
-      res.end(JSON.stringify({ videos, total_count: videos.length }));
+      const totalCount = mode === "search-total" && q === "Mature" ? 4321 : videos.length;
+      res.end(JSON.stringify({ videos, total_count: totalCount }));
       return;
     }
     res.statusCode = 404;
@@ -172,6 +179,40 @@ describe("archive row normalisation", () => {
     expect(ok.source).toBe("latest:all:p1");
   });
 
+  it("stores performer tags and quality flags from provider rows", () => {
+    const cell = { query: "all", order: "latest", page: 1 };
+    const ok = normalizeVideo(makeVideo({
+      pornstars: [
+        { id: 101, name: " Fixture Star ", url: "https://provider.example/star", gender: "female", videos: "42" },
+        { id: 101, name: "Fixture Star Again" },
+        "Second Star",
+        { name: "" },
+      ],
+      quality: { max: "1080p", available: ["360p", "720p", "1080p", "1080p"], hd: true, fps: "30", vr: false },
+    }), cell);
+    expect(ok.pornstars).toEqual([
+      { id: 101, name: "Fixture Star", url: "https://provider.example/star", gender: "female", videos: 42 },
+      { id: null, name: "Second Star", url: "" },
+    ]);
+    expect(ok.quality).toEqual({
+      max: "1080p", available: ["360p", "720p", "1080p"], hd: true, fps: 30, vr: false,
+    });
+    expect(normalizeQuality({ available: ["480p", "720p"] })).toEqual({
+      max: "720p", available: ["480p", "720p"], hd: true, fps: 0, vr: false,
+    });
+    expect(normalizeQuality(null)).toBeNull();
+    expect(normalizeQuality({})).toBeNull();
+    expect(normalizePornstars(undefined)).toEqual([]);
+  });
+
+  it("normalises provider category totals from any published count field", () => {
+    expect(normalizeProviderCategoryTotal({ name: "Mature", slug: "mature", videos: "120" }))
+      .toEqual({ slug: "mature", name: "Mature", total_count: 120, source: "categories" });
+    expect(normalizeProviderCategoryTotal({ name: "Housewives", total_count: 77 }, "search-total_count"))
+      .toEqual({ slug: "housewives", name: "Housewives", total_count: 77, source: "search-total_count" });
+    expect(normalizeProviderCategoryTotal({ name: "Mature", slug: "mature" })).toBeNull();
+  });
+
   it("refreshes mutable fields but never blanks thumb/url/embed or backdates a row", () => {
     const row = {
       seq: 7, id: A, title: "Harbour Lights at Dawn", keywords: "mature",
@@ -191,6 +232,26 @@ describe("archive row normalisation", () => {
     expect(row.added).toBe("2026-01-02T03:04:05");
     expect(row.source).toBe("latest:all:p1");
     expect(row.seen_at).toBe("2026-01-05");
+  });
+
+  it("refreshes performer tags and quality, without blanking them on thinner responses", () => {
+    const cell = { query: "all", order: "latest", page: 1 };
+    const row = normalizeVideo(makeVideo({
+      pornstars: [{ id: 1, name: "Old Star", url: "https://provider.example/old" }],
+      quality: { max: "720p", available: ["720p"], hd: true, fps: 24, vr: false },
+    }), cell);
+    const richer = normalizeVideo(makeVideo({
+      pornstars: [{ id: 101, name: "Fixture Star", url: "https://provider.example/star" }],
+      quality: { max: "1080p", available: ["1080p"], hd: true, fps: 60, vr: true },
+    }), cell);
+    mergeRow(row, richer, "2026-01-05");
+    expect(row.pornstars).toEqual([{ id: 101, name: "Fixture Star", url: "https://provider.example/star" }]);
+    expect(row.quality).toEqual({ max: "1080p", available: ["1080p"], hd: true, fps: 60, vr: true });
+
+    const thinner = normalizeVideo(makeVideo(), cell);
+    mergeRow(row, thinner, "2026-01-06");
+    expect(row.pornstars).toEqual([{ id: 101, name: "Fixture Star", url: "https://provider.example/star" }]);
+    expect(row.quality.fps).toBe(60);
   });
 
   it("plans profile cells for the whole stored directory by default", () => {
@@ -229,12 +290,17 @@ describe("archive row normalisation", () => {
   it("builds a profile only from listings tied to that performer", () => {
     const performer = normalizePerformer({ id: 101, name: "Fixture Star", gender: "female", videos: 42, photos: 7 });
     const profile = buildProfile(performer, [
-      makeVideo({ id: D, title: "Fixture Star Showcase", pornstars: [{ name: "Fixture Star" }] }),
+      makeVideo({
+        id: D, title: "Fixture Star Showcase", pornstars: [{ name: "Fixture Star" }],
+        quality: { max: "720p", available: ["720p"], hd: true, fps: 30, vr: false },
+      }),
       makeVideo({ id: B, title: "Unrelated Clip", pornstars: [{ name: "Someone Else" }] }),
     ], 1234);
     expect(profile.slug).toBe("fixture-star");
     expect(profile.generatedAt).toBe(1234);
     expect(profile.listings.map((v) => v.id)).toEqual([D]);
+    expect(profile.listings[0].pornstars).toEqual([{ id: null, name: "Fixture Star", url: "" }]);
+    expect(profile.listings[0].quality).toEqual({ max: "720p", available: ["720p"], hd: true, fps: 30, vr: false });
     expect(profile.topics).toEqual([{ name: "Mature", count: 1 }]);
     expect(buildProfile(performer, [], 1234)).toBeNull();
   });
@@ -253,6 +319,10 @@ describe("archive sweep against a fixture provider", () => {
     expect(index.sweptCells).toBeGreaterThan(0);
     expect(index.months).toEqual({ "2025-12": 1, "2026-01": 3 });
     expect(index.cube.mature).toBe(4);
+    // The /categories/ total is stored; the excluded Teen total never is.
+    expect(index.providerCategories).toEqual({
+      mature: { name: "Mature", total_count: 120, source: "categories", checkedAt: expect.any(String) },
+    });
 
     const month = await readJson(dir, "months/2026-01.json");
     expect(month.days["2026-01-02"].n).toBe(2);
@@ -264,6 +334,8 @@ describe("archive sweep against a fixture provider", () => {
     expect(a.thumb).toBe("https://img.example/a.jpg");
     expect(a.embed).toBe("https://provider.example/embed/a");
     expect(a.source).toBe("latest:all:p1");
+    expect(a.pornstars).toEqual([{ id: 101, name: "Fixture Star", url: "https://provider.example/star" }]);
+    expect(a.quality).toEqual({ max: "1080p", available: ["360p", "720p", "1080p"], hd: true, fps: 30, vr: false });
     expect(a.discovered_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(a.seen_at).toBe(new Date().toISOString().slice(0, 10));
 
@@ -300,12 +372,25 @@ describe("archive sweep against a fixture provider", () => {
     // Page 2 was never asked for: page 1 did not come back full.
     expect(cells.cells["most-popular:Mature:p2"]).toBeUndefined();
     expect(requests.some((r) => r.includes("query=Mature") && r.includes("page=2"))).toBe(false);
+    // Ordinary sweeps ask the provider for tags and quality as well as categories.
+    expect(requests.some((r) => decodeURIComponent(r).includes("fields=categories,pornstars,quality"))).toBe(true);
     // The excluded category never became a search query.
     expect(requests.some((r) => r.includes("query=Teen"))).toBe(false);
     // A short directory page ends the walk: page 2 was never asked for.
     const directoryPages = requests.filter((r) => r.startsWith("/pornstars/"));
     expect(directoryPages).toHaveLength(1);
     expect(directoryPages[0]).toContain("page=1");
+  });
+
+  it("stores provider category totals from search total_count when the endpoint publishes none", async () => {
+    mode = "search-total";
+    const dir = await tempDir();
+    await sweep(dir);
+    const index = await readJson(dir, "index.json");
+    expect(index.providerCategories.mature).toMatchObject({
+      name: "Mature", total_count: 4321, source: "search-total_count",
+    });
+    expect(index.providerCategories.mature.checkedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   it("stores the top 300 performers across five directory pages", async () => {

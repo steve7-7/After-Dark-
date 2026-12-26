@@ -6,8 +6,8 @@
 // docs/highlights-storage-analysis.md: a scheduled GitHub Action
 // (.github/workflows/archive-sweep.yml) runs this script and commits the
 // folder to the `videos-data` branch; the folder is the record. Only
-// metadata is stored — id, title, thumbnail, source page and embed URLs —
-// exactly the fields the build-time snapshot already keeps. No video file
+// metadata is stored — id, title, thumbnail, source page and embed URLs,
+// performer tags and quality flags. No video file
 // is downloaded or hosted. This script's only job is to accumulate the
 // archive; the site's design and behaviour are unchanged. (The build does
 // read the performers files back — see fetchArchivePerformers in
@@ -16,7 +16,8 @@
 // Layout under --dir (one JSON file per line for day files, so git diffs
 // stay readable; index.json is written last on every flush):
 //
-//   index.json                  totals, next seq, per-category cube, months
+//   index.json                  totals, next seq, per-category cube, months,
+//                               provider category totals
 //   months/YYYY-MM.json         per-day counts for that month
 //   month-listings/YYYY-MM.json every stored row of that month, in seq
 //                               order (regenerated on flush; the build
@@ -40,6 +41,9 @@
 //   - one row per listing id; re-seeing a listing refreshes it in place
 //   - `seq` and `discovered_at` never change; a row never moves day files
 //   - thumb/url/embed are never overwritten with empty values
+//   - performer tags and quality refresh only when the provider supplies
+//     them (a non-empty tag list / a quality object), never blanked by
+//     a response that omitted those fields
 //   - nothing is ever deleted from the day files
 //   - requests are sequential (the provider asks for one at a time) and
 //     every pass is bounded; cells swept recently are skipped so a run's
@@ -148,6 +152,7 @@ export const emptyIndex = () => ({
   lastSweepAt: null,
   sweptCells: 0,
   cube: {},
+  providerCategories: {},
   months: {},
 });
 
@@ -180,6 +185,99 @@ function normaliseCategories(raw) {
   return filterSafeTopics(rows);
 }
 
+const providerCountOf = (raw) => {
+  for (const key of ["videos", "count", "total_count", "total_videos"]) {
+    const value = raw?.[key];
+    if (value !== undefined && value !== null && value !== "") {
+      const n = Number(value);
+      return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : null;
+    }
+  }
+  return null;
+};
+
+/**
+ * One provider category total -> the shape stored in index.json under
+ * `providerCategories[slug]`, or null when the provider published no
+ * usable count. Counts may come from a count field on /categories/ or
+ * from a category search's `total_count` (see runSweep).
+ */
+export function normalizeProviderCategoryTotal(raw, source = "categories") {
+  const name = text(raw?.name, 120);
+  const slug = text(raw?.slug) || slugify(name);
+  const total = providerCountOf(raw);
+  if (!name || !slug || total === null) return null;
+  return { slug, name, total_count: total, source };
+}
+
+/**
+ * Provider performer tags on a listing -> stored `pornstars` rows. The
+ * search endpoint returns `{ id, name, url }`; any extra directory-style
+ * fields the provider sends (gender / videos / photos) are kept when
+ * present. Tags are deduped by id, falling back to the normalised name.
+ */
+export function normalizePornstars(raw) {
+  const seen = new Set();
+  const out = [];
+  for (const tag of Array.isArray(raw) ? raw : []) {
+    const name = text(typeof tag === "string" ? tag : tag?.name, 120);
+    if (!name) continue;
+    const id = tag && typeof tag === "object"
+      && (typeof tag.id === "number" || (typeof tag.id === "string" && tag.id.trim()))
+      ? tag.id
+      : null;
+    const entry = { id, name, url: text(typeof tag === "object" ? tag?.url : "", 500) };
+    if (tag && typeof tag === "object") {
+      if (tag.gender !== undefined) entry.gender = text(tag.gender, 40);
+      if (tag.videos !== undefined) entry.videos = Number(tag.videos) || 0;
+      if (tag.photos !== undefined) entry.photos = Number(tag.photos) || 0;
+    }
+    const key = String(id ?? "").trim()
+      || name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+    if (out.length >= 32) break;
+  }
+  return out;
+}
+
+/**
+ * Provider quality block (`{ max, available, hd, fps, vr }`) -> the stored
+ * `quality` shape, or null when the response carried no quality data.
+ * `hd` keeps the provider's own flag when sent and is otherwise derived
+ * from the resolutions offered.
+ */
+export function normalizeQuality(raw) {
+  const source = typeof raw === "string" ? { max: raw } : raw;
+  if (!source || typeof source !== "object") return null;
+  if (!["max", "available", "hd", "fps", "vr"].some((k) => Object.hasOwn(source, k))) return null;
+  const available = [...new Set(
+    (Array.isArray(source.available) ? source.available : [])
+      .map((v) => text(v, 16))
+      .filter(Boolean),
+  )].slice(0, 12);
+  let max = text(source.max, 16);
+  if (!max && available.length) max = available[available.length - 1];
+  const pixels = (value) => {
+    const match = String(value).match(/^(\d{3,4})p$/i);
+    if (match) return Number(match[1]);
+    return /^4k$/i.test(String(value)) ? 2160 : 0;
+  };
+  const maxPixels = Math.max(pixels(max), ...available.map(pixels));
+  const bool = (v) => v === true || v === 1 || v === "true";
+  const hd = typeof source.hd === "boolean" ? source.hd
+    : source.hd !== undefined ? bool(source.hd)
+    : maxPixels >= 720;
+  return {
+    max,
+    available,
+    hd,
+    fps: Math.max(0, Math.trunc(Number(source.fps) || 0)),
+    vr: bool(source.vr),
+  };
+}
+
 /**
  * One provider listing -> the fields an archive row carries (before `seq`
  * and the discovered/seen stamps are added), or null when the listing must
@@ -199,6 +297,8 @@ export function normalizeVideo(raw, cell) {
     title,
     keywords: text(raw.keywords, 400),
     categories,
+    pornstars: normalizePornstars(raw.pornstars),
+    quality: normalizeQuality(raw.quality),
     length_sec: Number(raw.length_sec) || 0,
     length_min: text(raw.length_min),
     views: Number(raw.views) || 0,
@@ -222,12 +322,21 @@ export function mergeRow(row, incoming, seenAt) {
   const set = (key, value) => {
     if (value !== row[key]) { row[key] = value; changed.fields = true; }
   };
+  const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   if (incoming.title && !/^(untitled(?: listing)?|video)$/i.test(incoming.title)) set("title", incoming.title);
   if (incoming.keywords) set("keywords", incoming.keywords);
   if (!row.categories?.length && incoming.categories?.length) {
     row.categories = incoming.categories;
     changed.fields = true;
     changed.categoriesFilled = true;
+  }
+  if (incoming.pornstars?.length && !sameJson(incoming.pornstars, row.pornstars || [])) {
+    row.pornstars = incoming.pornstars;
+    changed.fields = true;
+  }
+  if (incoming.quality && !sameJson(incoming.quality, row.quality || null)) {
+    row.quality = incoming.quality;
+    changed.fields = true;
   }
   if (incoming.length_sec > 0) set("length_sec", incoming.length_sec);
   if (incoming.length_min) set("length_min", incoming.length_min);
@@ -512,6 +621,33 @@ export function createFolderStore(dir, now = () => Date.now()) {
     return file;
   }
 
+  /**
+   * Record provider category totals in the index. Only safe (moderated)
+   * topics are stored. A total published by /categories/ itself wins over
+   * one derived from a category search, so a search snapshot never
+   * replaces the endpoint's own figure within the same archive.
+   */
+  async function saveProviderCategoryTotals(rows, atMs, source = "categories") {
+    const idx = await index();
+    idx.providerCategories ??= {};
+    let saved = 0;
+    for (const raw of rows || []) {
+      const total = normalizeProviderCategoryTotal(raw, source);
+      if (!total || !filterSafeTopics([total]).length) continue;
+      const existing = idx.providerCategories[total.slug];
+      if (source !== "categories" && existing?.source === "categories") continue;
+      idx.providerCategories[total.slug] = {
+        name: total.name,
+        total_count: total.total_count,
+        source,
+        checkedAt: new Date(atMs).toISOString(),
+      };
+      saved += 1;
+    }
+    if (saved) dirty.add(INDEX_PATH);
+    return saved;
+  }
+
   /** Insert or refresh one normalised listing. Returns "new" | "seen". */
   async function upsert(incoming, atMs) {
     const seenAt = new Date(atMs).toISOString().slice(0, 10);
@@ -545,6 +681,8 @@ export function createFolderStore(dir, now = () => Date.now()) {
       title: incoming.title,
       keywords: incoming.keywords,
       categories: incoming.categories,
+      pornstars: incoming.pornstars || [],
+      quality: incoming.quality || null,
       length_sec: incoming.length_sec,
       length_min: incoming.length_min,
       views: incoming.views,
@@ -668,12 +806,13 @@ export function createFolderStore(dir, now = () => Date.now()) {
   return {
     dir, index, summary, upsert, findRow, cellDue, markCell, flush,
     loadDirectoryEntries, saveDirectory, warmPerformerThumb, saveProfile,
+    saveProviderCategoryTotals,
   };
 }
 
 /* ── Sweep plan ────────────────────────────────────────────────────────── */
 
-const countOf = (c) => Number(c?.videos ?? c?.count ?? c?.total_count ?? 0) || 0;
+const countOf = (c) => providerCountOf(c) || 0;
 
 /**
  * The cells a run may walk, freshest/most-often-changing first. Directory
@@ -694,8 +833,8 @@ export function buildPlan(categories = [], directoryEntries = [], profileLimit =
     (a, b) => countOf(b) - countOf(a) || String(a.name).localeCompare(String(b.name)),
   );
   for (const cat of ranked) {
-    cells.push({ query: cat.name, order: "most-popular", page: 1 });
-    cells.push({ query: cat.name, order: "most-popular", page: 2 });
+    cells.push({ kind: "category", query: cat.name, order: "most-popular", page: 1, category: cat });
+    cells.push({ kind: "category", query: cat.name, order: "most-popular", page: 2, category: cat });
   }
   return cells;
 }
@@ -714,7 +853,7 @@ export async function runSweep({
   const stats = {
     ok: true, reason: null, cells: 0, requests: 0, answered: 0,
     newListings: 0, refreshedListings: 0, skippedListings: 0, truncated: false,
-    performersStored: 0, thumbsChecked: 0, profilesStored: 0,
+    performersStored: 0, thumbsChecked: 0, profilesStored: 0, providerCategoryTotals: 0,
   };
   const priorDirectory = store.loadDirectoryEntries ? await store.loadDirectoryEntries() : [];
   const plan = buildPlan(categories, priorDirectory, profileLimit);
@@ -792,6 +931,13 @@ export async function runSweep({
       if (rawRows === null) continue;
     }
 
+    if (cell.kind === "category" && store.saveProviderCategoryTotals
+      && cell.category && rawRows.totalCount !== undefined && rawRows.totalCount !== null) {
+      stats.providerCategoryTotals += await store.saveProviderCategoryTotals(
+        [{ ...cell.category, total_count: rawRows.totalCount }], atMs, "search-total_count",
+      );
+    }
+
     for (const raw of rawRows) {
       const incoming = normalizeVideo(raw, cell);
       if (!incoming) { stats.skippedListings += 1; continue; }
@@ -832,9 +978,11 @@ async function fetchPage(cell) {
     order: cell.order,
     thumbsize: "big",
     thumbs: "default",
-    fields: "categories",
+    fields: "categories,pornstars,quality",
   });
-  return data?.videos || [];
+  const videos = data?.videos || [];
+  videos.totalCount = Number.isFinite(Number(data?.total_count)) ? Number(data.total_count) : null;
+  return videos;
 }
 
 async function fetchCategories() {
@@ -880,7 +1028,7 @@ async function fetchThumbSearch(name) {
 async function fetchProfileSearch(name) {
   const data = await api("/video/search/", {
     query: name, page: "1", per_page: "12", order: "most-popular",
-    thumbsize: "medium", thumbs: "default", fields: "pornstars,categories",
+    thumbsize: "medium", thumbs: "default", fields: "categories,pornstars,quality",
   });
   return data?.videos || [];
 }
@@ -921,9 +1069,14 @@ async function main() {
   const before = (await store.summary()).listings;
 
   let categories;
+  let providerCategoryTotals = 0;
   try {
     categories = await fetchCategories();
     if (!categories.length) throw new Error("provider returned no categories");
+    providerCategoryTotals = await store.saveProviderCategoryTotals(categories, Date.now(), "categories");
+    if (providerCategoryTotals) {
+      console.log(`archive: stored ${providerCategoryTotals} provider category totals from /categories/`);
+    }
   } catch (err) {
     console.warn(`archive: category fetch failed (${err.message}); using offline topics`);
     categories = FALLBACK_CATEGORIES;
@@ -942,7 +1095,7 @@ async function main() {
       `pass ${pass + 1}: ${result.ok ? "ok" : `not run (${result.reason ?? "unknown"})`}` +
       ` · ${result.cells} cells · ${result.requests} requests` +
       ` · ${result.newListings} new · ${result.refreshedListings} refreshed` +
-      ` · ${result.skippedListings} skipped · ${result.performersStored} performers · ${result.profilesStored} profiles${result.truncated ? " · more waiting" : ""}`,
+      ` · ${result.skippedListings} skipped · ${result.performersStored} performers · ${result.profilesStored} profiles · ${result.providerCategoryTotals} category totals${result.truncated ? " · more waiting" : ""}`,
     );
     if (!result.ok) break;
     // Nothing was due and nothing remains: every cell is inside its interval.
@@ -980,6 +1133,7 @@ async function main() {
     `- Passes: ${ran.length} of ${options.passes} allowed${ran.at(-1)?.truncated ? " (more cells are waiting for the next run)" : ""}`,
     `- Cells swept: ${total("cells")} · requests to provider: ${total("requests")}`,
     `- Performers: ${ran.at(-1)?.performersStored || 0} in directory · ${total("thumbsChecked")} thumbnail checks · ${total("profilesStored")} profiles stored`,
+    `- Provider category totals: ${providerCategoryTotals + total("providerCategoryTotals")} stored in index.json`,
     `- Files written: ${options.dryRun || failed ? "none" : written.length}`,
     "",
   ].join("\n");

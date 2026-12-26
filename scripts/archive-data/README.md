@@ -4,9 +4,9 @@ This branch is written by a scheduled job. Do not edit it by hand, and do not
 merge it anywhere.
 
 `data/videos/` is the archive of listings the sweeper has read from the
-catalogue provider: titles, keywords, categories, lengths, view counts,
-dates, and the addresses of the provider's thumbnails, source pages and
-embed players. No video file is stored here — playback stays with the
+catalogue provider: titles, keywords, categories, performer tags, quality
+flags, lengths, view counts, dates, and the addresses of the provider's
+thumbnails, source pages and embed players. No video file is stored here — playback stays with the
 provider, as it does everywhere else on the site. The build reads the
 performers files from this branch when present (scripts/fetch-content.mjs
 seeds the snapshot the `/performers` page is built from, falling back to
@@ -14,7 +14,7 @@ live provider fetches); the video listings are not read by the site yet.
 
 | Path | What it holds |
 |---|---|
-| `index.json` | Totals, next sequence number, per-category counts, which months hold listings |
+| `index.json` | Totals, next sequence number, per-category counts, provider category totals, which months hold listings |
 | `months/2026-11.json` | For each day of the month: how many listings, by category |
 | `listings/2026/11/19.json` | The listings added that UTC day, newest first, one per line |
 | `month-listings/2026-11.json` | Every stored row of that month in sequence order (regenerated on flush; the build reads these so each stored listing gets an indexed watch page) |
