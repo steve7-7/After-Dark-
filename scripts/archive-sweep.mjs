@@ -22,8 +22,9 @@
 //   listings/undated.json       listings with no usable `added` date
 //   lookup/<shard>.json         listing id -> the day file that holds it
 //   state/cells.json            sweep cursor: query/order/page -> last swept
-//   performers/directory.json   latest performer directory snapshot — the
-//                               same payload fetch-content puts in
+//   performers/directory.json   latest performer directory snapshot (top
+//                               300: 5 pages of 60) — the same payload
+//                               fetch-content puts in
 //                               snapshot.js/performers (the /performers
 //                               page is built from that snapshot)
 //   performers/profiles/<slug>.json
@@ -49,7 +50,7 @@
 //   --cells-per-pass <n>  provider cells per pass (default 24, at most 200)
 //   --pause <ms>          wait between passes (default 4000)
 //   --performer-thumbs <n>  directory thumbnails to resolve per pass
-//                           (default 12, at most 60; like media warming,
+//                           (default 48, at most 300; like media warming,
 //                           only entries never checked or stale are due)
 //   --profiles <n>          performer profiles to sweep per pass, from the
 //                           top of the stored directory (default 6)
@@ -80,7 +81,9 @@ export const PINNED_INTERVAL_MS = 30 * 24 * 60 * 60_000;
 // thumbnail is only re-checked monthly.
 export const PERFORMER_MISS_TTL_MS = 3 * 24 * 60 * 60_000;
 export const PERFORMER_THUMB_TTL_MS = 30 * 24 * 60 * 60_000;
+// The stored directory is the top of the provider index: 5 pages of 60.
 export const PERFORMER_DIRECTORY_SIZE = 60;
+export const PERFORMER_DIRECTORY_PAGES = 5;
 // Sweep-cursor entries older than this are forgotten on flush.
 const KEEP_CELLS_MS = 40 * 24 * 60 * 60_000;
 
@@ -642,7 +645,7 @@ export function buildPlan(categories = [], directoryEntries = [], profileLimit =
  */
 export async function runSweep({
   store, categories, fetchPage, fetchDirectory = null, fetchThumbSearch = null,
-  fetchProfileSearch = null, performerThumbLimit = 12, profileLimit = 6,
+  fetchProfileSearch = null, performerThumbLimit = 48, profileLimit = 6,
   now = () => Date.now(), force = false, maxCells = 24,
 }) {
   const stats = {
@@ -685,7 +688,13 @@ export async function runSweep({
       // directory endpoint has no picture field, so each check is one
       // search — the same trade fetch-content makes at build time.
       if (fetchThumbSearch) {
-        const due = saved.filter((e) => performerThumbDue(e, atMs)).slice(0, Math.max(0, performerThumbLimit));
+        const due = saved
+          .filter((e) => performerThumbDue(e, atMs))
+          // Never-checked entries first (checkedAt 0), then the stalest:
+          // with a 300-wide directory the budget works down the list
+          // instead of re-checking early misses.
+          .sort((a, b) => (Number(a.checkedAt) || 0) - (Number(b.checkedAt) || 0))
+          .slice(0, Math.max(0, performerThumbLimit));
         for (const entry of due) {
           const rows = await ask(`performer-thumb:${entry.name}`, () => fetchThumbSearch(entry.name));
           if (rows === null) continue;
@@ -772,10 +781,27 @@ async function fetchCategories() {
     .filter((c) => (seen.has(c.slug) ? false : (seen.add(c.slug), true)));
 }
 
-/** The performer directory page, as fetch-content reads it for the snapshot. */
+/**
+ * The top of the performer directory (5 pages of 60), as fetch-content
+ * reads it for the snapshot. A short page ends the walk; a failed later
+ * page keeps what was already read, only a failed first page fails the cell.
+ */
 async function fetchDirectory() {
-  const data = await api("/pornstars/", { page: "1", per_page: String(PERFORMER_DIRECTORY_SIZE) });
-  return data?.pornstars || [];
+  const all = [];
+  for (let page = 1; page <= PERFORMER_DIRECTORY_PAGES; page += 1) {
+    let rows;
+    try {
+      const data = await api("/pornstars/", { page: String(page), per_page: String(PERFORMER_DIRECTORY_SIZE) });
+      rows = data?.pornstars || [];
+    } catch (err) {
+      if (page === 1) throw err;
+      console.warn(`archive: performer directory page ${page} failed (${err.message}); keeping ${all.length} read so far`);
+      break;
+    }
+    all.push(...rows);
+    if (rows.length < PERFORMER_DIRECTORY_SIZE) break;
+  }
+  return all;
 }
 
 /** One thumbnail-hunting search for a performer (no picture field exists). */
@@ -799,7 +825,7 @@ async function fetchProfileSearch(name) {
 /* ── CLI ───────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
-  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 12, profiles: 6, force: false, dryRun: false, report: null };
+  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 48, profiles: 6, force: false, dryRun: false, report: null };
   const number = (name, value, min, max) => {
     const n = Number(value);
     if (!Number.isFinite(n)) throw new Error(`${name} needs a number`);
@@ -812,7 +838,7 @@ function parseArgs(argv) {
     else if (arg === "--passes") options.passes = number(arg, value(), 1, 60);
     else if (arg === "--cells-per-pass") options.cellsPerPass = number(arg, value(), 1, 200);
     else if (arg === "--pause") options.pause = number(arg, value(), 0, 60_000);
-    else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 60);
+    else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 300);
     else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 60);
     else if (arg === "--report") options.report = value() ?? null;
     else if (arg === "--force") options.force = true;

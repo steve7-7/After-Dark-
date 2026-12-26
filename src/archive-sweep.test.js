@@ -52,6 +52,16 @@ beforeAll(async () => {
       }));
       return;
     }
+    if (url.pathname === "/pornstars/" && mode === "pages") {
+      const page = Math.max(1, Number(url.searchParams.get("page")) || 1);
+      const perPage = Math.max(1, Number(url.searchParams.get("per_page")) || 60);
+      const pornstars = Array.from({ length: perPage }, (_, i) => {
+        const n = (page - 1) * perPage + i;
+        return { id: 1000 + n, name: `Star ${n + 1}`, gender: "female", videos: 10, photos: 1 };
+      });
+      res.end(JSON.stringify({ pornstars, total_count: 300 }));
+      return;
+    }
     if (url.pathname === "/pornstars/") {
       res.end(JSON.stringify({
         pornstars: [
@@ -275,6 +285,31 @@ describe("archive sweep against a fixture provider", () => {
     expect(requests.some((r) => r.includes("query=Mature") && r.includes("page=2"))).toBe(false);
     // The excluded category never became a search query.
     expect(requests.some((r) => r.includes("query=Teen"))).toBe(false);
+    // A short directory page ends the walk: page 2 was never asked for.
+    const directoryPages = requests.filter((r) => r.startsWith("/pornstars/"));
+    expect(directoryPages).toHaveLength(1);
+    expect(directoryPages[0]).toContain("page=1");
+  });
+
+  it("stores the top 300 performers across five directory pages", async () => {
+    mode = "pages";
+    const dir = await tempDir();
+    await sweep(dir);
+
+    const directory = await readJson(dir, "performers/directory.json");
+    expect(directory.performers).toHaveLength(300);
+    expect(directory.performers[0].name).toBe("Star 1");
+    expect(directory.performers[299].name).toBe("Star 300");
+    // Pages 1-5 were read, in order, and page 6 never was.
+    const pages = requests
+      .filter((r) => r.startsWith("/pornstars/"))
+      .map((r) => new NodeURL(`http://fixture.test${r}`).searchParams.get("page"));
+    expect(pages).toEqual(["1", "2", "3", "4", "5"]);
+    // Thumbnail budget (48 per pass) warmed the head of the directory;
+    // the rest are stored unchecked for later passes.
+    expect(directory.performers[47].checkedAt).toBeGreaterThan(0);
+    expect(directory.performers[47].miss).toBe(true);
+    expect(directory.performers[48].checkedAt).toBe(0);
   });
 
   it("re-seeing a listing refreshes it without duplicating or blanking media", async () => {
