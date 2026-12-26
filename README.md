@@ -4,29 +4,34 @@ This branch is written by a scheduled job. Do not edit it by hand, and do not
 merge it anywhere.
 
 `data/videos/` is the archive of listings the sweeper has read from the
-catalogue provider: titles, keywords, categories, lengths, view counts,
-dates, and the addresses of the provider's thumbnails, source pages and
-embed players. No video file is stored here — playback stays with the
-provider, as it does everywhere else on the site. The build reads the
-performers files from this branch when present (scripts/fetch-content.mjs
-seeds the snapshot the `/performers` page is built from, falling back to
-live provider fetches); the video listings are not read by the site yet.
+catalogue provider: titles, keywords, categories, performer tags, quality
+flags, lengths, view counts, dates, and the addresses of the provider's
+thumbnails, source pages and embed players. No video file is stored here — playback stays with the
+provider, as it does everywhere else on the site. The build reads this
+archive directly: listings become indexed watch pages, the homepage grid and
+the offline hub fallback, and the performer directory/profiles seed the
+`/performers` page and every static profile page. Live provider fetches at
+build time merge fresher values over the stored rows.
 
 | Path | What it holds |
 |---|---|
-| `index.json` | Totals, next sequence number, per-category counts, which months hold listings |
+| `index.json` | Totals, next sequence number, per-category counts, provider category totals, which months hold listings |
 | `months/2026-11.json` | For each day of the month: how many listings, by category |
 | `listings/2026/11/19.json` | The listings added that UTC day, newest first, one per line |
+| `month-listings/2026-11.json` | Every stored row of that month in sequence order (regenerated on flush; the build reads these so each stored listing gets an indexed watch page) |
 | `listings/undated.json` | Listings with no usable provider date |
 | `lookup/<shard>.json` | Listing id → the day file it is in |
 | `state/cells.json` | Which searches were swept, when, and how full they came back |
-| `performers/directory.json` | Latest performer directory snapshot (the payload the `/performers` page is built from), with first/last-seen stamps |
-| `performers/profiles/<slug>.json` | Top-of-directory performer profiles: matched listings and topics |
+| `performers/directory.json` | Latest performer directory snapshot — top 300 (5 pages × 60; the payload the `/performers` page is built from), with first/last-seen stamps |
+| `performers/profiles/<slug>.json` | Performer profiles for the stored directory: matched listings and topics (the build publishes a page + sitemap entry per stored profile) |
 
 Nothing is ever deleted from `listings/`. The performer directory is the
-exception that proves the rule: it is a ranked top-60 snapshot, refreshed
+exception that proves the rule: it is a ranked top-300 snapshot (5 pages
+of 60), refreshed
 in place each sweep (thumbnails are re-checked only when stale), while
-profiles are written per performer under `performers/profiles/`.
+profiles are written per performer under `performers/profiles/`. The
+month-listings files are derived views of `listings/`, regenerated for
+touched months on each flush.
 
 A listing seen again refreshes
 its row in place (view counts, thumbnail, …) but keeps its sequence number,
