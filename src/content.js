@@ -46,7 +46,7 @@ export const EDITORIAL = {
   faq: [
     {
       q: "Do you host the videos?",
-      a: "No. AfterDark indexes titles, thumbnails and links that a third-party provider publishes through its API. Playback happens in the provider's player, embedded or opened at the source page.",
+      a: "No. AfterDark indexes titles, thumbnails and links that a third-party provider publishes through its API. Watching opens the original listing at the source page.",
     },
     {
       q: "Why do some searches come back empty?",
@@ -361,8 +361,8 @@ export function topicCopy(hub = {}) {
   return {
     intro: `This hub collects ${count} ${topic} ${count === 1 ? "listing" : "listings"} — the most-watched results the provider returned for the keyword when the page was built${built ? ` on ${built}` : ""}.${length}${addedRange}${lead ? ` The most-viewed right now is ${lead}.` : ""}`,
     context: views
-      ? `Between them these listings carry roughly ${formatCount(views)} views, which is a fair signal of what the ${topic} audience actually watches rather than what ranks highest in a text search. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`
-      : `Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.`,
+      ? `Between them these listings carry roughly ${formatCount(views)} views, which is a fair signal of what the ${topic} audience actually watches rather than what ranks highest in a text search. Each card opens a detail page here with the poster, running time, source link and related topics; the file itself stays with the original publisher.`
+      : `Each card opens a detail page here with the poster, running time, source link and related topics; the file itself stays with the original publisher.`,
     tips: `Popularity is measured at build time, so the order rotates as new ${topic} listings are added upstream. Want something narrower? Search for a phrase on the home page, or step back to the <a href="/category/">full topic index</a>.`,
   };
 }
@@ -436,11 +436,11 @@ export function listingCopy(listing = {}) {
   if (views > 0) facts.push(`it had recorded ${views.toLocaleString("en-US")} views when this page was built`);
   if (rate) facts.push(`the provider records a rating of ${rate} for it`);
 
-  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and the player embeds that source. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
+  const summary = `${title ? `“${title}” is` : "This listing is"} in the AfterDark catalogue, indexed from metadata supplied by the Eporner API${facts.length ? ` — ${facts.join(", ")}` : ""}. AfterDark does not host the video file: the title, thumbnail, duration and view count on this page come from the source listing, and watching opens that source listing. If the title or thumbnail looks mislabelled, report it with the listing ID so it can be checked against the source.`;
 
   const guidance = topics.length
-    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, with the source player and a link back to the original listing.`
-    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, with the source player and a link back to the original listing.";
+    ? `It appears under ${joinWithAnd(topics.map((t) => `“${t}”`))}. Use those topic links to browse the same shelves, or the related listings below — each opens its own detail page here, with a source watch link and the original listing details.`
+    : "Use the topic and keyword links on this page to browse the same shelves, or the related listings below — each opens its own detail page here, with a source watch link and the original listing details.";
 
   return { summary, guidance };
 }

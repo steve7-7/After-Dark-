@@ -151,13 +151,18 @@ describe("persistent watch URLs", () => {
     expect(html).toContain('<meta property="og:title" content="');
     expect(html).toContain('<meta property="og:description" content="');
     expect(html).toContain('<meta name="robots" content="index,follow">');
-    expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
-    expect(html).toContain('loading="eager"');
+    // Own poster card with a source handoff — no embedded provider player.
+    expect(html).toContain('class="watch-poster"');
+    expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
+    expect(html).toContain("Watch at source");
+    expect(html).not.toContain(`src="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).toContain('loading="lazy"');
     expect(html).toContain('href="/category/mature/"');
     expect(html).toContain('href="/category/housewives/"');
     expect(html).toContain(pinnedWatchListing(ID).title);
     const video = structuredData(html).find((item) => item["@type"] === "VideoObject");
-    expect(video).toMatchObject({ url: URL, name: pinnedWatchListing(ID).title, thumbnailUrl: [pinnedWatchListing(ID).default_thumb.src], uploadDate: "2025-12-25", duration: "PT1H56M42S", embedUrl: `https://www.eporner.com/embed/${ID}/` });
+    expect(video).toMatchObject({ url: URL, name: pinnedWatchListing(ID).title, thumbnailUrl: [pinnedWatchListing(ID).default_thumb.src], uploadDate: "2025-12-25", duration: "PT1H56M42S" });
+    expect(video.embedUrl).toBeUndefined();
     // Original watch-page content built only from verified metadata:
     // factual About copy, a details table with source attribution, and the
     // exact figures — with no invented description of the video itself.
@@ -211,7 +216,8 @@ describe("persistent watch URLs", () => {
     const html = await read(dist, `watch/${updatedSegment}/index.html`);
     const sitemap = await read(dist, "sitemap.xml");
     expect(html).toContain("Updated listing");
-    expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).not.toContain(`src="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
     expect(html).toContain(pinnedWatchListing(ID).default_thumb.src);
     expect(occurrences(sitemap, `<loc>https://afterdark.hyper.co.ke/watch/${updatedSegment}/</loc>`)).toBe(1);
   });
@@ -222,7 +228,9 @@ describe("persistent watch URLs", () => {
     const html = await read(dist, "watch/stored-archive-clip-stored00001/index.html");
     expect(html).toContain(`<link rel="canonical" href="${storedUrl}">`);
     expect(html).toContain("Stored Archive Clip");
-    expect(html).toContain('src="https://provider.example/embed/stored"');
+    expect(html).toContain('href="https://provider.example/stored"');
+    expect(html).toContain("Watch at source");
+    expect(html).not.toContain('src="https://provider.example/embed/stored"');
     const sitemap = await read(dist, "sitemap.xml");
     expect(occurrences(sitemap, `<loc>${storedUrl}</loc>`)).toBe(1);
     // Legacy id-only URL redirects to the title URL, like every watch page.
@@ -234,7 +242,8 @@ describe("persistent watch URLs", () => {
     const dist = await generate("offline");
     const html = await read(dist, `watch/${SEGMENT}/index.html`);
     expect(html).toContain(`<link rel="canonical" href="${URL}">`);
-    expect(html).toContain(`src="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).not.toContain(`src="https://www.eporner.com/embed/${ID}/"`);
+    expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
     expect(html).toContain('href="/category/mature/"');
     expect(html).not.toContain('href="/category/housewives/"'); // not a generated fallback hub
     expect(await read(dist, "sitemap.xml")).toContain(`<loc>${URL}</loc>`);

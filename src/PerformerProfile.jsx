@@ -353,7 +353,7 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
     <section className="profile-about" aria-labelledby="profile-about-title">
       <h2 id="profile-about-title">About this page</h2>
       <p>Listings are matched to {name} by the provider's own tags: a listing appears only when its performer list names {name} exactly, or its title does. That is stricter than a keyword search, which is why a page can be shorter than the search total.</p>
-      <p>Video playback uses the player this site already embeds for every listing. Pictures are the thumbnails and sampled frames the provider attaches to those listings; they are loaded from the publisher and are never copied, hosted or re-encoded here. If a picture or a credit is wrong, use the <a href="/report.html">report page</a>.</p>
+      <p>Watching a listing opens the original listing at the source; AfterDark does not embed or host the provider's player. Pictures are the thumbnails and sampled frames the provider attaches to those listings; they are loaded from the publisher and are never copied, hosted or re-encoded here. If a picture or a credit is wrong, use the <a href="/report.html">report page</a>.</p>
       <div className="profile-about-meta">
         <span><CalendarDays size={13}/> Counts come from the source index, refreshed on each visit.</span>
         <span><Heart size={13}/> Save any listing to keep it in this browser.</span>

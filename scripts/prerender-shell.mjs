@@ -364,7 +364,7 @@ async function writeBrowsePage(topics, populatedHubs = new Set(), sortResults = 
 <span class="eyebrow">Catalogue</span>
 <h1>Browse every listing</h1>
 <p class="sub">The homepage shows a handful of results. This view pulls the catalogue sixty listings at a time and keeps going, so you can move through it quickly instead of paging one screen at a time.</p>
-<p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the player, running time and related topics; the file itself stays with the original publisher.</p>
+<p class="sub">Search from the bar at the top, switch the sort order between newest, most popular, top rated and trending, or narrow by production. Each card opens a detail page here with the poster, running time, source link and related topics; the file itself stays with the original publisher.</p>
 <div class="notice">18+ adults only. Titles, thumbnails and counts are third-party metadata. <a href="/report.html">Report content</a> · <a href="/">Back to discover</a></div>
 <nav class="cat-index" aria-label="Explore AfterDark" style="display:flex;flex-wrap:wrap;gap:8px;margin:14px 0">
   <a href="/">Discover</a>
@@ -585,7 +585,7 @@ ${
     : `<p class="sub">No listing thumbnails were available for this performer when the page was built.</p>`
 }
 <h2 style="font-size:16px;margin:26px 0 4px">Videos</h2>
-<p class="sub">Every listing below opens on AfterDark, where it plays in this site's player rather than sending you away.</p>
+<p class="sub">Every listing below opens on AfterDark; watching opens the original listing at the source.</p>
 <div class="grid">${listings.map(profileListingCard).join("\n") || "<p class=\"sub\">No listings matched this performer at build time.</p>"}</div>
 ${
   topics.length

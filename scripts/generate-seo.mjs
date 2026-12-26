@@ -517,7 +517,6 @@ async function main() {
       thumbnailUrl: v.default_thumb?.src ? [v.default_thumb.src] : undefined,
       uploadDate,
       duration: v.length_sec ? isoDuration(v.length_sec) : undefined,
-      embedUrl: v.embed,
       url: canonical,
       ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
@@ -564,6 +563,17 @@ async function main() {
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
+    // No provider player is embedded on watch pages: show our own poster
+    // card that hands off to the original listing at the source.
+    const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
+    const poster = v.default_thumb?.src || "";
+    const posterMedia = poster
+      ? `<img src="${esc(poster)}" alt="" loading="lazy" decoding="async">`
+      : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
+    const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
+    const posterHtml = sourceUrl
+      ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
+      : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;
     const html = shell({
       title, description, canonical,
       image: v.default_thumb?.src,
@@ -571,7 +581,7 @@ async function main() {
       ogType: "video.other",
       body: `<main class="wrap">
 <p><a href="/">← Back to discover</a></p>
-${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${esc(v.title || "Video player")}" allow="autoplay; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" loading="eager"></iframe></div>` : ""}
+${posterHtml}
 <h1>${esc(v.title || "Untitled")}</h1>
 <div class="meta-row">
   <span>${compact(v.views)} views</span>
@@ -584,7 +594,7 @@ ${v.embed ? `<div class="player-frame"><iframe src="${esc(v.embed)}" title="${es
 <p class="sub">${esc(copy.guidance)}</p>
 <h2 style="margin:22px 0 8px;font-size:15px">Listing details</h2>
 <dl class="fact-list">${factsHtml}</dl>
-<div class="notice">18+ adults only. Title, thumbnail and player are supplied by a third-party provider through its public API. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
+<div class="notice">18+ adults only. Title, thumbnail and source link are supplied by a third-party provider through its public API; watching opens the original listing there. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Keywords</h2>
 <div class="kw">${kwLinks || "<span>No keywords recorded for this listing.</span>"}</div>
 <h2 style="margin:22px 0 8px;font-size:15px">Appears in</h2>
@@ -831,7 +841,7 @@ ${buildRelatedTopicsNav(col.slug)}
 
   const hubCopy = [
     "AfterDark groups the catalogue into topic hubs. A hub is a saved search: it collects the listings the data provider returns for that keyword, ordered by the provider's own popularity figures, and it is rebuilt on every deployment. Browse it like a shelf rather than a curated collection — the contents rotate as new listings appear upstream.",
-    "Pick a topic below to see its most-watched listings, or use the search box on the home page for anything that is not listed. Every listing opens a detail page here with the player, running time and related topics; the underlying file always stays with the original publisher.",
+    "Pick a topic below to see its most-watched listings, or use the search box on the home page for anything that is not listed. Every listing opens a detail page here with the poster, running time, source link and related topics; the underlying file always stays with the original publisher.",
     "These are keyword matches, not a verified category taxonomy: a listing can appear under several topics, and a topic can be thin on a given day. Pages exclude keywords that would suggest minors, and every listing must involve consenting adults. If something is mislabelled, use the report page.",
   ];
 

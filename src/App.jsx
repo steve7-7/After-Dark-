@@ -473,6 +473,10 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     topics: categories.map((c) => c.name),
   });
   const durationText = formatListingDuration(video);
+  // No provider player is embedded on AfterDark pages: the detail page shows
+  // our own poster card and hands off to the original listing at the source.
+  const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
+  const poster = video.default_thumb?.src || video.thumb || "";
   const knownTopicSlugs = new Set(
     [...snapshotCategories, ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
   );
@@ -489,7 +493,19 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
             ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
             : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
         })}</div>}
-        <div className="player-frame"><iframe src={video.embed} title={video.title} allow="autoplay; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin"/></div>
+        {sourceUrl ? (
+          <a className="watch-poster" href={sourceUrl} target="_blank" rel="noreferrer nofollow" aria-label={`Watch “${video.title}” at the source`}>
+            {poster ? <img src={poster} alt="" loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+            <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Watch at source</span><ExternalLink size={15}/></span>
+            {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
+          </a>
+        ) : (
+          <div className="watch-poster is-unavailable">
+            {poster ? <img src={poster} alt="" loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+            <span className="watch-poster-overlay"><span>Source link unavailable</span></span>
+            {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
+          </div>
+        )}
         <h1>{video.title}</h1>
         <div className="detail-actions"><span><Eye size={15}/> {compact(video.views)} views</span><span><Star size={15}/> {video.rate || "—"}</span><span><Clock3 size={15}/> {video.length_min || "—"}</span><button className={saved?"is-saved":""} onClick={()=>toggleSave(video)}><Heart size={15} fill={saved?"currentColor":"none"}/>{saved?"Saved":"Save listing"}</button></div>
         <section className="detail-panel"><h3>Listing information</h3>
@@ -498,7 +514,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
           {durationText && <p><Clock3 size={15}/> Duration: {durationText}</p>}
           {Number(video.views) > 0 && <p><Eye size={15}/> Views recorded: {Number(video.views).toLocaleString("en-US")}</p>}
           {video.rate && <p><Star size={15}/> Provider rating: {video.rate}</p>}
-          {video.url && <p><ExternalLink size={15}/> Source: <a href={video.url} target="_blank" rel="noreferrer nofollow">Open original listing</a></p>}
+          {sourceUrl && <p><ExternalLink size={15}/> Source: <a href={video.url} target="_blank" rel="noreferrer nofollow">Open original listing</a></p>}
           {video.quality && <p><Star size={15}/> Quality: {video.quality.hd ? "HD" : "Standard"}{video.quality.fps ? ` · ${video.quality.fps} FPS` : ""}</p>}
         </section>
         <section className="detail-panel"><h3>About this listing</h3><p>{copy.summary}</p><p>{copy.guidance}</p></section>
