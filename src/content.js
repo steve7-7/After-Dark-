@@ -2,6 +2,7 @@
 // build-time prerenderer (scripts/generate-seo.mjs). Keep this file plain
 // JavaScript with no JSX and no Vite-only imports so Node can import it too.
 import snapshot from "./snapshot.js";
+import { filterSafeTopics, isExcludedTopic } from "./moderation.js";
 
 export const SITE = {
   name: "AfterDark",
@@ -65,7 +66,7 @@ export const EDITORIAL = {
 
 // The live room API uses the same moderation floor without importing the
 // catalogue snapshot into its server function.
-export { isExcludedTopic, filterSafeTopics } from "./moderation.js";
+export { filterSafeTopics, isExcludedTopic };
 
 // Topic keywords used when the provider's category endpoint is unreachable,
 // and the floor for the /category/ index. These are search terms, not a claim
@@ -169,12 +170,20 @@ export function groupTopicsByLetter(topics = []) {
 // the live request fails, so the page never degrades into an empty grid.
 export const SNAPSHOT = snapshot;
 
+// Categories stored on snapshot listings (fetch-content keeps them beside
+// keywords so baked listings stay fully usable). Moderation is applied
+// here, at read time — the same single rule the live pages use.
+const storedCategories = (v) =>
+  filterSafeTopics(Array.isArray(v?.categories) ? v.categories : [])
+    .map((c) => ({ name: String(c.name), slug: String(c.slug) }));
+
 export const snapshotListings = (SNAPSHOT.listings || [])
   .filter((v) => v && typeof v.id === "string" && /^[A-Za-z0-9]{11}$/.test(v.id))
   .map((v) => ({
     id: v.id,
     title: v.title || "Untitled listing",
     keywords: v.keywords || "",
+    categories: storedCategories(v),
     added: v.added || "",
     length_min: v.length_min || "",
     length_sec: Number(v.length_sec) || 0,
@@ -213,6 +222,7 @@ function normaliseHomeListing(v) {
     id: v.id,
     title: v.title || "Untitled listing",
     keywords: v.keywords || "",
+    categories: storedCategories(v),
     added: v.added || "",
     length_min: v.length_min || "",
     length_sec: Number(v.length_sec) || 0,
@@ -278,6 +288,7 @@ export const snapshotProfiles = (SNAPSHOT.performerProfiles || [])
         id: v.id,
         title: v.title || "Untitled listing",
         keywords: v.keywords || "",
+        categories: storedCategories(v),
         views: Number(v.views) || 0,
         rate: v.rate || "",
         length_min: v.length_min || "",

@@ -8,7 +8,8 @@ import path from "node:path";
 import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
 import {
-  archiveSlug, fetchArchivePerformers, normalizeArchiveDirectory, normalizeArchiveProfile,
+  archiveSlug, fetchArchiveListings, fetchArchivePerformers, normalizeArchiveDirectory,
+  normalizeArchiveProfile, normalizeArchiveRow, snapshotCategoriesOf,
 } from "../scripts/fetch-content.mjs";
 
 const run = promisify(execFile);
@@ -49,6 +50,18 @@ beforeAll(async () => {
             categories: [{ name: "Mature", slug: "mature" }],
           }],
           topics: [{ name: "Mature", count: 1 }],
+        });
+      }
+      if (url.pathname === "/archive/index.json") {
+        return json({ months: { "2026-01": 2 } });
+      }
+      if (url.pathname === "/archive/month-listings/2026-01.json") {
+        return json({
+          version: 1, month: "2026-01",
+          listings: [
+            { seq: 1, id: "CCCCCCCCCCC", title: "Stored Older Clip", keywords: "mature, harbour", categories: [{ name: "Mature", slug: "mature" }], length_sec: 600, length_min: "10:00", views: 100, rate: "4.5", thumb: "https://img.example/c.jpg", url: "https://provider.example/c", embed: "https://provider.example/embed/c", added: "2026-01-03T10:00:00" },
+            { seq: 2, id: "DDDDDDDDDDD", title: "Stored Newer Clip", keywords: "mature, housewives", categories: [{ name: "Mature", slug: "mature" }, { name: "Housewives", slug: "housewives" }], length_sec: 700, length_min: "11:40", views: 200, rate: "4.6", thumb: "https://img.example/d.jpg", url: "https://provider.example/d", embed: "https://provider.example/embed/d", added: "2026-01-04T10:00:00" },
+          ],
         });
       }
       res.statusCode = 404;
@@ -138,8 +151,64 @@ describe("archive performers reader", () => {
     });
     expect(profile.listings).toHaveLength(1);
     expect(profile.listings[0].thumb).toBe("https://img.example/a.jpg");
-    expect(profile.listings[0].categories).toBeUndefined();
+    expect(profile.listings[0].categories).toEqual([{ name: "Mature", slug: "mature" }]);
     expect(normalizeArchiveProfile({ name: "Nobody", listings: [] })).toBeNull();
+  });
+
+  it("normalises snapshot categories (dedupe, slug derivation, junk tolerance)", () => {
+    expect(snapshotCategoriesOf([
+      { name: "Mature", slug: "mature" },
+      { name: "Mature", slug: "mature" },
+      "Big Tits",
+      { name: "" }, {}, null,
+    ])).toEqual([
+      { name: "Mature", slug: "mature" },
+      { name: "Big Tits", slug: "big-tits" },
+    ]);
+    expect(snapshotCategoriesOf(null)).toEqual([]);
+    expect(snapshotCategoriesOf(undefined)).toEqual([]);
+  });
+
+  it("normalises stored archive rows into snapshot listings with keywords + categories", () => {
+    expect(normalizeArchiveRow({
+      id: "AAAAAAAAAAA", title: "Kept", keywords: "mature, harbour",
+      categories: [{ name: "Mature", slug: "mature" }],
+      added: "2026-01-02 03:04:05", thumb: "https://img.example/a.jpg",
+    })).toMatchObject({
+      id: "AAAAAAAAAAA", keywords: "mature, harbour",
+      categories: [{ name: "Mature", slug: "mature" }],
+      added: "2026-01-02T03:04:05", thumb: "https://img.example/a.jpg",
+    });
+    expect(normalizeArchiveRow({ id: "short", title: "Dropped" })).toBeNull();
+    expect(normalizeArchiveRow({ id: "AAAAAAAAAAA" })).toBeNull();
+    expect(normalizeArchiveRow(null)).toBeNull();
+  });
+
+  it("reads newest stored listings across month files, deduped and capped", async () => {
+    const payloads = {
+      "http://fixture.test/archive/index.json": { months: { "2026-02": 1, "2026-01": 2 } },
+      "http://fixture.test/archive/month-listings/2026-01.json": { listings: [
+        { id: "AAAAAAAAAAA", title: "Older", added: "2026-01-02T03:04:05", keywords: "a", categories: [{ name: "Mature", slug: "mature" }], thumb: "https://img.example/a.jpg" },
+        { id: "BBBBBBBBBBB", title: "Newer", added: "2026-01-20T03:04:05", keywords: "b", categories: [], thumb: "" },
+      ] },
+      "http://fixture.test/archive/month-listings/2026-02.json": { listings: [
+        { id: "AAAAAAAAAAA", title: "Duplicate row", added: "2026-01-02T03:04:05" },
+        { id: "CCCCCCCCCCC", title: "Newest", added: "2026-02-01T03:04:05", keywords: "c", categories: [{ name: "Housewives", slug: "housewives" }] },
+      ] },
+    };
+    const fetchImpl = async (url) => (payloads[url]
+      ? { ok: true, json: async () => payloads[url] }
+      : { ok: false, json: async () => ({}) });
+    const listings = await fetchArchiveListings({ archiveBase: "http://fixture.test/archive", fetchImpl });
+    expect(listings.map((v) => v.id)).toEqual(["CCCCCCCCCCC", "BBBBBBBBBBB", "AAAAAAAAAAA"]);
+    expect(listings[2].categories).toEqual([{ name: "Mature", slug: "mature" }]);
+    expect(listings[2].keywords).toBe("a");
+    const capped = await fetchArchiveListings({ archiveBase: "http://fixture.test/archive", fetchImpl, limit: 2 });
+    expect(capped.map((v) => v.id)).toEqual(["CCCCCCCCCCC", "BBBBBBBBBBB"]);
+    await expect(fetchArchiveListings({
+      archiveBase: "http://fixture.test/archive",
+      fetchImpl: async () => { throw new Error("down"); },
+    })).resolves.toEqual([]);
   });
 
   it("returns null when the archive has no usable directory", async () => {
@@ -166,6 +235,29 @@ describe("snapshot build performers source", () => {
     expect(snapshot.performerProfiles[0].listings[0].thumb).toBe("https://img.example/a.jpg");
     // The live directory endpoint was not needed at all.
     expect(requests.some((r) => r.startsWith("/eporner/pornstars/"))).toBe(false);
+  });
+
+  it("seeds listings (keywords + categories) and topics from the stored archive when live answers nothing", async () => {
+    mode = "archive-up";
+    const out = await tempOut();
+    const { stdout } = await runSnapshot(out);
+    expect(stdout).toContain("listings from stored archive");
+    expect(stdout).toContain("topics derived from listing categories");
+
+    const snapshot = await readSnapshot(out);
+    expect(snapshot.listings.map((v) => v.id)).toEqual(["DDDDDDDDDDD", "CCCCCCCCCCC"]);
+    expect(snapshot.listings[0]).toMatchObject({
+      keywords: "mature, housewives",
+      categories: [{ name: "Mature", slug: "mature" }, { name: "Housewives", slug: "housewives" }],
+      thumb: "https://img.example/d.jpg",
+    });
+    expect(snapshot.listings[1].keywords).toBe("mature, harbour");
+    expect(snapshot.categories).toEqual([
+      { name: "Mature", slug: "mature", count: 0 },
+      { name: "Housewives", slug: "housewives", count: 0 },
+    ]);
+    // Archive profile listings keep categories too.
+    expect(snapshot.performerProfiles[0].listings[0].categories).toEqual([{ name: "Mature", slug: "mature" }]);
   });
 
   it("falls back to the live provider when the archive is unavailable", async () => {

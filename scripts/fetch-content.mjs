@@ -23,6 +23,9 @@ const API = (process.env.AFTERDARK_API || "https://www.eporner.com/api/v2").repl
 // archive's stored directory/profiles when the data branch has them,
 // falling back to the live provider fetches below when it does not (the
 // branch does not exist until the archive workflow first runs on main).
+// Listings follow the same rule: stored month-listings rows (keywords +
+// categories included) backfill the snapshot when the live search answers
+// nothing, so the pages keep working from stored data alone.
 const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
 const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL || `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
 
@@ -45,6 +48,28 @@ async function api(pathname, params = {}) {
 
 const norm = (v = "") => String(v).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+const slugifyLoose = (name = "") => String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/**
+ * Provider/archive categories -> snapshot {name, slug} pairs, deduped by
+ * slug. Stored alongside keywords on every snapshot listing so baked
+ * listings stay fully usable (topic chips, related links, hub matching)
+ * without a live fetch. Topic moderation itself happens at read time in
+ * src/content.js (filterSafeTopics) — the single rule the pages apply.
+ */
+export function snapshotCategoriesOf(rawCategories) {
+  const seen = new Set();
+  const out = [];
+  for (const c of Array.isArray(rawCategories) ? rawCategories : []) {
+    const name = String(typeof c === "string" ? c : c?.name || "").trim();
+    const slug = String((typeof c === "object" && c?.slug) || slugifyLoose(name)).trim().toLowerCase();
+    if (!name || !slug || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push({ name, slug });
+  }
+  return out;
+}
+
 const cleanListings = (payload) =>
   (payload?.videos || [])
     .filter((v) => v && /^[A-Za-z0-9]{11}$/.test(String(v.id || "")) && v.title)
@@ -55,6 +80,7 @@ const cleanListings = (payload) =>
       // date (VideoObject `uploadDate` on /watch pages — deliberately NOT
       // sitemap <lastmod>, which we omit; see scripts/lib/seo-policy.mjs).
       keywords: String(v.keywords || "").slice(0, 400),
+      categories: snapshotCategoriesOf(v.categories),
       added: String(v.added || "").slice(0, 19),
       length_min: v.length_min || "",
       length_sec: Number(v.length_sec) || 0,
@@ -162,6 +188,7 @@ async function fetchPerformerProfiles(performers) {
             id: v.id,
             title: String(v.title || "").slice(0, 160),
             keywords: String(v.keywords || "").slice(0, 400),
+            categories: snapshotCategoriesOf(v.categories),
             views: Number(v.views) || 0,
             rate: v.rate || "",
             length_min: v.length_min || "",
@@ -208,6 +235,7 @@ export function normalizeArchiveProfile(payload) {
       id: String(v.id),
       title: String(v.title).slice(0, 160),
       keywords: String(v.keywords || "").slice(0, 400),
+      categories: snapshotCategoriesOf(v.categories),
       views: Number(v.views) || 0,
       rate: String(v.rate || ""),
       length_min: String(v.length_min || ""),
@@ -266,6 +294,58 @@ export async function fetchArchivePerformers({ archiveBase = ARCHIVE_BASE, fetch
   }
 }
 
+/**
+ * One stored archive row -> snapshot listing shape (keywords + categories
+ * included), or null when the row cannot be keyed/titled.
+ */
+export function normalizeArchiveRow(row) {
+  const id = String(row?.id || "").trim();
+  if (!/^[A-Za-z0-9]{11}$/.test(id) || !row?.title) return null;
+  return {
+    id,
+    title: String(row.title).slice(0, 160),
+    keywords: String(row.keywords || "").slice(0, 400),
+    categories: snapshotCategoriesOf(row.categories),
+    added: String(row.added || "").replace(" ", "T").slice(0, 19),
+    length_min: row.length_min || "",
+    length_sec: Number(row.length_sec) || 0,
+    views: Number(row.views) || 0,
+    rate: row.rate || "",
+    thumb: row.thumb || row.default_thumb?.src || "",
+    url: row.url || "",
+    embed: row.embed || "",
+  };
+}
+
+/**
+ * Newest stored listings from the archive's month files, snapshot-shaped,
+ * or [] when the archive is unreadable. This is the listings source that
+ * remains available if the live snapshot fetch is ever removed: the same
+ * rows the sweeper stores, newest first, capped at the snapshot size.
+ * Month files are read in small concurrent chunks (raw GitHub, not the
+ * provider); an unreadable month or index simply yields fewer rows.
+ */
+export async function fetchArchiveListings({ archiveBase = ARCHIVE_BASE, fetchImpl = fetch, limit = MAX_LISTINGS } = {}) {
+  const index = await fetchJsonUrl(`${archiveBase}/index.json`, fetchImpl).catch(() => null);
+  const months = Object.keys(index?.months || {}).sort();
+  const byId = new Map();
+  for (let i = 0; i < months.length; i += 8) {
+    const chunk = months.slice(i, i + 8);
+    const payloads = await Promise.all(
+      chunk.map((m) => fetchJsonUrl(`${archiveBase}/month-listings/${m}.json`, fetchImpl).catch(() => null)),
+    );
+    for (const payload of payloads) {
+      for (const row of Array.isArray(payload?.listings) ? payload.listings : []) {
+        const video = normalizeArchiveRow(row);
+        if (video && !byId.has(video.id)) byId.set(video.id, video);
+      }
+    }
+  }
+  return [...byId.values()]
+    .sort((a, b) => String(b.added).localeCompare(String(a.added)))
+    .slice(0, Math.max(0, limit));
+}
+
 async function main() {
   let listings = [];
   let categories = [];
@@ -281,6 +361,17 @@ async function main() {
     console.log(`snapshot: ${listings.length} listings`);
   } catch (err) {
     console.warn(`snapshot: listings unavailable (${err.message}) — keeping committed fallback`);
+  }
+  if (!listings.length) {
+    try {
+      const archivedListings = await fetchArchiveListings();
+      if (archivedListings.length) {
+        listings = archivedListings;
+        console.log(`snapshot: ${listings.length} listings from stored archive (live unavailable)`);
+      }
+    } catch (err) {
+      console.warn(`snapshot: stored archive listings unavailable (${err.message})`);
+    }
   }
 
   try {
@@ -300,6 +391,24 @@ async function main() {
     console.log(`snapshot: ${categories.length} topics`);
   } catch (err) {
     console.warn(`snapshot: topic list unavailable (${err.message}) — using keyword hubs`);
+  }
+
+  if (!categories.length && listings.length) {
+    // Topics from the listings themselves: with categories stored on every
+    // snapshot listing, the topic list stays usable even when the
+    // categories endpoint answers nothing. Counts are catalogue totals
+    // only from the live endpoint, so derived entries carry 0 rather
+    // than a sample-size claim.
+    const derived = new Map();
+    for (const v of listings) {
+      for (const c of v.categories || []) {
+        if (!derived.has(c.slug)) derived.set(c.slug, { name: c.name, slug: c.slug, count: 0 });
+      }
+    }
+    if (derived.size) {
+      categories = [...derived.values()].slice(0, MAX_CATEGORIES);
+      console.log(`snapshot: ${categories.length} topics derived from listing categories`);
+    }
   }
 
   let performersFromArchive = false;

@@ -6,6 +6,16 @@ describe("build-time snapshot guards", () => {
     for (const v of snapshotListings) {
       expect(v.id).toMatch(/^[A-Za-z0-9]{11}$/);
       if (v.default_thumb) expect(typeof v.default_thumb.src).toBe("string");
+      // Categories ride along when the snapshot stored them (keywords +
+      // categories are both kept so baked listings stay fully usable).
+      if (v.categories !== undefined) {
+        expect(Array.isArray(v.categories)).toBe(true);
+        for (const c of v.categories) {
+          expect(typeof c.name).toBe("string");
+          expect(typeof c.slug).toBe("string");
+          expect(c.slug.length).toBeGreaterThan(0);
+        }
+      }
     }
   });
 
