@@ -75,7 +75,7 @@ describe("prerendered performer profile", () => {
   it("writes a real /performers/<slug>/ page with the videos, pictures and copy", async () => {
     await run("node", ["scripts/prerender-shell.mjs"], {
       cwd: ROOT,
-      env: { ...process.env, AFTERDARK_DIST: dist },
+      env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_ARCHIVE_LISTINGS: "0" },
     });
     const html = await readFile(path.join(dist, "performers", "ada-stone", "index.html"), "utf8");
 
@@ -115,12 +115,80 @@ describe("prerendered performer profile", () => {
     await writeFile(path.join(ROOT, "src", "snapshot.js"), fixture);
     await run("node", ["scripts/prerender-shell.mjs"], {
       cwd: ROOT,
-      env: { ...process.env, AFTERDARK_DIST: dist },
+      // Archive opt-out keeps this a snapshot-fallback test; the archive
+      // source path has its own test below.
+      env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_ARCHIVE_LISTINGS: "0" },
     });
     const home = await readFile(path.join(dist, "index.html"), "utf8");
     expect(home).toContain('alt="Ada Stone scene 1"');
     expect(home).toContain('alt="Ada Stone scene 2"');
     expect(home).not.toContain('alt=""');
+  });
+
+  it("builds the homepage and its JSON-LD from the stored archive with no snapshot", async () => {
+    const rows = Array.from({ length: 30 }, (_, i) => {
+      const n = i + 1;
+      return {
+        id: `arch${String(n).padStart(7, "0")}`,
+        title: `Archive Scene ${n}`,
+        keywords: "amateur archive",
+        categories: [{ name: "Amateur", slug: "amateur" }],
+        added: "2026-01-15 10:00:00",
+        length_min: "10:00", length_sec: 600,
+        views: 10000 - n * 10, rate: "4.5",
+        thumb: `https://cdn.example.com/archive/${n}.jpg`,
+        url: `https://provider.example/video-arch${String(n).padStart(7, "0")}`,
+        pornstars: [{ id: 7, name: "Ada Stone", url: "https://provider.example/pornstar/Ada-Stone/" }],
+      };
+    });
+    const server = createServer((req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url === "/index.json") {
+        res.end(JSON.stringify({ months: { "2026-01": { listings: rows.length } } }));
+        return;
+      }
+      if (req.url === "/month-listings/2026-01.json") {
+        res.end(JSON.stringify({ version: 1, month: "2026-01", listings: rows }));
+        return;
+      }
+      res.statusCode = 404; res.end("{}");
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = server.address().port;
+      // Empty snapshot: every homepage listing below can only have come
+      // from the stored archive fixture.
+      const fixture = [
+        "export const GENERATED_AT = \"2026-12-01T00:00:00.000Z\";",
+        `export default ${JSON.stringify({
+          generatedAt: "2026-12-01T00:00:00.000Z", listings: [], categories: [],
+          performers: [], performerProfiles: [],
+        })};`,
+        "",
+      ].join("\n");
+      await writeFile(path.join(ROOT, "src", "snapshot.js"), fixture);
+      await run("node", ["scripts/prerender-shell.mjs"], {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          AFTERDARK_DIST: dist,
+          AFTERDARK_ARCHIVE_LISTINGS: "1",
+          AFTERDARK_ARCHIVE_URL: `http://127.0.0.1:${port}`,
+        },
+      });
+      const home = await readFile(path.join(dist, "index.html"), "utf8");
+      // Visible grid + JSON-LD both list the top 24 by views across the
+      // whole stored archive (fixture), with performer-aware alt text.
+      expect(home).toContain('alt="Archive Scene 1 — featuring Ada Stone"');
+      expect(home).toContain('"@id":"https://afterdark.hyper.co.ke/#popular-listings"');
+      expect(home).toContain('"numberOfItems":24');
+      expect(home).toContain('"title":"Archive Scene 1"');
+      expect(home).toContain('href="/category/amateur/"');
+      expect(home).not.toContain("Archive Scene 25");
+      expect(home).not.toContain('alt=""');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it("writes pages and sitemap entries for stored archive profiles beyond the snapshot", async () => {

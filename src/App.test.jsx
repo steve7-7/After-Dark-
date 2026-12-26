@@ -674,7 +674,7 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
     script.id = "prerender-home-data";
     script.textContent = JSON.stringify({
       listings: [
-        { id: "bake0000001", title: "Baked Prerender Listing", views: 4200, length_min: "12:30", thumb: "https://cdn.example/baked.jpg" },
+        { id: "bake0000001", title: "Baked Prerender Listing", views: 4200, length_min: "12:30", thumb: "https://cdn.example/baked.jpg", pornstars: [{ name: "Ada Stone" }] },
       ],
       topics: [{ id: "amateur", name: "Amateur", slug: "amateur", count: 150 }],
     });
@@ -691,8 +691,9 @@ describe("homepage prerender hydration and unconfirmed discovery", () => {
     expect(screen.getByText("Baked Prerender Listing")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Baked Prerender Listing/ }).getAttribute("href")).toBe("/watch/baked-prerender-listing-bake0000001/");
     expect(container.querySelectorAll(".catalogue .video-grid article")).toHaveLength(1);
-    // Homepage card images carry descriptive alt text from the listing title.
-    expect(container.querySelector(".catalogue .video-card img")?.getAttribute("alt")).toBe("Baked Prerender Listing");
+    // Homepage card images carry descriptive alt text from markup that was
+    // prerendered from the stored archive — no snapshot involved.
+    expect(container.querySelector(".catalogue .video-card img")?.getAttribute("alt")).toBe("Baked Prerender Listing — featuring Ada Stone");
     expect(screen.queryByText("No listings found")).toBeNull();
   });
 

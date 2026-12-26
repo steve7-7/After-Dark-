@@ -218,7 +218,9 @@ describe("prerender homepage hydration data", () => {
   it("reads valid JSON from #prerender-home-data and ignores malformed payloads", () => {
     const payload = {
       listings: [
-        { id: "abcdefghijk", title: "Baked listing", views: 1200, thumb: "https://cdn.example/t.jpg" },
+        { id: "abcdefghijk", title: "Baked listing", views: 1200, thumb: "https://cdn.example/t.jpg",
+          pornstars: [{ id: 7, name: "Ada Stone" }], quality: { max: "1080p", available: ["1080p"], hd: true, fps: 60, vr: false },
+          categories: [{ name: "Amateur", slug: "amateur" }] },
         { id: "bad", title: "Invalid id must be dropped" },
       ],
       topics: [{ id: "amateur", name: "Amateur", slug: "amateur", count: 42 }],
@@ -233,6 +235,11 @@ describe("prerender homepage hydration data", () => {
     const listings = initialHomeListings(parsed);
     expect(listings).toHaveLength(1);
     expect(listings[0]).toMatchObject({ id: "abcdefghijk", title: "Baked listing", views: 1200, default_thumb: { src: "https://cdn.example/t.jpg" } });
+    // Performer tags and quality flags ride along so homepage cards keep
+    // their featured-performer alt text and HD badge without a snapshot.
+    expect(listings[0].pornstars).toEqual([{ id: 7, name: "Ada Stone" }]);
+    expect(listings[0].quality).toMatchObject({ hd: true, fps: 60 });
+    expect(listings[0].categories).toEqual([{ name: "Amateur", slug: "amateur" }]);
 
     const topics = initialHomeTopics(parsed);
     expect(topics).toHaveLength(1);

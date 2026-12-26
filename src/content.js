@@ -244,6 +244,8 @@ function normaliseHomeListing(v) {
     rate: v.rate || "",
     url: v.url || "",
     embed: v.embed || "",
+    pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
+    quality: v.quality && typeof v.quality === "object" ? v.quality : null,
     default_thumb: v.default_thumb?.src
       ? { src: v.default_thumb.src }
       : v.thumb
@@ -252,18 +254,23 @@ function normaliseHomeListing(v) {
   };
 }
 
+// The prerendered homepage data wins: it is what the served HTML already
+// shows (read from the stored archive at build time), so hydrating from it
+// keeps React and the static document identical — and keeps the homepage
+// working with no snapshot at all. The snapshot remains only as a fallback
+// for a build whose prerender baked nothing.
 export function initialHomeListings(prerenderData = readPrerenderHomeData()) {
-  if (snapshotListings.length > 0) return snapshotListings;
   const baked = Array.isArray(prerenderData?.listings) ? prerenderData.listings : [];
-  return baked.map(normaliseHomeListing).filter(Boolean);
+  const listings = baked.map(normaliseHomeListing).filter(Boolean);
+  return listings.length ? listings : snapshotListings;
 }
 
 export function initialHomeTopics(prerenderData = readPrerenderHomeData()) {
-  if (snapshotCategories.length > 0) return snapshotCategories;
   const baked = Array.isArray(prerenderData?.topics) ? prerenderData.topics : [];
-  return baked
+  const topics = baked
     .filter((t) => t && t.slug && t.name)
     .map((t) => ({ id: t.id || t.slug, name: t.name, slug: t.slug, count: Number(t.count) || 0 }));
+  return topics.length ? topics : snapshotCategories;
 }
 
 // The /pornstars/ endpoint returns id, name, url, gender, videos and photos —

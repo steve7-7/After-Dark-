@@ -257,7 +257,7 @@ describe("persistent watch URLs", () => {
     await writeFile(path.join(dist, "index.html"), index.replace("/src/main.jsx", "/assets/app.js"));
     await writeFile(path.join(dist, "sitemap.xml"), "<urlset></urlset>");
     await run(process.execPath, ["scripts/prerender-shell.mjs"], {
-      cwd: ROOT, env: { ...process.env, AFTERDARK_DIST: dist },
+      cwd: ROOT, env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_ARCHIVE_LISTINGS: "0" },
     });
     const home = await read(dist, "index.html");
     const fallback = await read(dist, "404.html");

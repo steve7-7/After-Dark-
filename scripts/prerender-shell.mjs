@@ -1,7 +1,9 @@
 // Build-time HTML prerenderer for the site shell and homepage.
 // Vite emits a bare <div id="root"></div> shell; this script replaces that body
 // with real markup — header, editorial copy, FAQ, topic links and a static
-// listing grid from src/snapshot.js — so the served HTML has content before any
+// listing grid read directly from the stored archive (videos-data branch;
+// the build-time snapshot in src/snapshot.js is only the fallback when the
+// archive is unreadable) — so the served HTML has content before any
 // JavaScript runs. React replaces it on mount (React 18 createRoot renders over
 // the same node), and the app reuses the identical markup as its fallback.
 //
@@ -13,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, snapshotProfiles,
-  FALLBACK_CATEGORIES, formatCount, listingImageAlt,
+  FALLBACK_CATEGORIES, formatCount, listingImageAlt, filterSafeTopics,
 } from "../src/content.js";
 import { COLLECTIONS } from "../src/collections.js";
 import { SORTS } from "../src/sorts.js";
@@ -71,14 +73,14 @@ export function listingGridMarkup(listings, { heading = "Popular listings", note
       <div class="section-heading"><div>
         <p class="eyebrow">STARTING POINTS</p>
         <h2>${esc(heading)}</h2>
-        <p class="subtle">${esc(note || "A snapshot of the catalogue written at build time. Use the search box above for live results.")}</p>
+        <p class="subtle">${esc(note || "Popular listings from the stored catalogue, rebuilt at build time. Use the search box above for live results.")}</p>
       </div></div>
       <div class="video-grid">${cards}</div>
     </section>`;
 }
 
-// When the snapshot is empty (provider unreachable at build time) the homepage
-// still needs a visual grid to browse from, not just a row of chips.
+// When no listings are available (archive and snapshot both empty) the
+// homepage still needs a visual grid to browse from, not just a row of chips.
 export function topicCardsMarkup(topics) {
   const cards = topics.slice(0, 24).map((t) => {
     const href = t.slug ? `/category/${esc(t.slug)}/` : `/?q=${encodeURIComponent(t.name)}`;
@@ -192,9 +194,9 @@ function editorialMarkup() {
     </section>`;
 }
 
-function shellBody(listings) {
+function shellBody(listings, topics) {
   // Keep slugs so every sidebar and chip link points at a real hub page.
-  const topics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  topics = topics?.length ? topics : (snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES);
   const collectionTopics = COLLECTIONS.map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: 0, isCollection: true }));
   const grid = listings.length
     ? listingGridMarkup(listings)
@@ -281,7 +283,7 @@ function homeJsonLd(listings) {
   if (listings.length) {
     graph.push({
       "@type": "ItemList",
-      "@id": `${BASE}/#snapshot`,
+      "@id": `${BASE}/#popular-listings`,
       name: "Popular listings at build time",
       numberOfItems: Math.min(listings.length, 24),
       itemListElement: [...listings].sort(byPopularity).slice(0, 24).map((v, i) => ({
@@ -518,6 +520,76 @@ async function writeSortPages() {
 const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
 const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL ?? `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
 const ARCHIVE_PROFILES_ENABLED = process.env.AFTERDARK_ARCHIVE_LISTINGS !== "0" && ARCHIVE_BASE !== "";
+const ARCHIVE_HOME_ENABLED = ARCHIVE_PROFILES_ENABLED;
+
+/* Homepage listings straight from the stored archive: every month file on
+ * the data branch, deduped, with topics counted from the rows' own stored
+ * categories. This is what lets the homepage (and its JSON-LD) work without
+ * the snapshot — the top 24 by views are picked across the whole stored
+ * catalogue instead of inside the snapshot's newest-36 slice. Throws only
+ * when the archive index itself cannot be read; a bad month just yields
+ * fewer rows, and the caller falls back to the snapshot. */
+const archiveRowToHomeListing = (row) => {
+  const id = String(row?.id || "").trim();
+  if (!/^[A-Za-z0-9]{11}$/.test(id) || !row?.title) return null;
+  return {
+    id,
+    title: String(row.title).slice(0, 160),
+    keywords: String(row.keywords || "").slice(0, 400),
+    categories: filterSafeTopics(Array.isArray(row.categories) ? row.categories : [])
+      .map((c) => ({ name: String(c.name), slug: String(c.slug) }))
+      .filter((c) => c.slug),
+    added: String(row.added || "").replace(" ", "T").slice(0, 19),
+    length_min: row.length_min || "",
+    length_sec: Number(row.length_sec) || 0,
+    views: Number(row.views) || 0,
+    rate: row.rate || "",
+    url: row.url || "",
+    embed: row.embed || "",
+    pornstars: Array.isArray(row.pornstars) ? row.pornstars : [],
+    quality: row.quality && typeof row.quality === "object" ? row.quality : null,
+    default_thumb: { src: row.thumb || row.default_thumb?.src || "" },
+  };
+};
+
+async function fetchArchiveHomeListings() {
+  const fetchArchiveFile = async (pathname) => {
+    const res = await fetch(`${ARCHIVE_BASE}/${pathname}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`archive ${pathname} -> HTTP ${res.status}`);
+    return res.json();
+  };
+  const index = await fetchArchiveFile("index.json");
+  const months = Object.keys(index?.months || {}).sort();
+  const byId = new Map();
+  for (let i = 0; i < months.length; i += 8) {
+    const payloads = await Promise.all(
+      months.slice(i, i + 8).map((m) => fetchArchiveFile(`month-listings/${m}.json`).catch(() => null)),
+    );
+    for (const payload of payloads) {
+      for (const row of Array.isArray(payload?.listings) ? payload.listings : []) {
+        const video = archiveRowToHomeListing(row);
+        if (video && !byId.has(video.id)) byId.set(video.id, video);
+      }
+    }
+  }
+  const listings = [...byId.values()];
+  const topicCounts = new Map();
+  for (const v of listings) {
+    for (const c of v.categories) {
+      const entry = topicCounts.get(c.slug) || { name: c.name, slug: c.slug, count: 0 };
+      entry.count += 1;
+      topicCounts.set(c.slug, entry);
+    }
+  }
+  const topics = [...topicCounts.values()]
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, 30)
+    .map((t) => ({ id: t.slug, name: t.name, slug: t.slug, count: t.count }));
+  return { listings, topics };
+}
 
 const performerSlugOf = (name = "") =>
   String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80).replace(/-+$/, "");
@@ -743,9 +815,23 @@ async function main() {
     console.warn('prerender: restored missing <meta name="rating" content="adult"> in dist/index.html');
   }
 
-  const listings = snapshotListings;
-  const homeTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
-  const body = shellBody(listings);
+  // Homepage first source is the stored archive itself; the snapshot is
+  // only the fallback when the archive is unreadable or has no rows yet.
+  let listings = snapshotListings;
+  let homeTopics = snapshotCategories.length ? snapshotCategories : FALLBACK_CATEGORIES;
+  if (ARCHIVE_HOME_ENABLED) {
+    try {
+      const archivedHome = await fetchArchiveHomeListings();
+      if (archivedHome.listings.length) {
+        listings = archivedHome.listings;
+        if (archivedHome.topics.length) homeTopics = archivedHome.topics;
+        console.log(`prerender: homepage listings from stored archive (${archivedHome.listings.length} stored listings; top 24 shown)`);
+      }
+    } catch (err) {
+      console.warn(`prerender: stored archive homepage listings unavailable (${err.message}); using snapshot fallback`);
+    }
+  }
+  const body = shellBody(listings, homeTopics);
 
   // Replace Vite's empty mount node with prerendered markup. React mounts over
   // this same node, and #prerender-home-data lets React preserve the baked
@@ -769,6 +855,9 @@ async function main() {
       rate: v.rate || "",
       url: v.url || "",
       embed: v.embed || "",
+      categories: Array.isArray(v.categories) ? v.categories : [],
+      pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
+      quality: v.quality && typeof v.quality === "object" ? v.quality : null,
       thumb: v.default_thumb?.src || "",
     })),
     topics: [

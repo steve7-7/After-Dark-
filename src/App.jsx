@@ -246,10 +246,10 @@ function Catalogue({ videos, savedIds, toggleSave, loading, error, retry, page, 
         <label className="sort-control">Production <select value={production} onChange={e => setProduction(e.target.value)} title="Classified from the provider's category tags">{PRODUCTION_OPTIONS.map(o=><option value={o.value} key={o.value}>{o.label}</option>)}</select></label>
         {duration!=="all"&&<button className="clear-filter" onClick={clearDuration}>Clear duration</button>}</div>
     </div>
-    {showingBakedListings && <p className="subtle fallback-note">A snapshot of the catalogue written at build time. Confirm you are 18+ to load live results.</p>}
+    {showingBakedListings && <p className="subtle fallback-note">Popular listings from the stored catalogue, rebuilt when this site was last built. Confirm you are 18+ to load live results.</p>}
     {error && <div className="error-panel"><p>{error}</p><button onClick={retry}>Try again</button></div>}
     {!loading && error && fallback.length > 0 && <>
-      <p className="subtle fallback-note">Live results are unavailable, so the listings below are a snapshot of the catalogue saved when this site was last built. They still open in full.</p>
+      <p className="subtle fallback-note">Live results are unavailable, so the listings below are from the stored catalogue saved when this site was last built. They still open in full.</p>
       <div className="video-grid">{fallback.map(v=><VideoCard key={v.id} video={v} saved={savedIds.includes(v.id)} onToggleSave={toggleSave}/>)}</div>
     </>}
     {loading && <div className="loading-grid">{Array.from({length:24}).map((_,i)=><div className="skeleton" key={i}><div/><span/><span/></div>)}</div>}
@@ -1024,7 +1024,7 @@ export default function App() {
       setVideos(uniqueVideos);setTotalPages(d.total_pages||1);setTotalCount(d.total_count||0);setActiveQuery(q);setPage(p);setSort(s);setDuration(durationValue);setProduction(productionValue);setCatalogueFallback([]);
     } catch(e) {
       if(id!==requestId.current)return;
-      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(snapshotListings.length?snapshotListings:bakedHome.listings);
+      setError(e.message||"Could not load listings.");setVideos([]);setCatalogueFallback(bakedHome.listings.length?bakedHome.listings:snapshotListings);
     } finally { if(id===requestId.current)setLoading(false); }
   }
   async function loadCategories(){setCategoriesError("");try{const data=await getCategories();setCategories(data.categories||[]);if(!data.categories?.length)setCategoriesError("No categories were returned by the catalogue.");}catch(error){setCategoriesError(error.message||"Categories could not be loaded.");}}
@@ -1055,15 +1055,16 @@ export default function App() {
   function toggleSave(video){setSaved(current=>current.some(v=>v.id===video.id)?current.filter(v=>v.id!==video.id):[video,...current]);}
   const heading=useMemo(()=>activeQuery==="all"?"Explore listings":`Results for “${activeQuery}”`,[activeQuery]);
   // One moderation rule for the generated pages, the sitemap and these chips.
-  const topicSource=filterSafeTopics(categories.length?categories:(snapshotCategories.length?snapshotCategories:(bakedHome.topics.length?bakedHome.topics:FALLBACK_CATEGORIES)));
+  const topicSource=filterSafeTopics(categories.length?categories:(bakedHome.topics.length?bakedHome.topics:(snapshotCategories.length?snapshotCategories:FALLBACK_CATEGORIES)));
   const suggestedCategories=topicSource.filter(cat=>cat.name.toLowerCase().includes(categoryTerm.trim().toLowerCase()));
   const visibleCategories=showAllCategories||categoryTerm.trim()?suggestedCategories:suggestedCategories.slice(0,14);
   const matchingCollections=COLLECTIONS.filter(c=>!categoryTerm.trim()||c.name.toLowerCase().includes(categoryTerm.trim().toLowerCase())||c.keywords.some(k=>k.includes(categoryTerm.trim().toLowerCase())));
-  // Counts come from the build-time snapshot or prerendered home data: the live
-  // category endpoint does not publish per-topic totals.
+  // Counts come from the prerendered home data (stored archive) or, failing
+  // that, the build-time snapshot: the live category endpoint does not
+  // publish per-topic totals.
   const topicCounts=useMemo(()=>{
     const counts={};
-    const source=snapshotCategories.length?snapshotCategories:bakedHome.topics;
+    const source=bakedHome.topics.length?bakedHome.topics:snapshotCategories;
     for(const c of source){
       const key=String(c.name||"").toLowerCase();
       if(!key||!c.count)continue;

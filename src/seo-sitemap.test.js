@@ -420,7 +420,7 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     );
     await run(process.execPath, ["scripts/prerender-shell.mjs"], {
       cwd: ROOT,
-      env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_API: "data:text/plain,offline" },
+      env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_API: "data:text/plain,offline", AFTERDARK_ARCHIVE_LISTINGS: "0" },
     });
     const contactHtml = await read(dist, "contact.html");
     expect(hasAdultRating(contactHtml)).toBe(true);

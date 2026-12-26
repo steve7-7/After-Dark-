@@ -71,6 +71,7 @@ it.each([
     await run(process.execPath, ["scripts/prerender-shell.mjs"], {
       cwd: root,
       env: { ...process.env, AFTERDARK_DIST: dist, AFTERDARK_API: "data:text/plain,offline",
+        AFTERDARK_ARCHIVE_LISTINGS: "0",
         CHATURBATE_WM: wm, CHATURBATE_PROGRAM: "revshare", CHATURBATE_MODE: mode },
     });
     for (const page of [LIVE_DIRECTORY, LIVE_ROOM]) {
