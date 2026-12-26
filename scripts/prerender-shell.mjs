@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, snapshotProfiles,
-  FALLBACK_CATEGORIES, formatCount,
+  FALLBACK_CATEGORIES, formatCount, listingImageAlt,
 } from "../src/content.js";
 import { COLLECTIONS } from "../src/collections.js";
 import { SORTS } from "../src/sorts.js";
@@ -57,7 +57,7 @@ export function listingGridMarkup(listings, { heading = "Popular listings", note
   const cards = [...listings].sort(byPopularity).slice(0, 24).map((v) => `<article class="video-card">
         <a class="video-open" href="${esc(watchPath(v.id, v.title))}">
           <div class="thumb-wrap">${v.default_thumb?.src
-            ? `<img src="${esc(v.default_thumb.src)}" alt="" loading="lazy" decoding="async"/>`
+            ? `<img src="${esc(v.default_thumb.src)}" alt="${esc(listingImageAlt(v))}" loading="lazy" decoding="async"/>`
             : `<div class="thumb-placeholder"></div>`}
             ${v.length_min ? `<span class="duration">${esc(v.length_min)}</span>` : ""}
           </div>
@@ -307,7 +307,7 @@ const hueOf = (name = "") => {
 export function performerGridMarkup(performers) {
   return performers.map((p) => `<li class="perf-card">
       ${p.thumb
-        ? `<img class="perf-img" src="${esc(p.thumb)}" alt="" loading="lazy" decoding="async">`
+        ? `<img class="perf-img" src="${esc(p.thumb)}" alt="${esc(p.name)} — performer thumbnail from a listing" loading="lazy" decoding="async">`
         : `<span class="perf-img perf-initials" style="background:linear-gradient(135deg,hsl(${hueOf(p.name)} 45% 32%),hsl(${(hueOf(p.name) + 40) % 360} 40% 20%))">${esc(initialsOf(p.name))}</span>`}
       <a href="/performers/${esc(String(p.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""))}/">${esc(p.name)}</a>
       ${p.videos ? `<small>${compact(p.videos)} listings · videos and photos</small>` : `<small>videos and photos</small>`}
@@ -469,7 +469,7 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", canonical]])}
 // URLs, the same explanation of what the pictures are.
 function profileListingCard(v) {
   return `<a class="card" href="${esc(watchPath(v.id, v.title))}">
-  ${v.default_thumb?.src ? `<img src="${esc(v.default_thumb.src)}" alt="" loading="lazy">` : ""}
+  ${v.default_thumb?.src ? `<img src="${esc(v.default_thumb.src)}" alt="${esc(listingImageAlt(v))}" loading="lazy">` : ""}
   <div class="body"><h2>${esc(v.title)}</h2>
   <small>${compact(v.views)} views${v.length_min ? ` · <span class="pill">${esc(v.length_min)}</span>` : ""}</small></div>
 </a>`;
@@ -581,7 +581,7 @@ ${
   photos.length
     ? `<h2 style="font-size:16px;margin:22px 0 4px">Photos</h2>
 <p class="sub">${photos.length} picture${photos.length === 1 ? "" : "s"} from ${p.name}'s listings. The live page opens them in a full-screen gallery; this static page shows the same thumbnails.</p>
-<ul class="perf-grid">${photos.slice(0, 12).map((src) => `<li class="perf-card"><img class="perf-img" src="${esc(src)}" alt="" loading="lazy" decoding="async"></li>`).join("\n")}</ul>`
+<ul class="perf-grid">${photos.slice(0, 12).map((src, i) => `<li class="perf-card"><img class="perf-img" src="${esc(src)}" alt="${esc(p.name)} — listing photo ${i + 1}" loading="lazy" decoding="async"></li>`).join("\n")}</ul>`
     : `<p class="sub">No listing thumbnails were available for this performer when the page was built.</p>`
 }
 <h2 style="font-size:16px;margin:26px 0 4px">Videos</h2>

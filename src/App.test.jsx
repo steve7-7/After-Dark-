@@ -87,6 +87,7 @@ describe("core discovery flows", () => {
     const poster = container.querySelector(".watch-poster");
     expect(poster?.getAttribute("href")).toBe("https://www.eporner.com/video-x5qpFrPD4CZ/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-mihama/");
     expect(poster.textContent).toContain("Watch at source");
+    expect(poster.querySelector("img")?.getAttribute("alt")).toContain("ADN-639");
     expect(container.querySelector(".watch-poster iframe")).toBeNull();
     expect(container.querySelector('iframe[src*="/embed/x5qpFrPD4CZ"]')).toBeNull();
     expect(document.head.querySelector('link[rel="canonical"]').getAttribute('href')).toBe('https://afterdark.hyper.co.ke/watch/adn-639-english-subtitle-ever-since-i-embraced-my-mother-in-law-that-day-miki-x5qpFrPD4CZ/');

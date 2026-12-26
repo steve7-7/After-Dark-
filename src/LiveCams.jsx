@@ -38,7 +38,7 @@ export function LiveEntry({ via }) {
 function Cover({ room }) {
   const [failed, setFailed] = useState(false);
   if (!room.image || failed) return <span className="live-fallback"><Radio size={36}/></span>;
-  return <img src={room.image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)}/>;
+  return <img src={room.image} alt={`${room.username || "Live room"} live cam preview`} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)}/>;
 }
 
 function RoomGrid({ rooms, preview, via }) {

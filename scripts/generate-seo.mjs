@@ -16,6 +16,7 @@ import {
   FALLBACK_CATEGORIES as CONTENT_FALLBACK_CATEGORIES, SITE, groupTopicsByLetter, snapshotListings,
   isExcludedTopic, filterSafeTopics, topicCopy, formatCount, snapshotPerformers, snapshotProfiles,
   rankTopicsForDepth, hubDepthTier, relatedTopicsFor, listingCopy, formatListingDuration, formatListingDate,
+  listingImageAlt,
 } from "../src/content.js";
 import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
@@ -189,7 +190,7 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
 const videoCard = (v) => {
   const thumb = v.default_thumb?.src || "";
   return `<a class="card" href="${esc(watchPath(v.id, v.title))}">
-  ${thumb ? `<img src="${esc(thumb)}" alt="${esc(v.title || "")}" loading="lazy">` : `<div class="body">No thumbnail</div>`}
+  ${thumb ? `<img src="${esc(thumb)}" alt="${esc(listingImageAlt(v, "Listing thumbnail"))}" loading="lazy">` : `<div class="body">No thumbnail</div>`}
   <div class="body"><h2>${esc(v.title || "Untitled")}</h2><small>${compact(v.views)} views · <span class="pill">${esc(v.length_min || "—")}</span></small></div>
 </a>`;
 };
@@ -568,7 +569,7 @@ async function main() {
     const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
     const poster = v.default_thumb?.src || "";
     const posterMedia = poster
-      ? `<img src="${esc(poster)}" alt="" loading="lazy" decoding="async">`
+      ? `<img src="${esc(poster)}" alt="${esc(listingImageAlt(v))}" loading="lazy" decoding="async">`
       : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
     const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
     const posterHtml = sourceUrl

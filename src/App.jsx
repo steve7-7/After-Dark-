@@ -10,7 +10,7 @@ import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown 
 import {
   SITE, EDITORIAL, snapshotListings, snapshotCategories, snapshotPerformers, FALLBACK_CATEGORIES,
   filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics,
-  listingCopy, formatListingDuration, formatListingDate
+  listingCopy, formatListingDuration, formatListingDate, listingImageAlt
 } from "./content";
 import { COLLECTIONS } from "./collections";
 import { resolvePerformerImage, resolvePerformerImages, primeFromSnapshot, thumbOf, initialsOf, hueOf, performerPath, rememberPerformerRecord } from "./performers";
@@ -477,6 +477,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   // our own poster card and hands off to the original listing at the source.
   const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
   const poster = video.default_thumb?.src || video.thumb || "";
+  const posterAlt = listingImageAlt(video);
   const knownTopicSlugs = new Set(
     [...snapshotCategories, ...FALLBACK_CATEGORIES].map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
   );
@@ -495,13 +496,13 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
         })}</div>}
         {sourceUrl ? (
           <a className="watch-poster" href={sourceUrl} target="_blank" rel="noreferrer nofollow" aria-label={`Watch “${video.title}” at the source`}>
-            {poster ? <img src={poster} alt="" loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+            {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
             <span className="watch-poster-overlay"><Play size={22} fill="currentColor"/><span>Watch at source</span><ExternalLink size={15}/></span>
             {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
           </a>
         ) : (
           <div className="watch-poster is-unavailable">
-            {poster ? <img src={poster} alt="" loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
+            {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
             <span className="watch-poster-overlay"><span>Source link unavailable</span></span>
             {video.length_min && <span className="watch-poster-duration">{video.length_min}</span>}
           </div>

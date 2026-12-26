@@ -53,10 +53,11 @@ export function framesOf(video) {
  * @param {object} [options]
  * @param {Array} [options.frames]   extra frames: `[{ src, videoId }]`
  * @param {string} [options.fallback] cover image (the performer's card thumbnail)
+ * @param {string} [options.subject] performer name, used in the cover label/alt
  * @param {number} [options.limit]
  * @returns {Array<{src:string,kind:"cover"|"thumbnail"|"frame",videoId:string,title:string,label:string}>}
  */
-export function galleryFromVideos(videos = [], { frames = [], fallback = "", limit = 30 } = {}) {
+export function galleryFromVideos(videos = [], { frames = [], fallback = "", limit = 30, subject = "" } = {}) {
   const out = [];
   const seen = new Set();
   const push = (entry) => {
@@ -67,7 +68,11 @@ export function galleryFromVideos(videos = [], { frames = [], fallback = "", lim
   };
 
   // 1) The performer's cover first, so the gallery never opens on a blank tile.
-  push({ kind: "cover", src: fallback, videoId: "", title: "", label: "Cover" });
+  const subjectName = String(subject || "").trim();
+  push({
+    kind: "cover", src: fallback, videoId: "", title: "",
+    label: subjectName ? `${subjectName} — performer cover from a listing` : "Performer cover from a listing",
+  });
 
   // 2) Frames sampled from the lead listings — the interesting images.
   for (const f of frames) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { snapshotListings, snapshotPerformers } from "./content.js";
+import { listingImageAlt, snapshotListings, snapshotPerformers } from "./content.js";
 
 describe("build-time snapshot guards", () => {
   it("exposes listings with a normalised thumbnail shape", () => {
@@ -26,6 +26,14 @@ describe("build-time snapshot guards", () => {
       // thumb may be empty (a recorded miss), but then `miss` must say so.
       if (!p.thumb) expect(p.miss).toBe(true);
     }
+  });
+
+  it("builds descriptive image alt text from listing metadata only", () => {
+    expect(listingImageAlt({ title: "Harbour Lights", pornstars: [{ name: "Ada Stone" }, "Bea Ruiz"] }))
+      .toBe("Harbour Lights — featuring Ada Stone, Bea Ruiz");
+    expect(listingImageAlt({ title: "Harbour Lights" })).toBe("Harbour Lights");
+    expect(listingImageAlt({})).toBe("Listing thumbnail");
+    expect(listingImageAlt(null, "Video thumbnail")).toBe("Video thumbnail");
   });
 
   it("does not invent performers when the snapshot is empty", () => {

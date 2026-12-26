@@ -198,7 +198,7 @@ export default function PerformerProfile({ slug, savedIds = [], toggleSave = () 
   }
 
   const cover = useMemo(() => videos[0]?.default_thumb?.src || "", [videos]);
-  const gallery = useMemo(() => galleryFromVideos(videos, { frames, fallback: cover }), [videos, frames, cover]);
+  const gallery = useMemo(() => galleryFromVideos(videos, { frames, fallback: cover, subject: name }), [videos, frames, cover, name]);
   const topics = useMemo(() => topicsFor(videos), [videos]);
   const copy = useMemo(() => performerCopy({
     name, gender: record?.gender, videos: record?.videos, photos: record?.photos,

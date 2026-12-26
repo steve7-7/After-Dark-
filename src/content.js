@@ -177,6 +177,20 @@ const storedCategories = (v) =>
   filterSafeTopics(Array.isArray(v?.categories) ? v.categories : [])
     .map((c) => ({ name: String(c.name), slug: String(c.slug) }));
 
+/**
+ * Descriptive alt text for a listing thumbnail/poster: the listing title,
+ * with credited performers appended when the row carries them. Built only
+ * from supplied metadata — never invented scene description.
+ */
+export function listingImageAlt(video, fallback = "Listing thumbnail") {
+  const title = String(video?.title || "").trim();
+  const performers = (Array.isArray(video?.pornstars) ? video.pornstars : [])
+    .map((p) => String(typeof p === "string" ? p : p?.name || "").trim())
+    .filter(Boolean);
+  const base = title || fallback;
+  return performers.length ? `${base} — featuring ${performers.join(", ")}` : base;
+}
+
 export const snapshotListings = (SNAPSHOT.listings || [])
   .filter((v) => v && typeof v.id === "string" && /^[A-Za-z0-9]{11}$/.test(v.id))
   .map((v) => ({

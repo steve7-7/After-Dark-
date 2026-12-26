@@ -155,6 +155,8 @@ describe("persistent watch URLs", () => {
     expect(html).toContain('class="watch-poster"');
     expect(html).toContain(`href="${pinnedWatchListing(ID).url}"`);
     expect(html).toContain("Watch at source");
+    expect(html).toContain('alt="ADN-639');
+    expect(html).not.toContain('alt=""');
     expect(html).not.toContain(`src="https://www.eporner.com/embed/${ID}/"`);
     expect(html).toContain('loading="lazy"');
     expect(html).toContain('href="/category/mature/"');
