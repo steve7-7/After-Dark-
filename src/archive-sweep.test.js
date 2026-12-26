@@ -320,6 +320,16 @@ describe("archive sweep against a fixture provider", () => {
     expect(directory.performers[48].checkedAt).toBe(0);
   });
 
+  it("backfills a missing month-listings file on the next flush", async () => {
+    mode = "first";
+    const dir = await tempDir();
+    await sweep(dir);
+    await rm(path.join(dir, "month-listings/2026-01.json"));
+    await sweep(dir, { force: true });
+    const restored = await readJson(dir, "month-listings/2026-01.json");
+    expect(restored.listings.map((r) => r.id)).toEqual([A, B, D]);
+  });
+
   it("re-seeing a listing refreshes it without duplicating or blanking media", async () => {
     mode = "first";
     const dir = await tempDir();

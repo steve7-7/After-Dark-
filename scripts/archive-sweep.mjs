@@ -636,6 +636,19 @@ export function createFolderStore(dir, now = () => Date.now()) {
       await writeAtomic(file, pretty({ version: 1, month, listings }));
       written.push(file);
     }
+    // Backfill any recorded month whose derived file is missing (months
+    // stored before month-listings existed): the first flush after the
+    // reader shipped regenerates the full set, then this existence
+    // check is the only cost on later sweeps.
+    const idxForMonths = await index();
+    for (const month of Object.keys(idxForMonths.months || {})) {
+      if (touchedMonths.has(month)) continue;
+      const file = monthListingsPath(month);
+      if (await json(file)) continue;
+      const listings = await readMonthRows(month);
+      await writeAtomic(file, pretty({ version: 1, month, listings }));
+      written.push(file);
+    }
     const idx = await index();
     idx.updatedAt = new Date(atMs).toISOString();
     idx.lastSweepAt = idx.updatedAt;
