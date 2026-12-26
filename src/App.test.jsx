@@ -304,6 +304,46 @@ describe("core discovery flows", () => {
     expect(container.querySelector(".performer-photo img")).toBeNull();
   });
 
+  it("opens the directory at a ?page= deep link and syncs pagination to the URL", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers?page=2");
+    getPerformers.mockResolvedValue({
+      pornstars: [{ id: 3, name: "Cee Dee", url: "https://example.test/cee", gender: "female", videos: 9, photos: 1 }],
+      total_pages: 5,
+      total_count: 300,
+    });
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await screen.findByText("Cee Dee");
+    expect(getPerformers).toHaveBeenCalledWith(expect.objectContaining({ page: 2, perPage: 60 }));
+    expect(container.querySelector(".pagination span")?.textContent).toContain("Page 2 of 5");
+
+    // Next pages through the live endpoint and writes ?page= to the URL.
+    await userEvent.click(screen.getByRole("button", { name: /Next/ }));
+    await waitFor(() => expect(window.location.search).toBe("?page=3"));
+    await waitFor(() => expect(getPerformers).toHaveBeenLastCalledWith(expect.objectContaining({ page: 3 })));
+
+    // Back/forward to an earlier ?page= URL re-pages the directory.
+    window.history.replaceState({}, "", "/performers?page=2");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(getPerformers).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
+  });
+
+  it("clamps a performers deep link beyond the last page", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/performers?page=99");
+    getPerformers.mockResolvedValue({
+      pornstars: [{ id: 3, name: "Cee Dee", url: "https://example.test/cee", gender: "female", videos: 9, photos: 1 }],
+      total_pages: 5,
+      total_count: 300,
+    });
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    render(<App />);
+    await screen.findByText("Cee Dee");
+    await waitFor(() => expect(window.location.search).toBe("?page=5"));
+    expect(getPerformers).toHaveBeenCalledWith(expect.objectContaining({ page: 5 }));
+  });
+
   it("opens a performer profile with videos and photos, without leaving the site", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/performers/ada-stone/");

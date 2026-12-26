@@ -914,11 +914,61 @@ ${feedItems.map((v) => {
 `;
   await writeFile(path.join(DIST, "feed.xml"), feedXml);
 
-  // 7) robots.txt — all crawlers may access every path, including query URLs.
-  //    The wildcard covers search engines and AI crawlers alike; no crawler or
-  //    page is excluded here. The sitemap remains a discovery hint.
+  // 7) robots.txt — this generator owns the file (see prerender-shell.mjs):
+  //    this is a Vite build, not Next.js, so a robots.tsx would be inert, and
+  //    a public/robots.txt would be overwritten here on every build. Rules
+  //    are verbatim from the supplied robots.txt; the sitemap line uses BASE
+  //    (SITE.baseUrl) so it cannot drift from the canonical domain.
   await writeFile(path.join(DIST, "robots.txt"),
     `User-agent: *
+Allow: /
+
+# Search, sort and filter URLs are duplicates of the catalogue front page.
+Allow: /?q=
+Allow: /?sort=
+Allow: /?page=
+Allow: /performers?page=
+Allow: /*?q=
+Allow: /*&sort=
+Allow: /*&duration=
+Allow: /*?production=
+Allow: /*&production=
+
+# AI answer-engine crawlers: explicitly allowed so they can cite these pages.
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-User
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Perplexity-User
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+# Bulk open-dataset scraper: turned away. Citation runs through retrieval,
+# which the blocks above do not affect.
+User-agent: CCBot
 Allow: /
 
 Sitemap: ${BASE}/sitemap.xml

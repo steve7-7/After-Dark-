@@ -10,11 +10,21 @@
 
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TARGET = path.join(ROOT, "src", "snapshot.js");
-const API = "https://www.eporner.com/api/v2";
+// AFTERDARK_SNAPSHOT_OUT lets tests exercise the snapshotter against a
+// fixture without touching the committed snapshot (mirrors AFTERDARK_DIST
+// in generate-seo.mjs).
+const TARGET = process.env.AFTERDARK_SNAPSHOT_OUT || path.join(ROOT, "src", "snapshot.js");
+const API = (process.env.AFTERDARK_API || "https://www.eporner.com/api/v2").replace(/\/+$/, "");
+// The stored-videos archive (see scripts/archive-sweep.mjs). The performers
+// page is built from this snapshot, so at build time it is seeded from the
+// archive's stored directory/profiles when the data branch has them,
+// falling back to the live provider fetches below when it does not (the
+// branch does not exist until the archive workflow first runs on main).
+const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
+const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL || `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
 
 const MAX_LISTINGS = 36;
 const MAX_CATEGORIES = 30;
@@ -172,6 +182,90 @@ async function fetchPerformerProfiles(performers) {
   return out;
 }
 
+export const archiveSlug = (name = "") =>
+  String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80).replace(/-+$/, "");
+
+/** Stored directory entries -> snapshot performers shape (extra fields dropped). */
+export function normalizeArchiveDirectory(payload) {
+  const rows = Array.isArray(payload?.performers) ? payload.performers : [];
+  return rows
+    .filter((p) => p && p.name)
+    .map((p) => ({
+      id: p.id ?? null,
+      name: String(p.name),
+      thumb: String(p.thumb || ""),
+      miss: !p.thumb,
+      checkedAt: Number(p.checkedAt) || 0,
+    }));
+}
+
+/** One stored profile -> snapshot performerProfiles shape, or null. */
+export function normalizeArchiveProfile(payload) {
+  if (!payload || !payload.name || !Array.isArray(payload.listings)) return null;
+  const listings = payload.listings
+    .filter((v) => v && /^[A-Za-z0-9]{11}$/.test(String(v.id || "")) && v.title)
+    .map((v) => ({
+      id: String(v.id),
+      title: String(v.title).slice(0, 160),
+      keywords: String(v.keywords || "").slice(0, 400),
+      views: Number(v.views) || 0,
+      rate: String(v.rate || ""),
+      length_min: String(v.length_min || ""),
+      length_sec: Number(v.length_sec) || 0,
+      added: String(v.added || "").slice(0, 19),
+      thumb: String(v.thumb || v.default_thumb?.src || ""),
+      url: String(v.url || ""),
+      embed: String(v.embed || ""),
+    }));
+  if (!listings.length) return null;
+  return {
+    id: payload.id ?? null,
+    name: String(payload.name),
+    slug: String(payload.slug || archiveSlug(payload.name)),
+    gender: payload.gender || "",
+    videos: Number(payload.videos) || 0,
+    photos: Number(payload.photos) || 0,
+    url: String(payload.url || `https://www.eporner.com/pornstar/${encodeURIComponent(payload.name)}/`),
+    topics: (Array.isArray(payload.topics) ? payload.topics : [])
+      .filter((t) => t && t.name)
+      .map((t) => ({ name: String(t.name), count: Number(t.count) || 0 })),
+    listings,
+    generatedAt: Number(payload.generatedAt) || Date.now(),
+  };
+}
+
+async function fetchJsonUrl(url, fetchImpl) {
+  const res = await fetchImpl(url, {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+}
+
+/**
+ * Performers + profiles from the stored-videos archive, or null when the
+ * archive has no usable directory (branch not created yet, provider-shaped
+ * junk, network down) — the caller then falls back to the live fetches.
+ */
+export async function fetchArchivePerformers({ archiveBase = ARCHIVE_BASE, fetchImpl = fetch, profileLimit = MAX_PROFILES } = {}) {
+  try {
+    const directory = normalizeArchiveDirectory(
+      await fetchJsonUrl(`${archiveBase}/performers/directory.json`, fetchImpl),
+    );
+    if (!directory.length) return null;
+    const profiles = [];
+    for (const performer of directory.slice(0, Math.max(0, profileLimit))) {
+      const payload = await fetchJsonUrl(`${archiveBase}/performers/profiles/${archiveSlug(performer.name)}.json`, fetchImpl);
+      const profile = normalizeArchiveProfile(payload);
+      if (profile) profiles.push(profile);
+    }
+    return { performers: directory, profiles };
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   let listings = [];
   let categories = [];
@@ -208,18 +302,29 @@ async function main() {
     console.warn(`snapshot: topic list unavailable (${err.message}) — using keyword hubs`);
   }
 
+  let performersFromArchive = false;
   try {
-    performers = await fetchPerformerThumbs();
-    console.log(`snapshot: ${performers.filter((p) => p.thumb).length}/${performers.length} performer thumbnails resolved`);
+    const archived = await fetchArchivePerformers();
+    if (archived) {
+      performers = archived.performers;
+      profiles = archived.profiles;
+      performersFromArchive = true;
+      console.log(`snapshot: ${performers.filter((p) => p.thumb).length}/${performers.length} performer thumbnails from stored archive (${profiles.length} profiles)`);
+    } else {
+      performers = await fetchPerformerThumbs();
+      console.log(`snapshot: ${performers.filter((p) => p.thumb).length}/${performers.length} performer thumbnails resolved`);
+    }
   } catch (err) {
     console.warn(`snapshot: performer thumbnails skipped (${err.message})`);
   }
 
-  try {
-    profiles = await fetchPerformerProfiles(performers);
-    console.log(`snapshot: ${profiles.length} performer profiles (${profiles.reduce((n, p) => n + p.listings.length, 0)} matched listings)`);
-  } catch (err) {
-    console.warn(`snapshot: performer profiles skipped (${err.message})`);
+  if (!performersFromArchive) {
+    try {
+      profiles = await fetchPerformerProfiles(performers);
+      console.log(`snapshot: ${profiles.length} performer profiles (${profiles.reduce((n, p) => n + p.listings.length, 0)} matched listings)`);
+    } catch (err) {
+      console.warn(`snapshot: performer profiles skipped (${err.message})`);
+    }
   }
 
   const withThumbs = performers.filter((p) => p.thumb);
@@ -241,7 +346,10 @@ export default ${JSON.stringify({ generatedAt: new Date().toISOString(), listing
   console.log(`snapshot: wrote src/snapshot.js (${listings.length} listings, ${categories.length} topics, ${performers.length} performer thumbnails, ${profiles.length} profiles)`);
 }
 
-main().catch((err) => {
-  console.warn(`snapshot: skipped (${err.message})`);
-  process.exitCode = 0;
-});
+const invokedAsScript = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+if (invokedAsScript) {
+  main().catch((err) => {
+    console.warn(`snapshot: skipped (${err.message})`);
+    process.exitCode = 0;
+  });
+}
