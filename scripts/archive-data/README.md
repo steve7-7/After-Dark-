@@ -18,8 +18,15 @@ this branch yet; writing the archive is the whole job for now.
 | `listings/undated.json` | Listings with no usable provider date |
 | `lookup/<shard>.json` | Listing id → the day file it is in |
 | `state/cells.json` | Which searches were swept, when, and how full they came back |
+| `performers/directory.json` | Latest performer directory snapshot (the payload the `/performers` page is built from), with first/last-seen stamps |
+| `performers/profiles/<slug>.json` | Top-of-directory performer profiles: matched listings and topics |
 
-Nothing is ever deleted from `listings/`. A listing seen again refreshes
+Nothing is ever deleted from `listings/`. The performer directory is the
+exception that proves the rule: it is a ranked top-60 snapshot, refreshed
+in place each sweep (thumbnails are re-checked only when stale), while
+profiles are written per performer under `performers/profiles/`.
+
+A listing seen again refreshes
 its row in place (view counts, thumbnail, …) but keeps its sequence number,
 first-seen date and day file. History on this branch is folded into a
 single commit once it passes 500 commits, so the repository stays small;

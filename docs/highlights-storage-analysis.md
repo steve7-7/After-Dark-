@@ -213,7 +213,12 @@ and everything else; all we need is to store videos*:
 
 - `scripts/archive-sweep.mjs` — the sweeper/store in §4, with the plan
   bounded to pinned listings, latest/top-sort pages and per-category
-  most-popular pages 1–2 (page 2 only when page 1 came back full).
+  most-popular pages 1–2 (page 2 only when page 1 came back full). It
+  also stores the performers snapshot the `/performers` page is built
+  from — `performers/directory.json` (top 60, thumbnails warmed when
+  stale, bounded per pass) and `performers/profiles/<slug>.json` for the
+  top of the directory — in the same shapes `fetch-content` writes to
+  `snapshot.js`, so a future reader can seed the build from the archive.
 - `.github/workflows/archive-sweep.yml` — hourly (cron `17 * * * *`) plus
   manual dispatch; writes only to the `videos-data` branch, folds history
   at 500 commits. Schedules run from the default branch, so hourly

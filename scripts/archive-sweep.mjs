@@ -21,6 +21,13 @@
 //   listings/undated.json       listings with no usable `added` date
 //   lookup/<shard>.json         listing id -> the day file that holds it
 //   state/cells.json            sweep cursor: query/order/page -> last swept
+//   performers/directory.json   latest performer directory snapshot — the
+//                               same payload fetch-content puts in
+//                               snapshot.js/performers (the /performers
+//                               page is built from that snapshot)
+//   performers/profiles/<slug>.json
+//                               top-of-directory profiles (matched listings
+//                               + topics), as in snapshot.js/performerProfiles
 //
 // Rules (mirroring the reference implementation):
 //   - one row per listing id; re-seeing a listing refreshes it in place
@@ -40,6 +47,11 @@
 //   --passes <n>          passes to run at most (default 4, at most 60)
 //   --cells-per-pass <n>  provider cells per pass (default 24, at most 200)
 //   --pause <ms>          wait between passes (default 4000)
+//   --performer-thumbs <n>  directory thumbnails to resolve per pass
+//                           (default 12, at most 60; like media warming,
+//                           only entries never checked or stale are due)
+//   --profiles <n>          performer profiles to sweep per pass, from the
+//                           top of the stored directory (default 6)
 //   --force               ignore cell intervals (manual/backfill runs)
 //   --dry-run             ask the provider and report, but write nothing
 //   --report <file>       also write the run report as Markdown
@@ -62,11 +74,18 @@ const REQUEST_TIMEOUT_MS = 15000;
 export const LATEST_INTERVAL_MS = 50 * 60_000;
 export const CELL_INTERVAL_MS = 24 * 60 * 60_000;
 export const PINNED_INTERVAL_MS = 30 * 24 * 60 * 60_000;
+// Performer thumbnail checks: the snapshot reader honours a miss for 3 days
+// (PERFORMER_MISS_TTL in src/content.js) before asking again; a resolved
+// thumbnail is only re-checked monthly.
+export const PERFORMER_MISS_TTL_MS = 3 * 24 * 60 * 60_000;
+export const PERFORMER_THUMB_TTL_MS = 30 * 24 * 60 * 60_000;
+export const PERFORMER_DIRECTORY_SIZE = 60;
 // Sweep-cursor entries older than this are forgotten on flush.
 const KEEP_CELLS_MS = 40 * 24 * 60 * 60_000;
 
 export const INDEX_PATH = "index.json";
 export const CELLS_PATH = "state/cells.json";
+export const DIRECTORY_PATH = "performers/directory.json";
 export const UNDATED = "undated";
 
 const ID_RE = /^[A-Za-z0-9]{11}$/;
@@ -210,6 +229,92 @@ export function mergeRow(row, incoming, seenAt) {
   return changed;
 }
 
+/* ── Performer rows (the snapshot the /performers page is built from) ──── */
+
+const normName = (value = "") => String(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+export const performerSlug = (name = "") => slugify(name).slice(0, 80).replace(/-+$/, "");
+
+/** One provider directory entry, or null when it cannot be keyed/named. */
+export function normalizePerformer(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = raw.id;
+  const name = text(raw.name);
+  if (!name || id === undefined || id === null || String(id).trim() === "") return null;
+  return {
+    id,
+    name,
+    gender: text(raw.gender),
+    videos: Number(raw.videos) || 0,
+    photos: Number(raw.photos) || 0,
+    url: text(raw.url),
+  };
+}
+
+/** True when a stored directory entry's thumbnail should be (re)checked. */
+export function performerThumbDue(entry, atMs = Date.now()) {
+  if (!entry?.checkedAt) return true;
+  const age = atMs - entry.checkedAt;
+  return entry.thumb ? age >= PERFORMER_THUMB_TTL_MS : age >= PERFORMER_MISS_TTL_MS;
+}
+
+/**
+ * Pick a representative listing thumbnail for a performer, mirroring
+ * fetch-content: a listing the provider ties to them, or whose title names
+ * them, else the first listing returned. "" when nothing usable came back.
+ */
+export function pickPerformerThumb(name, rawListings = []) {
+  const wanted = normName(name);
+  const rows = Array.isArray(rawListings) ? rawListings.filter((v) => v && typeof v === "object") : [];
+  const thumbOf = (v) => text(v?.thumb || v?.thumbnail || v?.default_thumb?.src);
+  if (!wanted || !rows.length) return "";
+  const row = rows.find((v) => {
+    const tagged = Array.isArray(v.pornstars)
+      && v.pornstars.some((t) => normName(t?.name || t).includes(wanted));
+    return tagged || normName(v.title).includes(wanted);
+  }) || rows[0];
+  return thumbOf(row);
+}
+
+/**
+ * A stored performer profile from the directory entry plus raw search
+ * listings, mirroring fetch-content's matching: listings the provider tags
+ * with the performer (exact name) or whose title names them. Returns null
+ * when nothing matched, so no empty profile file is written.
+ */
+export function buildProfile(performer, rawListings = [], atMs = Date.now()) {
+  const wanted = normName(performer?.name);
+  if (!wanted || !Array.isArray(rawListings)) return null;
+  const matched = rawListings.filter((v) => {
+    if (!v || typeof v !== "object") return false;
+    const tagged = Array.isArray(v.pornstars)
+      && v.pornstars.some((t) => normName(t?.name || t) === wanted);
+    return tagged || normName(v.title).includes(wanted);
+  });
+  const listings = matched
+    .map((v) => normalizeVideo(v, { query: performer.name, order: "profile", page: 1 }))
+    .filter(Boolean)
+    .sort((a, b) => b.views - a.views)
+    .slice(0, 12);
+  if (!listings.length) return null;
+  const topicCounts = new Map();
+  for (const listing of listings) {
+    for (const c of listing.categories) topicCounts.set(c.slug, { name: c.name, count: (topicCounts.get(c.slug)?.count || 0) + 1 });
+  }
+  return {
+    id: performer.id ?? null,
+    name: performer.name,
+    slug: performerSlug(performer.name),
+    gender: performer.gender || "",
+    videos: Number(performer.videos) || 0,
+    photos: Number(performer.photos) || 0,
+    url: performer.url || `https://www.eporner.com/pornstar/${encodeURIComponent(performer.name)}/`,
+    listings,
+    topics: [...topicCounts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 8),
+    generatedAt: atMs,
+  };
+}
+
 /* ── The folder store: reads lazily, writes on flush, index last ───────── */
 
 export function createFolderStore(dir, now = () => Date.now()) {
@@ -304,6 +409,72 @@ export function createFolderStore(dir, now = () => Date.now()) {
     dirty.add(CELLS_PATH);
     const idx = await index();
     idx.sweptCells = (idx.sweptCells || 0) + 1;
+  }
+
+  async function directoryFile() {
+    const data = await open(DIRECTORY_PATH, () => ({ version: 1, updatedAt: null, performers: [] }));
+    if (!Array.isArray(data.performers)) data.performers = [];
+    return data;
+  }
+
+  /** The currently stored directory entries (for planning profile cells). */
+  async function loadDirectoryEntries() {
+    return (await directoryFile()).performers;
+  }
+
+  /**
+   * Replace the stored directory with the latest provider page, preserving
+   * each entry's thumbnail check and first-seen stamp. Returns the stored
+   * entries (the same objects the file holds, so warming can update them).
+   */
+  async function saveDirectory(rawEntries, atMs) {
+    const incoming = [];
+    const seenIds = new Set();
+    for (const raw of rawEntries || []) {
+      const entry = normalizePerformer(raw);
+      if (!entry || seenIds.has(String(entry.id))) continue;
+      seenIds.add(String(entry.id));
+      incoming.push(entry);
+    }
+    const data = await directoryFile();
+    const previous = new Map(data.performers.map((p) => [String(p.id), p]));
+    const iso = new Date(atMs).toISOString();
+    data.performers = incoming.map((entry) => {
+      const old = previous.get(String(entry.id));
+      const thumb = old?.thumb || "";
+      return {
+        id: entry.id,
+        name: entry.name,
+        gender: entry.gender,
+        videos: entry.videos,
+        photos: entry.photos,
+        url: entry.url,
+        thumb,
+        miss: !thumb,
+        checkedAt: Number(old?.checkedAt) || 0,
+        firstSeenAt: old?.firstSeenAt || iso,
+        lastSeenAt: iso,
+      };
+    });
+    data.updatedAt = iso;
+    dirty.add(DIRECTORY_PATH);
+    return data.performers;
+  }
+
+  /** Record one thumbnail check against a stored directory entry. */
+  async function warmPerformerThumb(entry, thumb, atMs) {
+    entry.thumb = thumb || "";
+    entry.miss = !entry.thumb;
+    entry.checkedAt = atMs;
+    dirty.add(DIRECTORY_PATH);
+  }
+
+  /** Store one performer profile at performers/profiles/<slug>.json. */
+  async function saveProfile(profile) {
+    const file = `performers/profiles/${profile.slug}.json`;
+    held.set(file, profile);
+    dirty.add(file);
+    return file;
   }
 
   /** Insert or refresh one normalised listing. Returns "new" | "seen". */
@@ -427,19 +598,31 @@ export function createFolderStore(dir, now = () => Date.now()) {
     return { listings: idx.listings || 0, nextSeq: idx.nextSeq || 1, months: idx.months || {} };
   }
 
-  return { dir, index, summary, upsert, findRow, cellDue, markCell, flush };
+  return {
+    dir, index, summary, upsert, findRow, cellDue, markCell, flush,
+    loadDirectoryEntries, saveDirectory, warmPerformerThumb, saveProfile,
+  };
 }
 
 /* ── Sweep plan ────────────────────────────────────────────────────────── */
 
 const countOf = (c) => Number(c?.videos ?? c?.count ?? c?.total_count ?? 0) || 0;
 
-/** The cells a run may walk, freshest/most-often-changing first. */
-export function buildPlan(categories = []) {
+/**
+ * The cells a run may walk, freshest/most-often-changing first. Directory
+ * and profile cells sit ahead of the long category tail so they are not
+ * starved by it; profile cells are planned from the directory stored by
+ * earlier runs (a first run stores the directory, profiles follow).
+ */
+export function buildPlan(categories = [], directoryEntries = [], profileLimit = 6) {
   const cells = [{ kind: "pinned", query: "__pinned__", order: "pinned", page: 1 }];
   for (let page = 1; page <= 3; page += 1) cells.push({ query: "all", order: "latest", page });
   cells.push({ query: "all", order: "top-monthly", page: 1 });
   cells.push({ query: "all", order: "most-popular", page: 1 });
+  cells.push({ kind: "directory", query: "__performers__", order: "directory", page: 1 });
+  for (const performer of (directoryEntries || []).slice(0, Math.max(0, profileLimit))) {
+    if (performer?.name) cells.push({ kind: "profile", query: performer.name, order: "profile", page: 1, performer });
+  }
   const ranked = [...categories].sort(
     (a, b) => countOf(b) - countOf(a) || String(a.name).localeCompare(String(b.name)),
   );
@@ -452,15 +635,38 @@ export function buildPlan(categories = []) {
 
 /**
  * One bounded pass over the plan. `fetchPage(cell)` resolves to the raw
- * provider listings for a cell (pinned cell excepted, which is local).
+ * provider listings for a search cell (pinned cell excepted, which is
+ * local); `fetchDirectory`/`fetchThumbSearch`/`fetchProfileSearch` serve
+ * the performer cells. All fetchers are injectable for tests.
  */
-export async function runSweep({ store, categories, fetchPage, now = () => Date.now(), force = false, maxCells = 24 }) {
+export async function runSweep({
+  store, categories, fetchPage, fetchDirectory = null, fetchThumbSearch = null,
+  fetchProfileSearch = null, performerThumbLimit = 12, profileLimit = 6,
+  now = () => Date.now(), force = false, maxCells = 24,
+}) {
   const stats = {
     ok: true, reason: null, cells: 0, requests: 0, answered: 0,
     newListings: 0, refreshedListings: 0, skippedListings: 0, truncated: false,
+    performersStored: 0, thumbsChecked: 0, profilesStored: 0,
   };
-  const plan = buildPlan(categories);
+  const priorDirectory = store.loadDirectoryEntries ? await store.loadDirectoryEntries() : [];
+  const plan = buildPlan(categories, priorDirectory, profileLimit);
   let fetched = 0;
+
+  // One provider request, counted. Resolves null when the provider failed
+  // (the cell then stays unswept and a later run retries it).
+  const ask = async (label, fn) => {
+    fetched += 1;
+    stats.requests += 1;
+    try {
+      const rows = await fn();
+      stats.answered += 1;
+      return Array.isArray(rows) ? rows : [];
+    } catch (err) {
+      console.warn(`archive: fetch failed for ${label}: ${err.message}`);
+      return null;
+    }
+  };
 
   for (const cell of plan) {
     const atMs = now();
@@ -468,21 +674,50 @@ export async function runSweep({ store, categories, fetchPage, now = () => Date.
     const isPinned = cell.kind === "pinned";
     if (!isPinned && fetched >= maxCells) { stats.truncated = true; break; }
 
+    if (cell.kind === "directory") {
+      if (!fetchDirectory) continue;
+      const rawEntries = await ask(cellKey(cell), fetchDirectory);
+      if (rawEntries === null) continue;
+      const saved = await store.saveDirectory(rawEntries, atMs);
+      stats.performersStored = saved.length;
+      // Warm thumbnails for due entries only, bounded per pass. The
+      // directory endpoint has no picture field, so each check is one
+      // search — the same trade fetch-content makes at build time.
+      if (fetchThumbSearch) {
+        const due = saved.filter((e) => performerThumbDue(e, atMs)).slice(0, Math.max(0, performerThumbLimit));
+        for (const entry of due) {
+          const rows = await ask(`performer-thumb:${entry.name}`, () => fetchThumbSearch(entry.name));
+          if (rows === null) continue;
+          await store.warmPerformerThumb(entry, pickPerformerThumb(entry.name, rows), atMs);
+          stats.thumbsChecked += 1;
+        }
+      }
+      await store.markCell(cell, rawEntries.length, atMs);
+      stats.cells += 1;
+      continue;
+    }
+
+    if (cell.kind === "profile") {
+      if (!fetchProfileSearch) continue;
+      const rawRows = await ask(cellKey(cell), () => fetchProfileSearch(cell.performer.name));
+      if (rawRows === null) continue;
+      const profile = buildProfile(cell.performer, rawRows, atMs);
+      if (profile) {
+        await store.saveProfile(profile);
+        stats.profilesStored += 1;
+      }
+      await store.markCell(cell, rawRows.length, atMs);
+      stats.cells += 1;
+      continue;
+    }
+
     let rawRows;
     if (isPinned) {
       rawRows = PINNED_WATCH_LISTINGS;
     } else {
-      fetched += 1;
-      stats.requests += 1;
-      try {
-        rawRows = await fetchPage(cell);
-        stats.answered += 1;
-      } catch (err) {
-        console.warn(`archive: fetch failed for ${cellKey(cell)}: ${err.message}`);
-        continue; // cell stays unswept; a later run retries it
-      }
+      rawRows = await ask(cellKey(cell), () => fetchPage(cell));
+      if (rawRows === null) continue;
     }
-    if (!Array.isArray(rawRows)) rawRows = [];
 
     for (const raw of rawRows) {
       const incoming = normalizeVideo(raw, cell);
@@ -536,10 +771,34 @@ async function fetchCategories() {
     .filter((c) => (seen.has(c.slug) ? false : (seen.add(c.slug), true)));
 }
 
+/** The performer directory page, as fetch-content reads it for the snapshot. */
+async function fetchDirectory() {
+  const data = await api("/pornstars/", { page: "1", per_page: String(PERFORMER_DIRECTORY_SIZE) });
+  return data?.pornstars || [];
+}
+
+/** One thumbnail-hunting search for a performer (no picture field exists). */
+async function fetchThumbSearch(name) {
+  const data = await api("/video/search/", {
+    query: name, page: "1", per_page: "6", order: "top-rated",
+    thumbsize: "medium", thumbs: "default", fields: "pornstars",
+  });
+  return data?.videos || [];
+}
+
+/** The listings a performer profile is built from. */
+async function fetchProfileSearch(name) {
+  const data = await api("/video/search/", {
+    query: name, page: "1", per_page: "12", order: "most-popular",
+    thumbsize: "medium", thumbs: "default", fields: "pornstars,categories",
+  });
+  return data?.videos || [];
+}
+
 /* ── CLI ───────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
-  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, force: false, dryRun: false, report: null };
+  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 12, profiles: 6, force: false, dryRun: false, report: null };
   const number = (name, value, min, max) => {
     const n = Number(value);
     if (!Number.isFinite(n)) throw new Error(`${name} needs a number`);
@@ -552,6 +811,8 @@ function parseArgs(argv) {
     else if (arg === "--passes") options.passes = number(arg, value(), 1, 60);
     else if (arg === "--cells-per-pass") options.cellsPerPass = number(arg, value(), 1, 200);
     else if (arg === "--pause") options.pause = number(arg, value(), 0, 60_000);
+    else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 60);
+    else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 60);
     else if (arg === "--report") options.report = value() ?? null;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;
@@ -582,7 +843,8 @@ async function main() {
   for (let pass = 0; pass < options.passes; pass += 1) {
     if (pass > 0) await wait(options.pause);
     const result = await runSweep({
-      store, categories, fetchPage,
+      store, categories, fetchPage, fetchDirectory, fetchThumbSearch, fetchProfileSearch,
+      performerThumbLimit: options.performerThumbs, profileLimit: options.profiles,
       force: options.force, maxCells: options.cellsPerPass,
     });
     passes.push(result);
@@ -590,7 +852,7 @@ async function main() {
       `pass ${pass + 1}: ${result.ok ? "ok" : `not run (${result.reason ?? "unknown"})`}` +
       ` · ${result.cells} cells · ${result.requests} requests` +
       ` · ${result.newListings} new · ${result.refreshedListings} refreshed` +
-      ` · ${result.skippedListings} skipped${result.truncated ? " · more waiting" : ""}`,
+      ` · ${result.skippedListings} skipped · ${result.performersStored} performers · ${result.profilesStored} profiles${result.truncated ? " · more waiting" : ""}`,
     );
     if (!result.ok) break;
     // Nothing was due and nothing remains: every cell is inside its interval.
@@ -627,6 +889,7 @@ async function main() {
     "",
     `- Passes: ${ran.length} of ${options.passes} allowed${ran.at(-1)?.truncated ? " (more cells are waiting for the next run)" : ""}`,
     `- Cells swept: ${total("cells")} · requests to provider: ${total("requests")}`,
+    `- Performers: ${ran.at(-1)?.performersStored || 0} in directory · ${total("thumbsChecked")} thumbnail checks · ${total("profilesStored")} profiles stored`,
     `- Files written: ${options.dryRun || failed ? "none" : written.length}`,
     "",
   ].join("\n");

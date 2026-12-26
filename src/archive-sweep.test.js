@@ -7,7 +7,8 @@ import path from "node:path";
 import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
 import {
-  dayOf, dayPath, lookupPath, mergeRow, normalizeVideo,
+  buildProfile, dayOf, dayPath, lookupPath, mergeRow, normalizePerformer,
+  normalizeVideo, performerSlug, performerThumbDue, pickPerformerThumb,
 } from "../scripts/archive-sweep.mjs";
 import { PINNED_WATCH_LISTINGS } from "./watch-index.js";
 
@@ -51,11 +52,35 @@ beforeAll(async () => {
       }));
       return;
     }
+    if (url.pathname === "/pornstars/") {
+      res.end(JSON.stringify({
+        pornstars: [
+          { id: 101, name: "Fixture Star", gender: "female", videos: 42, photos: 7, url: "https://provider.example/star" },
+          { id: 102, name: "Second Star", gender: "male", videos: 10, photos: 2, url: "https://provider.example/second" },
+        ],
+        total_count: 2,
+      }));
+      return;
+    }
     if (url.pathname === "/video/search/") {
       const q = url.searchParams.get("query");
       const order = url.searchParams.get("order");
       const page = url.searchParams.get("page");
+      const fields = url.searchParams.get("fields") || "";
       let videos = [];
+      if (order === "top-rated") {
+        // Thumbnail hunts: one tagged hit, one empty answer.
+        videos = q === "Fixture Star"
+          ? [makeVideo({ title: "Fixture Star Reel", pornstars: [{ name: "Fixture Star" }], default_thumb: { src: "https://img.example/star.jpg" } })]
+          : [];
+      } else if (order === "most-popular" && fields.includes("pornstars")) {
+        videos = q === "Fixture Star"
+          ? [
+              makeVideo({ id: D, title: "Fixture Star Showcase", pornstars: [{ name: "Fixture Star" }] }),
+              makeVideo({ id: B, title: "Unrelated Clip", pornstars: [{ name: "Someone Else" }] }),
+            ]
+          : [];
+      }
       if (q === "all" && order === "latest" && page === "1") {
         videos = mode === "second"
           ? [
@@ -157,6 +182,43 @@ describe("archive row normalisation", () => {
     expect(row.source).toBe("latest:all:p1");
     expect(row.seen_at).toBe("2026-01-05");
   });
+
+  it("normalises performer directory entries and slugs", () => {
+    expect(normalizePerformer({ id: 101, name: "Fixture Star", gender: "female", videos: "42", photos: 7 })).toEqual({
+      id: 101, name: "Fixture Star", gender: "female", videos: 42, photos: 7, url: "",
+    });
+    expect(normalizePerformer({ name: "No Id" })).toBeNull();
+    expect(normalizePerformer({ id: 1 })).toBeNull();
+    expect(performerSlug("Fixture Star!")).toBe("fixture-star");
+  });
+
+  it("picks performer thumbnails by tag, then title, then first hit", () => {
+    const rows = [
+      makeVideo({ id: B, title: "Other Clip", default_thumb: { src: "https://img.example/other.jpg" } }),
+      makeVideo({ title: "Fixture Star Reel", pornstars: [{ name: "Fixture Star" }], default_thumb: { src: "https://img.example/star.jpg" } }),
+    ];
+    expect(pickPerformerThumb("Fixture Star", rows)).toBe("https://img.example/star.jpg");
+    expect(pickPerformerThumb("Fixture Star", [])).toBe("");
+    const now = 1_800_000_000_000;
+    const day = 24 * 60 * 60_000;
+    expect(performerThumbDue({ thumb: "", checkedAt: now - day }, now)).toBe(false); // miss honoured 3d
+    expect(performerThumbDue({ thumb: "", checkedAt: now - 4 * day }, now)).toBe(true);
+    expect(performerThumbDue({ thumb: "x", checkedAt: now - 29 * day }, now)).toBe(false); // thumb held 30d
+    expect(performerThumbDue({ thumb: "", checkedAt: 0 }, now)).toBe(true);
+  });
+
+  it("builds a profile only from listings tied to that performer", () => {
+    const performer = normalizePerformer({ id: 101, name: "Fixture Star", gender: "female", videos: 42, photos: 7 });
+    const profile = buildProfile(performer, [
+      makeVideo({ id: D, title: "Fixture Star Showcase", pornstars: [{ name: "Fixture Star" }] }),
+      makeVideo({ id: B, title: "Unrelated Clip", pornstars: [{ name: "Someone Else" }] }),
+    ], 1234);
+    expect(profile.slug).toBe("fixture-star");
+    expect(profile.generatedAt).toBe(1234);
+    expect(profile.listings.map((v) => v.id)).toEqual([D]);
+    expect(profile.topics).toEqual([{ name: "Mature", count: 1 }]);
+    expect(buildProfile(performer, [], 1234)).toBeNull();
+  });
 });
 
 describe("archive sweep against a fixture provider", () => {
@@ -191,6 +253,20 @@ describe("archive sweep against a fixture provider", () => {
 
     const lookup = await readJson(dir, lookupPath(A));
     expect(lookup[A]).toEqual(["listings/2026/01/02.json"]);
+
+    // The performers snapshot the /performers page is built from: directory
+    // stored, thumbnails warmed for due entries only (one hit, one miss).
+    const directory = await readJson(dir, "performers/directory.json");
+    expect(directory.performers.map((p) => p.name)).toEqual(["Fixture Star", "Second Star"]);
+    const [star, second] = directory.performers;
+    expect(star.thumb).toBe("https://img.example/star.jpg");
+    expect(star.miss).toBe(false);
+    expect(star.checkedAt).toBeGreaterThan(0);
+    expect(star.firstSeenAt).toBe(star.lastSeenAt);
+    expect(second.thumb).toBe("");
+    expect(second.miss).toBe(true);
+    // Profiles are planned from the stored directory, so they land next run.
+    await expect(access(path.join(dir, "performers/profiles/fixture-star.json"))).rejects.toThrow();
 
     const cells = await readJson(dir, "state/cells.json");
     expect(cells.cells["latest:all:p1"].rows).toBe(2);
