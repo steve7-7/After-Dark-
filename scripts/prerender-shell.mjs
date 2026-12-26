@@ -507,11 +507,57 @@ async function writeSortPages() {
   }));
 }
 
+/* ── Stored archive profiles (videos-data branch) ────────────────────────
+ * The snapshot bakes only the top profiles into the JS bundle; every
+ * profile the sweeper has stored also earns a static page + sitemap
+ * entry here, read straight from the archive. Slugs come from the
+ * stored directory (snapshotPerformers); profiles already baked into
+ * the snapshot are skipped. Soft-fail throughout: a missing or
+ * unreachable profile file just keeps that performer's live-only page.
+ * Opt out with AFTERDARK_ARCHIVE_LISTINGS=0. */
+const ARCHIVE_REPO = process.env.AFTERDARK_ARCHIVE_REPOSITORY || process.env.GITHUB_REPOSITORY || "steve7-7/After-Dark-";
+const ARCHIVE_BASE = (process.env.AFTERDARK_ARCHIVE_URL ?? `https://raw.githubusercontent.com/${ARCHIVE_REPO}/videos-data/data/videos`).replace(/\/+$/, "");
+const ARCHIVE_PROFILES_ENABLED = process.env.AFTERDARK_ARCHIVE_LISTINGS !== "0" && ARCHIVE_BASE !== "";
+
+const performerSlugOf = (name = "") =>
+  String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 80).replace(/-+$/, "");
+
+async function fetchArchiveProfiles(slugs) {
+  if (!ARCHIVE_PROFILES_ENABLED || !slugs.length) return [];
+  const out = new Array(slugs.length).fill(null);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(8, slugs.length) }, async () => {
+    while (next < slugs.length) {
+      const i = next++;
+      try {
+        const res = await fetch(`${ARCHIVE_BASE}/performers/profiles/${slugs[i]}.json`, {
+          headers: { Accept: "application/json" },
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!res.ok) continue;
+        const data = await res.json();
+        if (data?.name && Array.isArray(data.listings) && data.listings.length) {
+          out[i] = { ...data, slug: String(data.slug || slugs[i]) };
+        }
+      } catch {
+        // Soft-fail per profile (see header comment above).
+      }
+    }
+  });
+  await Promise.all(workers);
+  return out.filter(Boolean);
+}
+
 async function writePerformerProfilePages(profiles) {
-  let written = 0;
+  const urls = [];
   for (const p of profiles) {
+    if (!p?.slug || !p?.name) continue;
     const canonical = `${BASE}/performers/${p.slug}/`;
-    const listings = Array.isArray(p.listings) ? p.listings : [];
+    // Snapshot listings carry default_thumb; archive rows carry `thumb`.
+    const listings = (Array.isArray(p.listings) ? p.listings : []).map((v) => ({
+      ...v,
+      default_thumb: v.default_thumb?.src ? v.default_thumb : { src: v.thumb || "" },
+    }));
     const photos = listings.map((v) => v.default_thumb?.src).filter(Boolean);
     const topics = Array.isArray(p.topics) ? p.topics : [];
     const facts = [
@@ -580,9 +626,9 @@ ${breadcrumbScript([["Home", `${BASE}/`], ["Pornstars", `${BASE}/performers/`], 
     const dir = path.join(DIST, "performers", p.slug);
     await mkdir(dir, { recursive: true });
     await writeFile(path.join(dir, "index.html"), html);
-    written += 1;
+    urls.push(canonical);
   }
-  return written;
+  return { count: urls.length, urls };
 }
 
 // Use the built Vite document, not the static-only catalogue shell. A direct
@@ -773,8 +819,13 @@ async function main() {
   const performerInfo = await writePerformersPage(snapshotPerformers, browseTopics, populatedHubs);
   console.log(`prerender: /performers written with ${performerInfo.known} performers`);
 
-  const profileCount = await writePerformerProfilePages(snapshotProfiles);
-  console.log(`prerender: ${profileCount} performer profile pages written`);
+  const snapshotProfileSlugs = new Set(snapshotProfiles.map((p) => p.slug));
+  const archiveOnlySlugs = snapshotPerformers
+    .map((p) => performerSlugOf(p.name))
+    .filter((slug) => slug && !snapshotProfileSlugs.has(slug));
+  const archiveProfiles = await fetchArchiveProfiles(archiveOnlySlugs);
+  const profileInfo = await writePerformerProfilePages([...snapshotProfiles, ...archiveProfiles]);
+  console.log(`prerender: ${profileInfo.count} performer profile pages written (${archiveProfiles.length} from the stored archive)`);
 
   const staticPagesInfo = await normaliseStaticPages();
 
@@ -785,6 +836,7 @@ async function main() {
     { loc: `${BASE}/browse/` },
     ...staticPagesInfo.indexable.map((loc) => ({ loc })),
     ...(performerInfo.populated ? [{ loc: performerInfo.canonical }] : []),
+    ...profileInfo.urls.map((loc) => ({ loc })),
     ...sortResults.filter((s) => s.populated).map((s) => ({ loc: s.url })),
     // /live/ is the directory landing page; /live/room/ is a dynamic query shell
     // and is intentionally excluded from sitemap.xml.

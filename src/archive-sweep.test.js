@@ -7,7 +7,7 @@ import path from "node:path";
 import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
 import {
-  buildProfile, dayOf, dayPath, lookupPath, mergeRow, normalizePerformer,
+  buildPlan, buildProfile, dayOf, dayPath, lookupPath, mergeRow, normalizePerformer,
   normalizeVideo, performerSlug, performerThumbDue, pickPerformerThumb,
 } from "../scripts/archive-sweep.mjs";
 import { PINNED_WATCH_LISTINGS } from "./watch-index.js";
@@ -191,6 +191,15 @@ describe("archive row normalisation", () => {
     expect(row.added).toBe("2026-01-02T03:04:05");
     expect(row.source).toBe("latest:all:p1");
     expect(row.seen_at).toBe("2026-01-05");
+  });
+
+  it("plans profile cells for the whole stored directory by default", () => {
+    const entries = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, name: `Star ${i + 1}` }));
+    const profiles = buildPlan([], entries).filter((c) => c.kind === "profile");
+    expect(profiles).toHaveLength(300);
+    expect(profiles[0].query).toBe("Star 1");
+    expect(profiles[299].query).toBe("Star 300");
+    expect(buildPlan([], entries, 6).filter((c) => c.kind === "profile")).toHaveLength(6);
   });
 
   it("normalises performer directory entries and slugs", () => {

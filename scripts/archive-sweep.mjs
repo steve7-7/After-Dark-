@@ -32,8 +32,9 @@
 //                               snapshot.js/performers (the /performers
 //                               page is built from that snapshot)
 //   performers/profiles/<slug>.json
-//                               top-of-directory profiles (matched listings
-//                               + topics), as in snapshot.js/performerProfiles
+//                               performer profiles for the whole stored
+//                               directory (matched listings + topics); the
+//                               build publishes a page per stored profile
 //
 // Rules (mirroring the reference implementation):
 //   - one row per listing id; re-seeing a listing refreshes it in place
@@ -56,8 +57,9 @@
 //   --performer-thumbs <n>  directory thumbnails to resolve per pass
 //                           (default 48, at most 300; like media warming,
 //                           only entries never checked or stale are due)
-//   --profiles <n>          performer profiles to sweep per pass, from the
-//                           top of the stored directory (default 6)
+//   --profiles <n>          performer profiles planned per pass, from the
+//                           stored directory (default 300, the whole
+//                           directory; due cells rotate through it)
 //   --force               ignore cell intervals (manual/backfill runs)
 //   --dry-run             ask the provider and report, but write nothing
 //   --report <file>       also write the run report as Markdown
@@ -679,7 +681,7 @@ const countOf = (c) => Number(c?.videos ?? c?.count ?? c?.total_count ?? 0) || 0
  * starved by it; profile cells are planned from the directory stored by
  * earlier runs (a first run stores the directory, profiles follow).
  */
-export function buildPlan(categories = [], directoryEntries = [], profileLimit = 6) {
+export function buildPlan(categories = [], directoryEntries = [], profileLimit = 300) {
   const cells = [{ kind: "pinned", query: "__pinned__", order: "pinned", page: 1 }];
   for (let page = 1; page <= 3; page += 1) cells.push({ query: "all", order: "latest", page });
   cells.push({ query: "all", order: "top-monthly", page: 1 });
@@ -706,7 +708,7 @@ export function buildPlan(categories = [], directoryEntries = [], profileLimit =
  */
 export async function runSweep({
   store, categories, fetchPage, fetchDirectory = null, fetchThumbSearch = null,
-  fetchProfileSearch = null, performerThumbLimit = 48, profileLimit = 6,
+  fetchProfileSearch = null, performerThumbLimit = 48, profileLimit = 300,
   now = () => Date.now(), force = false, maxCells = 24,
 }) {
   const stats = {
@@ -886,7 +888,7 @@ async function fetchProfileSearch(name) {
 /* ── CLI ───────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
-  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 48, profiles: 6, force: false, dryRun: false, report: null };
+  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 48, profiles: 300, force: false, dryRun: false, report: null };
   const number = (name, value, min, max) => {
     const n = Number(value);
     if (!Number.isFinite(n)) throw new Error(`${name} needs a number`);
@@ -900,7 +902,7 @@ function parseArgs(argv) {
     else if (arg === "--cells-per-pass") options.cellsPerPass = number(arg, value(), 1, 200);
     else if (arg === "--pause") options.pause = number(arg, value(), 0, 60_000);
     else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 300);
-    else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 60);
+    else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 300);
     else if (arg === "--report") options.report = value() ?? null;
     else if (arg === "--force") options.force = true;
     else if (arg === "--dry-run") options.dryRun = true;

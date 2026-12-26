@@ -218,7 +218,7 @@ and everything else; all we need is to store videos*:
   from — `performers/directory.json` (top 300 across 5 pages of 60,
   thumbnails warmed when stale, bounded per pass) and
   `performers/profiles/<slug>.json` for the
-  top of the directory — in the same shapes `fetch-content` writes to
+  stored directory — in the same shapes `fetch-content` writes to
   `snapshot.js`. The build reads the archive back in two places:
   `fetch-content` seeds the performers snapshot from it, and
   `generate-seo` publishes an indexed `/watch/<title-slug>-<id>/` page

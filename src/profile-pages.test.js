@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { createServer } from "node:http";
 
 // The performer profile is the one page where "see videos and photos without
 // leaving the site" has to hold with JavaScript off too. This exercises the real
@@ -99,5 +100,66 @@ describe("prerendered performer profile", () => {
     expect(html).toContain('"@type":"ProfilePage"');
     expect(html).toContain('"@type":"ItemList"');
     expect(html).toContain('"@type":"Person","name":"Ada Stone"');
+  });
+
+  it("writes pages and sitemap entries for stored archive profiles beyond the snapshot", async () => {
+    const storedProfile = {
+      id: 9, name: "Stored Star", slug: "stored-star", gender: "female",
+      videos: 42, photos: 3, url: "https://www.eporner.com/pornstar/Stored-Star/",
+      topics: [{ name: "Mature", count: 1 }],
+      listings: [{
+        id: "storedvid01", title: "Stored Star Archive Scene", views: 777, rate: "4.5",
+        length_min: "09:15", length_sec: 555, added: "2026-01-10T10:00:00",
+        thumb: "https://cdn.example.com/stored/1.jpg",
+        url: "https://provider.example/storedvid01", embed: "https://provider.example/embed/storedvid01",
+        categories: [{ name: "Mature", slug: "mature" }],
+      }],
+      generatedAt: Date.now(),
+    };
+    const server = createServer((req, res) => {
+      if (req.url === "/performers/profiles/stored-star.json") {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify(storedProfile));
+        return;
+      }
+      res.statusCode = 404; res.end("{}");
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = server.address().port;
+      // Directory carries Stored Star (archive-only) beside Ada (snapshot).
+      const fixture = [
+        "export const GENERATED_AT = \"2026-12-01T00:00:00.000Z\";",
+        `export default ${JSON.stringify({
+          generatedAt: "2026-12-01T00:00:00.000Z", listings: [], categories: [],
+          performers: [
+            { id: 7, name: "Ada Stone", thumb: "https://cdn.example.com/profile/1.jpg", miss: false, checkedAt: Date.now() },
+            { id: 9, name: "Stored Star", thumb: "", miss: true, checkedAt: 0 },
+          ],
+          performerProfiles: [profile],
+        })};`,
+        "",
+      ].join("\n");
+      await writeFile(path.join(ROOT, "src", "snapshot.js"), fixture);
+      await run("node", ["scripts/prerender-shell.mjs"], {
+        cwd: ROOT,
+        env: {
+          ...process.env,
+          AFTERDARK_DIST: dist,
+          AFTERDARK_ARCHIVE_LISTINGS: "1",
+          AFTERDARK_ARCHIVE_URL: `http://127.0.0.1:${port}`,
+        },
+      });
+      const html = await readFile(path.join(dist, "performers", "stored-star", "index.html"), "utf8");
+      expect(html).toContain("<h1>Stored Star</h1>");
+      expect(html).toContain('href="/watch/stored-star-archive-scene-storedvid01/"');
+      expect(html).toContain("https://cdn.example.com/stored/1.jpg");
+      const sitemap = await readFile(path.join(dist, "sitemap.xml"), "utf8");
+      expect(sitemap).toContain("<loc>https://afterdark.hyper.co.ke/performers/stored-star/</loc>");
+      expect(sitemap).toContain("<loc>https://afterdark.hyper.co.ke/performers/ada-stone/</loc>");
+      expect(sitemap).toContain("<loc>https://afterdark.hyper.co.ke/performers/</loc>");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
