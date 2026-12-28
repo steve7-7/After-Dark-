@@ -256,6 +256,20 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     expect(watchHtml).toContain("aaaaaaaaaaa");
     expect(watchHtml).toContain("Related listings");
     expect(watchHtml).toContain('href="/watch/older-listing-bbbbbbbbbbb/"');
+    // Beyond the API facts, the watch page carries original archive-context
+    // analysis computed from this build's own index (rank under its lead
+    // topic, view percentile) — not provider copy.
+    expect(watchHtml).toContain("Archive context, computed from AfterDark's stored catalogue");
+    expect(watchHtml).toContain("stored listings under “Amateur” by recorded views");
+
+    // Populated hubs carry original, per-topic browsing notes (median
+    // runtime computed from the hub's own rows) and a meta description
+    // built from the same computed stats, so hubs differ in substance.
+    const amateurHubHtml = await read(dist, "category/amateur/index.html");
+    expect(amateurHubHtml).toContain("Browsing Amateur on AfterDark");
+    expect(amateurHubHtml).toContain(">Typical runtime<");
+    expect(amateurHubHtml).toContain("10m 5s (median across the listings baked into this hub)");
+    expect(amateurHubHtml).toContain("typical runtime 10m 5s");
 
     // Five core OG tags in <head> on every generated document. The only
     // exceptions: 404.html omits og:url by design (it must not claim an
