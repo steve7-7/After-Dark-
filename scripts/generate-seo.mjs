@@ -77,13 +77,14 @@ const HUB_PAGE_SIZE = 60;
 // rankTopicsForDepth in src/content.js, and the request budget below is what
 // bounds the whole run.
 //
-// On the default: with 108 hubs, the first round (page 1 everywhere) costs 108
-// and the tier plan asks for about 104 more, so 400 left roughly 190 requests
-// unused. 220 covers the tier plan with headroom while asking the provider for
-// far less. A malformed value must not silently disable the cap: Number("abc")
+// On the default: hubs are seeded from the stored archive first (see main),
+// so live requests now only fill archive gaps and deepen beyond the stored
+// rows. 120 still covers a fully archive-less build's first round across
+// ~108 hubs while asking the provider for far less than the old 220.
+// A malformed value must not silently disable the cap: Number("abc")
 // is NaN, every `spent >= NaN` comparison is false, and the build would run
 // unbounded — so a bad value falls back to the default and says so.
-const HUB_MAX_REQUESTS_DEFAULT = 220;
+const HUB_MAX_REQUESTS_DEFAULT = 120;
 function readRequestBudget() {
   const raw = process.env.AFTERDARK_MAX_REQUESTS;
   if (raw === undefined || raw === "") return HUB_MAX_REQUESTS_DEFAULT;
@@ -195,8 +196,13 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   // Phase 1 — every topic gets its first page before any topic gets a second.
   // A budget cut in this phase leaves some hubs empty; those pages stay
   // reachable with noindex,follow and stay out of sitemap.xml rather than
-  // inventing listings.
+  // inventing listings. Hubs already seeded with a full page from the
+  // stored archive skip the request entirely.
   for (const cat of categories) {
+    if ((byCategory.get(cat.slug) || []).length >= HUB_PAGE_SIZE) {
+      full.add(cat.slug);
+      continue;
+    }
     if (spent >= HUB_MAX_REQUESTS) {
       stopped = `request budget of ${HUB_MAX_REQUESTS} reached in the first round`;
       break;
@@ -207,11 +213,13 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   // Phase 2 — deepen in ranked order, each topic up to the depth it earned
   // (hubDepthTier). This is what actually buys the head of the list an archive:
   // an even split of the leftovers would leave every hub shallow, which is the
-  // problem tiering exists to solve.
+  // problem tiering exists to solve. Depth the archive seed already covers
+  // is not re-fetched: live paging resumes after the seeded pages.
   if (!stopped) {
     for (const cat of categories) {
       const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
-      for (let page = 2; page <= depth; page += 1) {
+      const seededPages = Math.floor((byCategory.get(cat.slug) || []).length / HUB_PAGE_SIZE);
+      for (let page = Math.max(2, seededPages + 1); page <= depth; page += 1) {
         if (!full.has(cat.slug)) break;
         if (spent >= HUB_MAX_REQUESTS) {
           stopped = `request budget of ${HUB_MAX_REQUESTS} reached while deepening page ${page}`;
@@ -554,6 +562,35 @@ async function main() {
   categories = rankTopicsForDepth(categories, archivedListings);
   categories.sort((a, b) => (a.rank || 0) - (b.rank || 0));
   console.log(`SEO: depth plan — ${categories.slice(0, 3).map((c) => `${c.name} (${c.depthPages}p)`).join(", ")}, ${categories.filter((c) => c.depthPages === 1).length} single-page topics`);
+  // Archive-first hub seeding: when the stored archive is available, each
+  // hub starts from the stored rows whose own topics name it, most-viewed
+  // first, up to the depth its tier earned. The live rounds below then only
+  // fill hubs the archive cannot cover and deepen past the stored rows —
+  // the same rows the offline build already ships, without spending a
+  // provider request per hub per deploy.
+  if (providerAvailable && archivedListings.length) {
+    const bySlug = new Map();
+    for (const v of archivedListings) {
+      for (const c of filterSafeTopics(v.categories || [])) {
+        const list = bySlug.get(c.slug) || [];
+        list.push(v);
+        bySlug.set(c.slug, list);
+      }
+    }
+    let seededHubs = 0;
+    for (const cat of categories) {
+      const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
+      const rows = (bySlug.get(cat.slug) || [])
+        .slice()
+        .sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))
+        .slice(0, depth * HUB_PAGE_SIZE);
+      if (!rows.length) continue;
+      seededHubs += 1;
+      byCategory.set(cat.slug, rows);
+      for (const v of rows) registerVideo(v, [cat.slug]);
+    }
+    console.log(`SEO: seeded ${seededHubs} hubs from the stored archive`);
+  }
   let hubBudget = { spent: 0, stopped: "" };
   if (providerAvailable) {
     hubBudget = await fetchHubRounds({ categories, byCategory, totals, log: console.log });
@@ -567,15 +604,21 @@ async function main() {
   // when the provider is unreachable.
   const byCollection = new Map();
   for (const col of COLLECTIONS) {
-    if (!providerAvailable) {
-      const matched = archivedListings.filter((v) => {
+    // Archive-first: stored rows matching this collection's keywords (in
+    // title or keyword text), most-viewed first — the same pool the
+    // provider-down build already ships. Live keyword searches only top up
+    // a collection the archive cannot fill to a full page on its own.
+    const archiveMatched = archivedListings
+      .filter((v) => {
         const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
         return col.keywords.some((kw) => haystack.includes(kw));
-      });
-      byCollection.set(col.slug, mergeCollectionResults([matched]).slice(0, 24));
+      })
+      .sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0));
+    if (!providerAvailable || archiveMatched.length >= 24) {
+      byCollection.set(col.slug, mergeCollectionResults([archiveMatched]).slice(0, 24));
       continue;
     }
-    const lists = [];
+    const lists = [archiveMatched];
     let colTotal = 0;
     for (const kw of col.keywords) {
       if (hubBudget.spent >= HUB_MAX_REQUESTS) break;

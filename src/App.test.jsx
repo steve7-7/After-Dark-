@@ -76,6 +76,28 @@ describe("core discovery flows", () => {
     await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Amateur", page: 1 })));
   });
 
+  it("renders a complete baked seed without calling the detail API", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    // A build-baked homepage pool row carrying title, embed and topics is a
+    // complete seed: the watch page renders from it with no live fetch.
+    const node = document.createElement("script");
+    node.id = "prerender-home-data";
+    node.type = "application/json";
+    node.textContent = JSON.stringify({
+      listings: [{ ...sampleVideo, embed: "https://example.test/embed/abcdefghijk", categories: [{ name: "BBW", slug: "bbw" }] }],
+      topics: [],
+    });
+    document.body.appendChild(node);
+    try {
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: /Sample listing/ });
+      expect(getVideoById).not.toHaveBeenCalled();
+    } finally {
+      node.remove();
+    }
+  });
+
   it("keeps a pinned watch listing and its canonical when the detail API fails", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/x5qpFrPD4CZ/");

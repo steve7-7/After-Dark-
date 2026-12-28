@@ -501,17 +501,38 @@ function profileListingCard(v) {
 }
 
 // Each collection has its own server-readable document, not a query facet.
-async function writeSortPages() {
+// Orders the stored archive can answer honestly (by added date, views,
+// rating and length) are ranked from the archive pool the homepage already
+// loaded — no provider request. Only the trending windows, which the
+// archive cannot express, still fetch live; without a pool every order
+// falls back to the live fetch as before.
+const POOL_SORTS = {
+  "latest": (a, b) => String(b.added || "").localeCompare(String(a.added || "")),
+  "most-popular": (a, b) => (Number(b.views) || 0) - (Number(a.views) || 0),
+  "top-rated": (a, b) => (parseFloat(b.rate) || 0) - (parseFloat(a.rate) || 0),
+  "longest": (a, b) => (Number(b.length_sec) || 0) - (Number(a.length_sec) || 0),
+  "shortest": (a, b) => (Number(a.length_sec) || 0) - (Number(b.length_sec) || 0),
+};
+async function writeSortPages(archivePool = []) {
   return Promise.all(SORTS.map(async ([order, label]) => {
     let listings = [];
-    try {
-      const params = new URLSearchParams({format: "json", query: "all", order, page: "1", per_page: "60", thumbs: "default"});
-      const response = await fetch(`${process.env.AFTERDARK_API || "https://www.eporner.com/api/v2"}/video/search/?${params}`, {signal: AbortSignal.timeout(5000)});
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      listings = Array.isArray(data.videos) ? data.videos : [];
-    } catch (error) {
-      console.warn(`prerender: ${order} unavailable: ${error.message}`);
+    const comparator = POOL_SORTS[order];
+    if (comparator && archivePool.length) {
+      listings = archivePool
+        .filter((v) => v && v.id && (order !== "shortest" || Number(v.length_sec) > 0))
+        .sort(comparator)
+        .slice(0, 60);
+    }
+    if (!listings.length) {
+      try {
+        const params = new URLSearchParams({format: "json", query: "all", order, page: "1", per_page: "60", thumbs: "default"});
+        const response = await fetch(`${process.env.AFTERDARK_API || "https://www.eporner.com/api/v2"}/video/search/?${params}`, {signal: AbortSignal.timeout(5000)});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        listings = Array.isArray(data.videos) ? data.videos : [];
+      } catch (error) {
+        console.warn(`prerender: ${order} unavailable: ${error.message}`);
+      }
     }
     const canonical = `${BASE}/videos/${order}/`;
     const populated = listings.length > 0;
@@ -993,7 +1014,7 @@ async function main() {
   // client-rendered, so it needs its own static HTML to be indexable.
   const browseTopics = homeTopics;
   const populatedHubs = await findPopulatedCategorySlugs(browseTopics.map((t) => t.slug));
-  const sortResults = await writeSortPages();
+  const sortResults = await writeSortPages(listings);
 
   const browseLinks = await writeBrowsePage(browseTopics, populatedHubs, sortResults);
   console.log(`prerender: /browse written with ${browseLinks} topic links`);

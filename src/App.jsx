@@ -296,6 +296,8 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
   const [retry,setRetry]=useState(0);
   const seen=useRef(new Set());
   const requestId=useRef(0);
+  const sectionRef=useRef(null);
+  const startedRef=useRef(false);
 
   async function fetchPage(nextPage,{append=false}={}){
     if(!query)return;
@@ -322,12 +324,27 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
     }
   }
 
-  useEffect(()=>{seen.current=new Set();setVideos([]);setPage(1);fetchPage(1);},[query,order,retry]);
+  useEffect(()=>{seen.current=new Set();setVideos([]);setPage(1);startedRef.current=false;},[query,order,retry]);
+  // Defer the first fetch until the strip approaches the viewport: most
+  // watch-page visits never scroll to it, and those should cost the
+  // provider no request at all. Environments without IntersectionObserver
+  // (tests, very old browsers) fetch immediately, as before.
+  useEffect(()=>{
+    if(startedRef.current)return undefined;
+    const start=()=>{if(startedRef.current)return;startedRef.current=true;fetchPage(1);};
+    const el=sectionRef.current;
+    if(!el||typeof IntersectionObserver==="undefined"){start();return undefined;}
+    const io=new IntersectionObserver((entries)=>{
+      if(entries.some((e)=>e.isIntersecting)){io.disconnect();start();}
+    },{rootMargin:"600px"});
+    io.observe(el);
+    return ()=>io.disconnect();
+  },[query,order,retry]);
 
   function pick(name){setCategory(name);setQuery(name);}
   const canLoadMore=page<totalPages&&videos.length>0&&!loading;
 
-  return <section className="related-section" aria-labelledby="related-title">
+  return <section ref={sectionRef} className="related-section" aria-labelledby="related-title">
     <div className="section-heading related-heading">
       <div>
         <span className="eyebrow">KEEP WATCHING</span>
@@ -413,6 +430,13 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   useEffect(() => {
     let active = true;
     setLoading(!fallback); setVideo(fallback); setError(""); setPlaying(false);
+    // A complete build-baked seed (title, embed and topics) already carries
+    // everything this page renders — hosted mediaUrl included — so skip the
+    // live detail fetch entirely. Incomplete seeds still refresh live.
+    if (fallback?.title && fallback?.embed && fallback?.categories?.length) {
+      setLoading(false);
+      return () => { active = false; };
+    }
     getVideoById(id).then((v) => {
       if (!active) return;
       const listing = v?.id === id && v.title ? mergeWatchListing(fallback, v) : fallback;
@@ -1104,7 +1128,10 @@ export default function App() {
   useEffect(() => {
     if (!ageOk || route.page !== "home" || homeStarted.current) return;
     homeStarted.current = true;
-    loadCategories();
+    // The baked topics already seed the category state (top topics plus the
+    // editorial collections), so the live /categories/ refresh is only
+    // needed when the build baked none — or via the error panel's retry.
+    if (!bakedHome.topics.length) loadCategories();
     if (requestId.current) return; // the search or history handler already started a request
     const params = new URLSearchParams(window.location.search);
     const term = (params.get("q") || "").trim();
