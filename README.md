@@ -34,6 +34,7 @@ npm run build
 # 1. vite build                  -> dist/ assets and the app shell
 # 2. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
 # 3. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
+# 4. scripts/check-seo.mjs       -> fails the build on canonical/noindex/sitemap violations
 # Build-time fallback data (homepage listings, directory, profiles, topic
 # page-1s) is read from the stored archive on the videos-data branch and
 # embedded in the prerendered documents — there is no snapshot bundle.
