@@ -182,8 +182,11 @@ export function buildVideoSitemapXml(entries = []) {
     if (embed) {
       parts.push(`      <video:player_loc allow_embed="${entry.allowEmbed === false ? "no" : "yes"}">${escapeXml(embed)}</video:player_loc>`);
     }
+    // Google accepts durations of 1..28800 seconds (8 hours) only; anything
+    // longer (compilations run to 11h+) omits the optional tag instead of
+    // invalidating the entry in Search Console.
     const duration = Math.trunc(Number(entry.durationSec));
-    if (Number.isFinite(duration) && duration > 0) {
+    if (Number.isFinite(duration) && duration >= 1 && duration <= 28800) {
       parts.push(`      <video:duration>${duration}</video:duration>`);
     }
     const publicationDate = String(entry.publicationDate || "").trim();

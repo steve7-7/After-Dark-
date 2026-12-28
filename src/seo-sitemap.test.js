@@ -605,6 +605,19 @@ describe("buildVideoSitemapXml", () => {
     expect(title).toHaveLength(2048);
   });
 
+  it("only emits durations inside Google's 1..28800 second range", () => {
+    // 8 hours is the ceiling: compilations longer than that (the archive
+    // holds 11h+ listings) must omit the optional tag, not invalidate
+    // the entry — Search Console rejects the whole value.
+    const atCeiling = buildVideoSitemapXml([entry({ durationSec: 28800 })]);
+    expect(atCeiling).toContain("<video:duration>28800</video:duration>");
+    const overCeiling = buildVideoSitemapXml([entry({ durationSec: 41799 })]);
+    expect(overCeiling).not.toContain("<video:duration>");
+    expect(overCeiling).toContain("<video:video>"); // entry itself survives
+    const fractional = buildVideoSitemapXml([entry({ durationSec: 600.9 })]);
+    expect(fractional).toContain("<video:duration>600</video:duration>");
+  });
+
   it("escapes XML and honours allow_embed=no", () => {
     const xml = buildVideoSitemapXml([entry({
       title: 'A <B> & "C"',
