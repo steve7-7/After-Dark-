@@ -24,6 +24,8 @@ import {
   appendSitemapUrls, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage,
   removeSitemapUrls, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
+import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
+import { hostedMediaUrl } from "./lib/media.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
@@ -35,6 +37,26 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Overridable so the prerenderer can be exercised against a fixture build.
 const DIST = process.env.AFTERDARK_DIST || path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
+
+// Hosted thumbnails staged by generate-seo.mjs into dist/thumbs/ (from the
+// videos-data checkout the deploy workflow provides). Collected in main()
+// before any archive row is mapped; rows without a staged copy keep their
+// provider thumbnail URL.
+let hostedThumbSet = new Set();
+const hostedThumbSrc = (row) => hostedThumbUrl(row, hostedThumbSet, BASE);
+// Listing id -> hosted thumbnail URL, filled while the homepage archive
+// rows are mapped. Stored performer profiles carry their own listing
+// copies without thumbFile, so profile cards resolve through this map.
+const hostedThumbById = new Map();
+
+// Hosted playback, same gate as generate-seo.mjs: archive rows marked
+// mediaStatus "hosted" resolve against AFTERDARK_MEDIA_BASE; unset means
+// embed-only everywhere (the pre-hosted behaviour).
+const MEDIA_BASE = process.env.AFTERDARK_MEDIA_BASE || "";
+const hostedMediaSrc = (row) => hostedMediaUrl(row, MEDIA_BASE);
+// Listing id -> hosted media URL, for stored profile copies that carry
+// no media fields of their own (same pattern as hostedThumbById).
+const hostedMediaById = new Map();
 
 const esc = (s = "") =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -479,17 +501,38 @@ function profileListingCard(v) {
 }
 
 // Each collection has its own server-readable document, not a query facet.
-async function writeSortPages() {
+// Orders the stored archive can answer honestly (by added date, views,
+// rating and length) are ranked from the archive pool the homepage already
+// loaded — no provider request. Only the trending windows, which the
+// archive cannot express, still fetch live; without a pool every order
+// falls back to the live fetch as before.
+const POOL_SORTS = {
+  "latest": (a, b) => String(b.added || "").localeCompare(String(a.added || "")),
+  "most-popular": (a, b) => (Number(b.views) || 0) - (Number(a.views) || 0),
+  "top-rated": (a, b) => (parseFloat(b.rate) || 0) - (parseFloat(a.rate) || 0),
+  "longest": (a, b) => (Number(b.length_sec) || 0) - (Number(a.length_sec) || 0),
+  "shortest": (a, b) => (Number(a.length_sec) || 0) - (Number(b.length_sec) || 0),
+};
+async function writeSortPages(archivePool = []) {
   return Promise.all(SORTS.map(async ([order, label]) => {
     let listings = [];
-    try {
-      const params = new URLSearchParams({format: "json", query: "all", order, page: "1", per_page: "60", thumbs: "default"});
-      const response = await fetch(`${process.env.AFTERDARK_API || "https://www.eporner.com/api/v2"}/video/search/?${params}`, {signal: AbortSignal.timeout(5000)});
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      listings = Array.isArray(data.videos) ? data.videos : [];
-    } catch (error) {
-      console.warn(`prerender: ${order} unavailable: ${error.message}`);
+    const comparator = POOL_SORTS[order];
+    if (comparator && archivePool.length) {
+      listings = archivePool
+        .filter((v) => v && v.id && (order !== "shortest" || Number(v.length_sec) > 0))
+        .sort(comparator)
+        .slice(0, 60);
+    }
+    if (!listings.length) {
+      try {
+        const params = new URLSearchParams({format: "json", query: "all", order, page: "1", per_page: "60", thumbs: "default"});
+        const response = await fetch(`${process.env.AFTERDARK_API || "https://www.eporner.com/api/v2"}/video/search/?${params}`, {signal: AbortSignal.timeout(5000)});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        listings = Array.isArray(data.videos) ? data.videos : [];
+      } catch (error) {
+        console.warn(`prerender: ${order} unavailable: ${error.message}`);
+      }
     }
     const canonical = `${BASE}/videos/${order}/`;
     const populated = listings.length > 0;
@@ -557,6 +600,10 @@ async function fetchArchiveDirectory() {
 const archiveRowToHomeListing = (row) => {
   const id = String(row?.id || "").trim();
   if (!/^[A-Za-z0-9]{11}$/.test(id) || !row?.title) return null;
+  const hosted = hostedThumbSrc(row);
+  if (hosted) hostedThumbById.set(id, hosted);
+  const hostedMedia = hostedMediaSrc(row);
+  if (hostedMedia) hostedMediaById.set(id, hostedMedia);
   return {
     id,
     title: String(row.title).slice(0, 160),
@@ -573,7 +620,13 @@ const archiveRowToHomeListing = (row) => {
     embed: row.embed || "",
     pornstars: Array.isArray(row.pornstars) ? row.pornstars : [],
     quality: row.quality && typeof row.quality === "object" ? row.quality : null,
-    default_thumb: { src: row.thumb || row.default_thumb?.src || "" },
+    thumbFile: row.thumbFile || "",
+    mediaFile: row.mediaFile || "",
+    mediaKind: row.mediaKind || "",
+    mediaBytes: Number(row.mediaBytes) || 0,
+    mediaStatus: row.mediaStatus || "",
+    mediaUrl: hostedMediaSrc(row) || "",
+    default_thumb: { src: hostedThumbSrc(row) || row.thumb || row.default_thumb?.src || "" },
   };
 };
 
@@ -653,7 +706,7 @@ async function writePerformerProfilePages(profiles) {
     // Archive rows carry `thumb`; normalise to default_thumb for the cards.
     const listings = (Array.isArray(p.listings) ? p.listings : []).map((v) => ({
       ...v,
-      default_thumb: v.default_thumb?.src ? v.default_thumb : { src: v.thumb || "" },
+      default_thumb: v.default_thumb?.src ? v.default_thumb : { src: hostedThumbSrc(v) || hostedThumbById.get(String(v.id || "")) || v.thumb || "" },
     }));
     const photos = listings.map((v) => v.default_thumb?.src).filter(Boolean);
     const topics = Array.isArray(p.topics) ? p.topics : [];
@@ -683,6 +736,7 @@ async function writePerformerProfilePages(profiles) {
         pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
         quality: v.quality && typeof v.quality === "object" ? v.quality : null,
         thumb: v.default_thumb?.src || "",
+        mediaUrl: v.mediaUrl || hostedMediaSrc(v) || hostedMediaById.get(String(v.id || "")) || "",
       })),
     };
     const facts = [
@@ -869,6 +923,11 @@ async function main() {
     console.warn('prerender: restored missing <meta name="rating" content="adult"> in dist/index.html');
   }
 
+  hostedThumbSet = await collectThumbFiles(path.join(DIST, "thumbs"));
+  if (hostedThumbSet.size) {
+    console.log(`prerender: ${hostedThumbSet.size} hosted thumbnails available under /thumbs/`);
+  }
+
   // Homepage listings come from the stored archive itself; when it is
   // unreadable or empty the shell falls back to topic cards.
   let listings = [];
@@ -913,6 +972,7 @@ async function main() {
       pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
       quality: v.quality && typeof v.quality === "object" ? v.quality : null,
       thumb: v.default_thumb?.src || "",
+      mediaUrl: v.mediaUrl || hostedMediaSrc(v) || "",
     })),
     topics: [
       ...homeTopics.slice(0, 24).map((t) => ({
@@ -954,7 +1014,7 @@ async function main() {
   // client-rendered, so it needs its own static HTML to be indexable.
   const browseTopics = homeTopics;
   const populatedHubs = await findPopulatedCategorySlugs(browseTopics.map((t) => t.slug));
-  const sortResults = await writeSortPages();
+  const sortResults = await writeSortPages(listings);
 
   const browseLinks = await writeBrowsePage(browseTopics, populatedHubs, sortResults);
   console.log(`prerender: /browse written with ${browseLinks} topic links`);

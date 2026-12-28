@@ -92,6 +92,7 @@ h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.02em;margin:8px 0 6px}
 .watch-poster.is-unavailable{cursor:default}
 button.watch-poster{padding:0;font:inherit;cursor:pointer}
 .player-frame{width:100%;aspect-ratio:16/9;display:block;border:1px solid var(--line);border-radius:12px;background:#000;margin:14px 0}
+video.player-frame{object-fit:contain}
 .watch-source-note{color:var(--muted);font-size:13px;margin:-6px 0 14px}
 .player-overlay{position:fixed;inset:0;z-index:70;display:grid;place-items:center;background:rgba(3,3,5,.88);padding:18px}
 .player-overlay[hidden]{display:none}

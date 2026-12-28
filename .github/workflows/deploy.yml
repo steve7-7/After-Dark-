@@ -20,6 +20,19 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      # Hosted listing thumbnails live on the videos-data branch (written
+      # by the archive sweep). Check just that folder out; the SEO build
+      # stages it into dist/thumbs/ so Pages serves our own copies.
+      # Non-fatal: without it the build falls back to provider URLs.
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: videos-data
+          path: .videos-data
+          sparse-checkout: |
+            data/videos/thumbs
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -30,6 +43,12 @@ jobs:
           CHATURBATE_MODE: browser
           CHATURBATE_WM: xrPIB
           CHATURBATE_PROGRAM: revshare
+          AFTERDARK_THUMBS_DIR: ${{ github.workspace }}/.videos-data/data/videos/thumbs
+          # Public base for hosted media files (rows marked mediaStatus
+          # "hosted"). Empty until a media CDN/bucket is configured as the
+          # repo variable AFTERDARK_MEDIA_BASE; every listing then keeps
+          # the provider embed, exactly as before hosted playback existed.
+          AFTERDARK_MEDIA_BASE: ${{ vars.AFTERDARK_MEDIA_BASE }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

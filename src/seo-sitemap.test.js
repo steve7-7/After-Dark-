@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
-  ADULT_RATING_TAG, appendSitemapUrls, buildSitemapXml, ensureAdultRating,
+  ADULT_RATING_TAG, appendSitemapUrls, buildSitemapXml, buildVideoSitemapXml, ensureAdultRating,
   hasAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, normaliseLastmod,
   removeSitemapUrls, setRobotsMeta,
 } from "../scripts/lib/seo-policy.mjs";
@@ -544,5 +544,100 @@ describe("backlink readiness, internal linking & editorial collections", () => {
     } finally {
       await new Promise((resolve) => popServer.close(resolve));
     }
+  });
+});
+
+describe("buildVideoSitemapXml", () => {
+  const entry = (overrides = {}) => ({
+    loc: "https://afterdark.hyper.co.ke/watch/clip-AAAAAAAAAAA/",
+    thumbnail: "https://afterdark.hyper.co.ke/thumbs/AA/AAAAAAAAAAA.jpg",
+    title: "A Clip",
+    description: "A clip. 12 views. Adults only, 18+.",
+    embed: "https://www.eporner.com/embed/AAAAAAAAAAA/",
+    durationSec: 600,
+    publicationDate: "2026-01-15T10:00:00Z",
+    tags: ["mature", " harbour "],
+    ...overrides,
+  });
+
+  it("declares the video extension with the required fields", () => {
+    const xml = buildVideoSitemapXml([entry()]);
+    expect(xml).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.0">');
+    expect(xml).toContain("<loc>https://afterdark.hyper.co.ke/watch/clip-AAAAAAAAAAA/</loc>");
+    expect(xml).toContain("<video:thumbnail_loc>https://afterdark.hyper.co.ke/thumbs/AA/AAAAAAAAAAA.jpg</video:thumbnail_loc>");
+    expect(xml).toContain("<video:title>A Clip</video:title>");
+    expect(xml).toContain('<video:player_loc allow_embed="yes">https://www.eporner.com/embed/AAAAAAAAAAA/</video:player_loc>');
+    expect(xml).toContain("<video:duration>600</video:duration>");
+    expect(xml).toContain("<video:publication_date>2026-01-15T10:00:00Z</video:publication_date>");
+    expect(xml).toContain("<video:tag>mature</video:tag>");
+    expect(xml).toContain("<video:tag>harbour</video:tag>");
+    expect(xml).toContain("<video:family_friendly>no</video:family_friendly>");
+  });
+
+  it("drops entries missing a required field instead of emitting them invalid", () => {
+    const xml = buildVideoSitemapXml([
+      entry({ loc: "https://afterdark.hyper.co.ke/watch/no-thumb-BBBBBBBBBBB/", thumbnail: "" }),
+      entry({ loc: "https://afterdark.hyper.co.ke/watch/no-embed-CCCCCCCCCCC/", embed: "" }),
+      entry({ loc: "https://afterdark.hyper.co.ke/watch/no-title-DDDDDDDDDDD/", title: "  " }),
+      entry({ loc: "https://afterdark.hyper.co.ke/watch/no-desc-EEEEEEEEEEE/", description: "" }),
+      entry(),
+      entry(), // duplicate loc: emitted once
+    ]);
+    expect(xml.match(/<video:video>/g)).toHaveLength(1);
+    expect(xml).not.toContain("no-thumb");
+    expect(xml).not.toContain("no-embed");
+    expect(xml).not.toContain("no-title");
+    expect(xml).not.toContain("no-desc");
+  });
+
+  it("omits optional fields when absent and truncates overlong values", () => {
+    const xml = buildVideoSitemapXml([entry({
+      durationSec: 0,
+      publicationDate: "",
+      title: "T".repeat(3000),
+      tags: Array.from({ length: 40 }, (_, i) => `tag-${i}`),
+    })]);
+    expect(xml).not.toContain("<video:duration>");
+    expect(xml).not.toContain("<video:publication_date>");
+    expect([...xml.matchAll(/<video:tag>tag-(\d+)<\/video:tag>/g)].map((m) => m[1]))
+      .toEqual(Array.from({ length: 32 }, (_, i) => String(i)));
+    const title = xml.match(/<video:title>([^<]*)<\/video:title>/)?.[1];
+    expect(title).toHaveLength(2048);
+  });
+
+  it("escapes XML and honours allow_embed=no", () => {
+    const xml = buildVideoSitemapXml([entry({
+      title: 'A <B> & "C"',
+      embed: "https://embed.example/watch?a=1&b=2",
+      allowEmbed: false,
+    })]);
+    expect(xml).toContain("<video:title>A &lt;B&gt; &amp; &quot;C&quot;</video:title>");
+    expect(xml).toContain('<video:player_loc allow_embed="no">https://embed.example/watch?a=1&amp;b=2</video:player_loc>');
+  });
+
+  it("declares a hosted copy via content_loc, with no player_loc needed", () => {
+    const xml = buildVideoSitemapXml([entry({
+      embed: "",
+      content: "https://media.example/videos/AA/AAAAAAAAAAA/source.mp4",
+    })]);
+    expect(xml).toContain("<video:content_loc>https://media.example/videos/AA/AAAAAAAAAAA/source.mp4</video:content_loc>");
+    expect(xml).not.toContain("<video:player_loc");
+  });
+
+  it("can declare both locators, and drops an entry with neither", () => {
+    const both = buildVideoSitemapXml([entry({
+      content: "https://media.example/videos/AA/AAAAAAAAAAA/source.mp4",
+    })]);
+    expect(both).toContain("<video:content_loc>");
+    expect(both).toContain("<video:player_loc");
+    const neither = buildVideoSitemapXml([entry({ embed: "", content: "" })]);
+    expect(neither).not.toContain("<url>");
+  });
+
+  it("renders a valid empty urlset when nothing can be declared", () => {
+    const xml = buildVideoSitemapXml([]);
+    expect(xml).toContain('xmlns:video="http://www.google.com/schemas/sitemap-video/1.0"');
+    expect(xml).not.toContain("<url>");
+    expect(xml.trim().endsWith("</urlset>")).toBe(true);
   });
 });

@@ -76,6 +76,28 @@ describe("core discovery flows", () => {
     await waitFor(() => expect(searchVideos).toHaveBeenLastCalledWith(expect.objectContaining({ query: "Amateur", page: 1 })));
   });
 
+  it("renders a complete baked seed without calling the detail API", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    // A build-baked homepage pool row carrying title, embed and topics is a
+    // complete seed: the watch page renders from it with no live fetch.
+    const node = document.createElement("script");
+    node.id = "prerender-home-data";
+    node.type = "application/json";
+    node.textContent = JSON.stringify({
+      listings: [{ ...sampleVideo, embed: "https://example.test/embed/abcdefghijk", categories: [{ name: "BBW", slug: "bbw" }] }],
+      topics: [],
+    });
+    document.body.appendChild(node);
+    try {
+      render(<App />);
+      await screen.findByRole("heading", { level: 1, name: /Sample listing/ });
+      expect(getVideoById).not.toHaveBeenCalled();
+    } finally {
+      node.remove();
+    }
+  });
+
   it("keeps a pinned watch listing and its canonical when the detail API fails", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/x5qpFrPD4CZ/");
@@ -125,6 +147,45 @@ describe("core discovery flows", () => {
     // A keyword that is a real topic hub links to the hub, not search.
     expect(container.querySelector('.keyword-list a[href="/category/mature/"]')).toBeTruthy();
     expect(screen.queryByText("Catalogue offline")).toBeNull();
+  });
+
+  it("plays hosted media in the modal instead of the provider embed when the listing carries mediaUrl", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({
+      ...sampleVideo,
+      embed: "https://www.eporner.com/embed/abcdefghijk/",
+      mediaUrl: "https://media.example/videos/ab/abcdefghijk/source.mp4",
+      categories: [{ id: "cat-1", name: "BBW" }],
+    });
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { level: 1, name: /Sample listing/ });
+    const poster = container.querySelector("button.watch-poster");
+    expect(poster).toBeTruthy();
+    // Nothing playable loads before Play is pressed.
+    expect(container.querySelector("video.player-frame")).toBeNull();
+    expect(container.querySelector("iframe.player-frame")).toBeNull();
+    await userEvent.click(poster);
+    // The hosted file plays; the provider embed is not generated at all.
+    expect(container.querySelector("video.player-frame")?.getAttribute("src"))
+      .toBe("https://media.example/videos/ab/abcdefghijk/source.mp4");
+    expect(container.querySelector("iframe.player-frame")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(container.querySelector(".player-overlay")).toBeNull();
+    expect(container.querySelector("video.player-frame")).toBeNull();
+  });
+
+  it("restores the homepage canonical when arriving home without one in the DOM", async () => {
+    // Simulate client-side arrival home after a page component created
+    // and then removed its canonical link (SPA fallback shells ship
+    // without one in the initial HTML at all).
+    document.head.querySelector('link[rel="canonical"]')?.remove();
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    await waitFor(() => expect(
+      document.head.querySelector('link[rel="canonical"]')?.getAttribute("href"),
+    ).toBe("https://afterdark.hyper.co.ke/"));
   });
 
   it("never repeats the current listing in its related grid", async () => {

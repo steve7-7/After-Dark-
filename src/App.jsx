@@ -296,6 +296,8 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
   const [retry,setRetry]=useState(0);
   const seen=useRef(new Set());
   const requestId=useRef(0);
+  const sectionRef=useRef(null);
+  const startedRef=useRef(false);
 
   async function fetchPage(nextPage,{append=false}={}){
     if(!query)return;
@@ -322,12 +324,27 @@ function RelatedListings({ video, savedIds, toggleSave, ageOk }) {
     }
   }
 
-  useEffect(()=>{seen.current=new Set();setVideos([]);setPage(1);fetchPage(1);},[query,order,retry]);
+  useEffect(()=>{seen.current=new Set();setVideos([]);setPage(1);startedRef.current=false;},[query,order,retry]);
+  // Defer the first fetch until the strip approaches the viewport: most
+  // watch-page visits never scroll to it, and those should cost the
+  // provider no request at all. Environments without IntersectionObserver
+  // (tests, very old browsers) fetch immediately, as before.
+  useEffect(()=>{
+    if(startedRef.current)return undefined;
+    const start=()=>{if(startedRef.current)return;startedRef.current=true;fetchPage(1);};
+    const el=sectionRef.current;
+    if(!el||typeof IntersectionObserver==="undefined"){start();return undefined;}
+    const io=new IntersectionObserver((entries)=>{
+      if(entries.some((e)=>e.isIntersecting)){io.disconnect();start();}
+    },{rootMargin:"600px"});
+    io.observe(el);
+    return ()=>io.disconnect();
+  },[query,order,retry]);
 
   function pick(name){setCategory(name);setQuery(name);}
   const canLoadMore=page<totalPages&&videos.length>0&&!loading;
 
-  return <section className="related-section" aria-labelledby="related-title">
+  return <section ref={sectionRef} className="related-section" aria-labelledby="related-title">
     <div className="section-heading related-heading">
       <div>
         <span className="eyebrow">KEEP WATCHING</span>
@@ -401,12 +418,25 @@ function setRobotsMetaTag(content) {
 }
 
 function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
-  const fallback = pinnedWatchListing(id);
+  // Seed from the pinned listing or the build-baked homepage pool (which
+  // carries any hosted mediaUrl); the live fetch below merges over it and
+  // never blanks fields it does not supply.
+  const fallback = useMemo(
+    () => pinnedWatchListing(id) || initialHomeListings().find((v) => v.id === id) || null,
+    [id],
+  );
   const [video,setVideo]=useState(fallback), [loading,setLoading]=useState(!fallback), [error,setError]=useState("");
   const [playing,setPlaying]=useState(false);
   useEffect(() => {
     let active = true;
     setLoading(!fallback); setVideo(fallback); setError(""); setPlaying(false);
+    // A complete build-baked seed (title, embed and topics) already carries
+    // everything this page renders — hosted mediaUrl included — so skip the
+    // live detail fetch entirely. Incomplete seeds still refresh live.
+    if (fallback?.title && fallback?.embed && fallback?.categories?.length) {
+      setLoading(false);
+      return () => { active = false; };
+    }
     getVideoById(id).then((v) => {
       if (!active) return;
       const listing = v?.id === id && v.title ? mergeWatchListing(fallback, v) : fallback;
@@ -489,14 +519,16 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     topics: categories.map((c) => c.name),
   });
   const durationText = formatListingDuration(video);
-  // In-page play without the embed appearing on the player card: the poster
-  // button carries only the listing ID; pressing Play generates the
-  // provider embed iframe inside a modal overlay (from the `embed` URL
-  // already in memory) and closing the modal removes it again. The source
-  // listing stays linked below the poster as the secondary path, and is
-  // the only path when a listing carries no embed URL.
+  // In-page play without anything appearing on the player card: the poster
+  // button carries only the listing ID; pressing Play opens a modal
+  // overlay with our hosted media file (<video>) when the listing has
+  // one, else the provider embed iframe generated from the `embed` URL
+  // already in memory. Closing the modal unmounts the player again. The
+  // source listing stays linked below the poster as the secondary path,
+  // and is the only path when neither hosted media nor embed exists.
   const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
   const embedUrl = /^https?:\/\//i.test(video.embed || "") ? video.embed : "";
+  const mediaUrl = /^https?:\/\//i.test(video.mediaUrl || "") ? video.mediaUrl : "";
   const poster = video.default_thumb?.src || video.thumb || "";
   const posterAlt = listingImageAlt(video);
   const knownTopicSlugs = new Set(
@@ -515,7 +547,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
             ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
             : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
         })}</div>}
-        {embedUrl ? (
+        {(mediaUrl || embedUrl) ? (
           <div className="watch-play">
             <button type="button" className="watch-poster" data-video-id={video.id} onClick={()=>setPlaying(true)} aria-label={`Play “${video.title}” on AfterDark`}>
               {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
@@ -527,7 +559,11 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
               <div className="player-overlay" role="dialog" aria-modal="true" aria-label={`Play “${video.title}”`} onClick={(e)=>{ if(e.target===e.currentTarget) setPlaying(false); }}>
                 <div className="player-modal">
                   <button type="button" className="player-close" onClick={()=>setPlaying(false)} aria-label="Close player" autoFocus><X size={18}/></button>
-                  <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+                  {mediaUrl ? (
+                    <video className="player-frame" src={mediaUrl} poster={poster || undefined} controls playsInline preload="metadata"/>
+                  ) : (
+                    <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+                  )}
                 </div>
               </div>
             )}
@@ -956,6 +992,22 @@ export default function App() {
     if (route.page === "home") return setRobotsMetaTag("index,follow,max-image-preview:large");
     return undefined;
   }, [route.page]);
+  // The homepage's canonical normally ships in the HTML source. But SPA
+  // fallback shells ship without one (Google's preferred pattern for
+  // JS-set canonicals), and page components that create the link remove
+  // it again on unmount — so arriving home by client-side navigation
+  // could otherwise leave the page with no canonical at all. Re-create
+  // the homepage canonical whenever it's absent here.
+  useEffect(() => {
+    if (route.page !== "home") return undefined;
+    let node = document.head.querySelector('link[rel="canonical"]');
+    if (node) return undefined;
+    node = document.createElement("link");
+    node.setAttribute("rel", "canonical");
+    node.setAttribute("href", `${SITE.baseUrl}/`);
+    document.head.appendChild(node);
+    return () => { node.remove(); };
+  }, [route.page]);
   const [videos,setVideos]=useState(()=>bakedHome.listings),[categories,setCategories]=useState(()=>bakedHome.topics),[categoriesError,setCategoriesError]=useState("");
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
   const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(()=>bakedHome.listings.length);
@@ -1076,7 +1128,10 @@ export default function App() {
   useEffect(() => {
     if (!ageOk || route.page !== "home" || homeStarted.current) return;
     homeStarted.current = true;
-    loadCategories();
+    // The baked topics already seed the category state (top topics plus the
+    // editorial collections), so the live /categories/ refresh is only
+    // needed when the build baked none — or via the error panel's retry.
+    if (!bakedHome.topics.length) loadCategories();
     if (requestId.current) return; // the search or history handler already started a request
     const params = new URLSearchParams(window.location.search);
     const term = (params.get("q") || "").trim();

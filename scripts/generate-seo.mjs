@@ -9,7 +9,7 @@
 // Plus a fresh sitemap.xml (home + static + categories + watch pages) and robots.txt.
 // Usage: node scripts/generate-seo.mjs   (runs after `vite build`)
 
-import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -22,8 +22,11 @@ import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
 import { PINNED_WATCH_LISTINGS, mergeWatchListing, watchPath, watchSlugSegment } from "../src/watch-index.js";
 import {
-  buildSitemapXml, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, setRobotsMeta,
+  buildSitemapXml, buildVideoSitemapXml, ensureAdultRating, hasTemplatePlaceholders,
+  isIndexableStaticPage, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
+import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
+import { hostedMediaUrl } from "./lib/media.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // DIST and API are overridable so the generator can be exercised against a
@@ -31,6 +34,35 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = process.env.AFTERDARK_DIST || path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
 const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
+
+// Hosted listing thumbnails: the sweeper mirrors each listing's thumbnail
+// into the videos-data branch (thumbs/<shard>/<id>.<ext>, named by the
+// row's `thumbFile`). The deploy workflow checks that folder out and
+// points AFTERDARK_THUMBS_DIR at it; staging copies it into dist/thumbs/
+// so GitHub Pages serves the images from our own domain. Rows without a
+// staged copy keep their provider thumbnail URL.
+const THUMBS_DIR = process.env.AFTERDARK_THUMBS_DIR || "";
+let hostedThumbSet = new Set();
+const hostedThumbSrc = (row) => hostedThumbUrl(row, hostedThumbSet, BASE);
+
+// Hosted playback: rows marked mediaStatus "hosted" carry a mediaFile key
+// into object storage; AFTERDARK_MEDIA_BASE is that storage's public base
+// (e.g. https://media.example/videos). Unset means nothing resolves and
+// every listing keeps the provider embed — the pre-hosted behaviour.
+const MEDIA_BASE = process.env.AFTERDARK_MEDIA_BASE || "";
+const hostedMediaSrc = (row) => hostedMediaUrl(row, MEDIA_BASE);
+
+async function prepareHostedThumbs() {
+  if (!THUMBS_DIR) return;
+  try {
+    await cp(THUMBS_DIR, path.join(DIST, "thumbs"), { recursive: true });
+    hostedThumbSet = await collectThumbFiles(path.join(DIST, "thumbs"));
+    console.log(`SEO: staged ${hostedThumbSet.size} hosted thumbnails under /thumbs/`);
+  } catch (err) {
+    console.warn(`SEO: hosted thumbnails unavailable (${err.message}); using provider thumbnail URLs`);
+    hostedThumbSet = new Set();
+  }
+}
 
 // Hub pagination. Page 1 keeps /category/<slug>/ so existing links and the
 // canonical stay put; extra pages are real static documents. Beyond the baked
@@ -45,13 +77,14 @@ const HUB_PAGE_SIZE = 60;
 // rankTopicsForDepth in src/content.js, and the request budget below is what
 // bounds the whole run.
 //
-// On the default: with 108 hubs, the first round (page 1 everywhere) costs 108
-// and the tier plan asks for about 104 more, so 400 left roughly 190 requests
-// unused. 220 covers the tier plan with headroom while asking the provider for
-// far less. A malformed value must not silently disable the cap: Number("abc")
+// On the default: hubs are seeded from the stored archive first (see main),
+// so live requests now only fill archive gaps and deepen beyond the stored
+// rows. 120 still covers a fully archive-less build's first round across
+// ~108 hubs while asking the provider for far less than the old 220.
+// A malformed value must not silently disable the cap: Number("abc")
 // is NaN, every `spent >= NaN` comparison is false, and the build would run
 // unbounded — so a bad value falls back to the default and says so.
-const HUB_MAX_REQUESTS_DEFAULT = 220;
+const HUB_MAX_REQUESTS_DEFAULT = 120;
 function readRequestBudget() {
   const raw = process.env.AFTERDARK_MAX_REQUESTS;
   if (raw === undefined || raw === "") return HUB_MAX_REQUESTS_DEFAULT;
@@ -104,6 +137,18 @@ const listingDate = (value) => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : "";
 };
 
+// Full W3C datetime for the video sitemap's publication_date: the
+// provider's own timestamp when it has a valid time part, else midnight
+// UTC on the publish date. Provider times are treated as UTC, matching
+// listingDate's parse above.
+const publicationDateOf = (value) => {
+  const date = listingDate(value);
+  if (!date) return "";
+  const time = String(value || "").trim().replace(" ", "T").slice(11, 19);
+  const validTime = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time) ? time : "00:00:00";
+  return `${date}T${validTime}Z`;
+};
+
 async function api(pathname, params = {}) {
   const qs = new URLSearchParams({ format: "json", ...params });
   const res = await fetch(`${API}${pathname}?${qs}`, {
@@ -151,8 +196,13 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   // Phase 1 — every topic gets its first page before any topic gets a second.
   // A budget cut in this phase leaves some hubs empty; those pages stay
   // reachable with noindex,follow and stay out of sitemap.xml rather than
-  // inventing listings.
+  // inventing listings. Hubs already seeded with a full page from the
+  // stored archive skip the request entirely.
   for (const cat of categories) {
+    if ((byCategory.get(cat.slug) || []).length >= HUB_PAGE_SIZE) {
+      full.add(cat.slug);
+      continue;
+    }
     if (spent >= HUB_MAX_REQUESTS) {
       stopped = `request budget of ${HUB_MAX_REQUESTS} reached in the first round`;
       break;
@@ -163,11 +213,13 @@ async function fetchHubRounds({ categories, byCategory, totals, log }) {
   // Phase 2 — deepen in ranked order, each topic up to the depth it earned
   // (hubDepthTier). This is what actually buys the head of the list an archive:
   // an even split of the leftovers would leave every hub shallow, which is the
-  // problem tiering exists to solve.
+  // problem tiering exists to solve. Depth the archive seed already covers
+  // is not re-fetched: live paging resumes after the seeded pages.
   if (!stopped) {
     for (const cat of categories) {
       const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
-      for (let page = 2; page <= depth; page += 1) {
+      const seededPages = Math.floor((byCategory.get(cat.slug) || []).length / HUB_PAGE_SIZE);
+      for (let page = Math.max(2, seededPages + 1); page <= depth; page += 1) {
         if (!full.has(cat.slug)) break;
         if (spent >= HUB_MAX_REQUESTS) {
           stopped = `request budget of ${HUB_MAX_REQUESTS} reached while deepening page ${page}`;
@@ -244,7 +296,13 @@ const archiveRowToVideo = (row) => {
     added: row.added || "",
     length_sec: Number(row.length_sec) || 0,
     length_min: row.length_min || "",
-    default_thumb: { src: row.thumb || "" },
+    thumbFile: row.thumbFile || "",
+    mediaFile: row.mediaFile || "",
+    mediaKind: row.mediaKind || "",
+    mediaBytes: Number(row.mediaBytes) || 0,
+    mediaStatus: row.mediaStatus || "",
+    mediaUrl: hostedMediaSrc(row) || "",
+    default_thumb: { src: hostedThumbSrc(row) || row.thumb || "" },
     categories: (Array.isArray(row.categories) ? row.categories : [])
       .filter((c) => c?.slug)
       .map((c) => ({ name: c.name || c.slug, slug: c.slug })),
@@ -322,6 +380,7 @@ const topicDataScript = (slug, videos) => `<script type="application/json" id="p
     pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
     quality: v.quality && typeof v.quality === "object" ? v.quality : null,
     thumb: v.default_thumb?.src || v.thumb || "",
+    mediaUrl: v.mediaUrl || hostedMediaSrc(v) || "",
   })),
 })}</script>`;
 
@@ -395,6 +454,7 @@ async function main() {
   await rm(watchDir, { recursive: true, force: true });
   await mkdir(catDir, { recursive: true });
   await mkdir(watchDir, { recursive: true });
+  await prepareHostedThumbs();
 
   // 1) fetch top listings per category, dedup globally.
   //    When the provider is unreachable we still have the stored archive,
@@ -405,7 +465,16 @@ async function main() {
     const previous = videoIndex.get(video.id);
     const cats = previous?.cats || new Set();
     for (const slug of slugs) cats.add(slug);
-    videoIndex.set(video.id, { video: mergeWatchListing(previous?.video, video), cats });
+    const merged = mergeWatchListing(previous?.video, video);
+    // A hosted thumbnail copy beats the provider URL even when a fresher
+    // live row merged over the archive row that carried thumbFile.
+    const hosted = hostedThumbSrc(merged);
+    if (hosted) merged.default_thumb = { ...(merged.default_thumb || {}), src: hosted };
+    // Same for owned playback: a hosted media copy (from the archive row)
+    // survives fresher live merges and resolves to its CDN URL here.
+    const hostedMedia = hostedMediaSrc(merged);
+    if (hostedMedia) merged.mediaUrl = hostedMedia;
+    videoIndex.set(video.id, { video: merged, cats });
   };
   // Pinned URLs must not depend on today's popularity results or on the
   // provider answering at build time. Their known topics are linked only when
@@ -493,6 +562,35 @@ async function main() {
   categories = rankTopicsForDepth(categories, archivedListings);
   categories.sort((a, b) => (a.rank || 0) - (b.rank || 0));
   console.log(`SEO: depth plan — ${categories.slice(0, 3).map((c) => `${c.name} (${c.depthPages}p)`).join(", ")}, ${categories.filter((c) => c.depthPages === 1).length} single-page topics`);
+  // Archive-first hub seeding: when the stored archive is available, each
+  // hub starts from the stored rows whose own topics name it, most-viewed
+  // first, up to the depth its tier earned. The live rounds below then only
+  // fill hubs the archive cannot cover and deepen past the stored rows —
+  // the same rows the offline build already ships, without spending a
+  // provider request per hub per deploy.
+  if (providerAvailable && archivedListings.length) {
+    const bySlug = new Map();
+    for (const v of archivedListings) {
+      for (const c of filterSafeTopics(v.categories || [])) {
+        const list = bySlug.get(c.slug) || [];
+        list.push(v);
+        bySlug.set(c.slug, list);
+      }
+    }
+    let seededHubs = 0;
+    for (const cat of categories) {
+      const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
+      const rows = (bySlug.get(cat.slug) || [])
+        .slice()
+        .sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0))
+        .slice(0, depth * HUB_PAGE_SIZE);
+      if (!rows.length) continue;
+      seededHubs += 1;
+      byCategory.set(cat.slug, rows);
+      for (const v of rows) registerVideo(v, [cat.slug]);
+    }
+    console.log(`SEO: seeded ${seededHubs} hubs from the stored archive`);
+  }
   let hubBudget = { spent: 0, stopped: "" };
   if (providerAvailable) {
     hubBudget = await fetchHubRounds({ categories, byCategory, totals, log: console.log });
@@ -506,15 +604,21 @@ async function main() {
   // when the provider is unreachable.
   const byCollection = new Map();
   for (const col of COLLECTIONS) {
-    if (!providerAvailable) {
-      const matched = archivedListings.filter((v) => {
+    // Archive-first: stored rows matching this collection's keywords (in
+    // title or keyword text), most-viewed first — the same pool the
+    // provider-down build already ships. Live keyword searches only top up
+    // a collection the archive cannot fill to a full page on its own.
+    const archiveMatched = archivedListings
+      .filter((v) => {
         const haystack = `${v.keywords || ""} ${v.title || ""}`.toLowerCase();
         return col.keywords.some((kw) => haystack.includes(kw));
-      });
-      byCollection.set(col.slug, mergeCollectionResults([matched]).slice(0, 24));
+      })
+      .sort((a, b) => (Number(b.views) || 0) - (Number(a.views) || 0));
+    if (!providerAvailable || archiveMatched.length >= 24) {
+      byCollection.set(col.slug, mergeCollectionResults([archiveMatched]).slice(0, 24));
       continue;
     }
-    const lists = [];
+    const lists = [archiveMatched];
     let colTotal = 0;
     for (const kw of col.keywords) {
       if (hubBudget.spent >= HUB_MAX_REQUESTS) break;
@@ -592,7 +696,11 @@ async function main() {
       uploadDate,
       duration: v.length_sec ? isoDuration(v.length_sec) : undefined,
       url: canonical,
-      ...(v.embed && /^https?:\/\//i.test(v.embed) ? { embedUrl: v.embed } : {}),
+      // Owned playback declares our own file as contentUrl; the provider
+      // embed is the fallback locator only when no hosted copy resolves.
+      ...(hostedMediaSrc(v)
+        ? { contentUrl: hostedMediaSrc(v) }
+        : v.embed && /^https?:\/\//i.test(v.embed) ? { embedUrl: v.embed } : {}),
       ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
     // Original, verifiable page content beyond the provider's raw fields:
@@ -638,22 +746,24 @@ async function main() {
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
-    // In-page play without the embed appearing on the player card: the
+    // In-page play without anything appearing on the player card: the
     // poster button carries only the listing ID. Pressing Play generates
-    // the provider embed iframe inside a modal overlay (src from the
-    // page-level prerender-player-data block, or derived from the ID);
-    // closing the modal removes the iframe again. Without JavaScript the
-    // source link below the poster is the path. Listings with no embed URL
-    // keep the direct source handoff.
+    // the player inside a modal overlay — our hosted media file
+    // (<video>) when the row has one, else the provider embed iframe —
+    // from the page-level prerender-player-data block (the embed src may
+    // also be derived from the ID); closing the modal removes it again.
+    // Without JavaScript the source link below the poster is the path.
+    // Listings with neither keep the direct source handoff.
     const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
     const embedUrl = v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
+    const hostedMedia = hostedMediaSrc(v);
     const poster = v.default_thumb?.src || "";
     const posterMedia = poster
       ? `<img src="${esc(poster)}" alt="${esc(listingImageAlt(v))}" loading="lazy" decoding="async">`
       : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
     const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
-    const posterHtml = embedUrl
-      ? `<div class="watch-play"><button type="button" class="watch-poster" data-video-id="${esc(v.id)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}<div class="player-overlay" hidden role="dialog" aria-modal="true" aria-label="Play ${esc(v.title || "this listing")}"><div class="player-modal"><button type="button" class="player-close" aria-label="Close player">✕</button><div class="player-slot"></div></div></div><script type="application/json" id="prerender-player-data">${ld({ id: v.id, embed: embedUrl })}</script><script>(function(){var b=document.querySelector("[data-video-id]");if(!b)return;var o=document.querySelector(".player-overlay");var slot=o.querySelector(".player-slot");var close=o.querySelector(".player-close");var embed="";try{embed=JSON.parse(document.getElementById("prerender-player-data").textContent).embed||"";}catch(e){}if(!embed)embed="https://www.eporner.com/embed/"+b.getAttribute("data-video-id")+"/";function open(){if(slot.children.length)return;var f=document.createElement("iframe");f.className="player-frame";f.src=embed;f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");slot.appendChild(f);o.hidden=false;close.focus();}function shut(){slot.innerHTML="";o.hidden=true;b.focus();}b.addEventListener("click",open);close.addEventListener("click",shut);o.addEventListener("click",function(e){if(e.target===o)shut();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!o.hidden)shut();});})();</script></div>`
+    const posterHtml = embedUrl || hostedMedia
+      ? `<div class="watch-play"><button type="button" class="watch-poster" data-video-id="${esc(v.id)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}<div class="player-overlay" hidden role="dialog" aria-modal="true" aria-label="Play ${esc(v.title || "this listing")}"><div class="player-modal"><button type="button" class="player-close" aria-label="Close player">✕</button><div class="player-slot"></div></div></div><script type="application/json" id="prerender-player-data">${ld({ id: v.id, embed: embedUrl, mediaUrl: hostedMedia, poster })}</script><script>(function(){var b=document.querySelector("[data-video-id]");if(!b)return;var o=document.querySelector(".player-overlay");var slot=o.querySelector(".player-slot");var close=o.querySelector(".player-close");var embed="",mediaUrl="",poster="";try{var pd=JSON.parse(document.getElementById("prerender-player-data").textContent);embed=pd.embed||"";mediaUrl=pd.mediaUrl||"";poster=pd.poster||"";}catch(e){}if(!embed&&!mediaUrl)embed="https://www.eporner.com/embed/"+b.getAttribute("data-video-id")+"/";function open(){if(slot.children.length)return;var f;if(mediaUrl){f=document.createElement("video");f.className="player-frame";f.src=mediaUrl;if(poster)f.poster=poster;f.controls=true;f.playsInline=true;f.preload="metadata";}else{f=document.createElement("iframe");f.className="player-frame";f.src=embed;f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");}slot.appendChild(f);o.hidden=false;close.focus();}function shut(){slot.innerHTML="";o.hidden=true;b.focus();}b.addEventListener("click",open);close.addEventListener("click",shut);o.addEventListener("click",function(e){if(e.target===o)shut();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!o.hidden)shut();});})();</script></div>`
       : sourceUrl
         ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
         : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;
@@ -1073,6 +1183,36 @@ ${sections}
   const sitemap = buildSitemapXml(urls);
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
 
+  // 5b) video-sitemap.xml — the same watch URLs declared as videos, so
+  // Google's video index registers them as video pages rather than only
+  // as web pages. Built from the same videoIndex (thumbnail already
+  // hosted-aware). A listing needs a thumbnail plus a playable locator:
+  // our hosted media file (content_loc) when the row has one, else the
+  // provider embed player (player_loc). Entries are sorted by URL so the
+  // file is stable between builds with the same catalogue.
+  const videoSitemapEntries = [...videoIndex.values()]
+    .map(({ video: v }) => {
+      const hosted = hostedMediaSrc(v);
+      const embed = !hosted && v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
+      const thumbnail = v.default_thumb?.src || "";
+      if ((!embed && !hosted) || !thumbnail) return null;
+      return {
+        loc: watchUrl(v.id, v.title),
+        thumbnail,
+        title: String(v.title || "Untitled"),
+        description: `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 2048),
+        content: hosted,
+        embed,
+        durationSec: v.length_sec || 0,
+        publicationDate: publicationDateOf(v.added),
+        tags: String(v.keywords || "").split(","),
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.loc.localeCompare(b.loc));
+  await writeFile(path.join(DIST, "video-sitemap.xml"), buildVideoSitemapXml(videoSitemapEntries));
+  console.log(`SEO: video-sitemap.xml (${videoSitemapEntries.length} videos)`);
+
   // 6) feed.xml — the newest listings as an RSS digest. Built from the same
   //    videoIndex as the sitemap so it can never advertise a URL the sitemap
   //    does not; capped at 50 items because a feed is a digest, not a sitemap.
@@ -1171,6 +1311,7 @@ User-agent: CCBot
 Allow: /
 
 Sitemap: ${BASE}/sitemap.xml
+Sitemap: ${BASE}/video-sitemap.xml
 `);
 
   // 8) llms.txt — the llms.txt convention: a plain-markdown overview of the

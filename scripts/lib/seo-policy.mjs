@@ -141,6 +141,67 @@ export function buildSitemapXml(entries = []) {
 }
 
 /**
+ * video-sitemap.xml: the same canonical watch URLs as sitemap.xml, each
+ * declared with a `<video:video>` extension so Google registers the URL
+ * as a video page, not just a web page. Kept in its own file (with the
+ * sitemap-video namespace) so sitemap.xml keeps the plain policy above.
+ *
+ * Google requires per video: thumbnail_loc, title, description, and a
+ * playable locator — `content_loc` for a hosted copy (our own media
+ * file) or `player_loc` for the provider's embed player. Entries missing
+ * all playable locators (or any other required field) are dropped rather
+ * than emitted invalid; a listing without a thumbnail or any playable
+ * copy still gets its watch page and VideoObject, it just cannot be
+ * declared in this file. `thumbnail_loc` may point at the
+ * provider CDN for rows whose hosted copy has not been mirrored yet —
+ * Google fetches the thumbnail directly either way, and callers pass the
+ * hosted URL whenever one is staged.
+ */
+export function buildVideoSitemapXml(entries = []) {
+  const seen = new Set();
+  const lines = [];
+  for (const entry of entries) {
+    const loc = String(entry?.loc || "").trim();
+    const thumbnail = String(entry?.thumbnail || "").trim();
+    const title = String(entry?.title || "").trim().slice(0, 2048);
+    const description = String(entry?.description || "").trim().slice(0, 2048);
+    const embed = String(entry?.embed || "").trim();
+    // A hosted copy (`content`: our own media file) is the playable
+    // locator for owned playback; `player_loc` (the provider embed) is
+    // the fallback. Either one satisfies Google, but at least one is
+    // required — an entry with neither declares nothing playable.
+    const content = String(entry?.content || "").trim();
+    if (!loc || !thumbnail || !title || !description || (!content && !embed) || seen.has(loc)) continue;
+    seen.add(loc);
+    const parts = [
+      `      <video:thumbnail_loc>${escapeXml(thumbnail)}</video:thumbnail_loc>`,
+      `      <video:title>${escapeXml(title)}</video:title>`,
+      `      <video:description>${escapeXml(description)}</video:description>`,
+    ];
+    if (content) parts.push(`      <video:content_loc>${escapeXml(content)}</video:content_loc>`);
+    if (embed) {
+      parts.push(`      <video:player_loc allow_embed="${entry.allowEmbed === false ? "no" : "yes"}">${escapeXml(embed)}</video:player_loc>`);
+    }
+    const duration = Math.trunc(Number(entry.durationSec));
+    if (Number.isFinite(duration) && duration > 0) {
+      parts.push(`      <video:duration>${duration}</video:duration>`);
+    }
+    const publicationDate = String(entry.publicationDate || "").trim();
+    if (publicationDate) {
+      parts.push(`      <video:publication_date>${escapeXml(publicationDate)}</video:publication_date>`);
+    }
+    for (const tag of (Array.isArray(entry.tags) ? entry.tags : []).slice(0, 32)) {
+      const clean = String(tag || "").trim().slice(0, 255);
+      if (clean) parts.push(`      <video:tag>${escapeXml(clean)}</video:tag>`);
+    }
+    // Every listing on this adult catalogue is 18+ material.
+    parts.push("      <video:family_friendly>no</video:family_friendly>");
+    lines.push(`  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <video:video>\n${parts.join("\n")}\n    </video:video>\n  </url>`);
+  }
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.0">\n${lines.join("\n")}${lines.length ? "\n" : ""}</urlset>\n`;
+}
+
+/**
  * Append canonical URLs to an existing sitemap.xml string, avoiding duplicates
  * and never injecting ignored tags (`changefreq`, `priority`) or any `lastmod`
  * (see buildSitemapXml: omitted entirely rather than stale or faked). Any
