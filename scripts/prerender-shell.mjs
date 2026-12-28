@@ -916,6 +916,7 @@ async function writeLivePages(template, rootPattern) {
       ? `<p>${esc(description)}</p><noscript>JavaScript and age confirmation are required to check room availability.</noscript><p><a href="/live/">Browse live rooms</a> · <a href="/">Back to discover</a></p>`
       : `<p>${esc(description)}</p>
         <p>Browse public adult live rooms by broadcaster name, tag, spoken language or category filter after confirming you are 18 or older. Rooms refresh while the page is visible and disappear as soon as a host goes offline. AfterDark never records broadcasts; rooms are supplied by the third-party provider when available.</p>
+        <p>Individual room pages are deliberately kept out of the sitemap: a room exists only while its host is broadcasting, so a static listing would point at an empty shell most of the day. This directory page is the stable address to bookmark — the live catalogue itself loads in the app once the 18+ confirmation is accepted. For recorded video, the <a href="/category/">topic hubs</a> and the <a href="/browse/">catalogue browser</a> are the indexable side of the site.</p>
         <p>Adults only (18+ or age of majority where you live). See <a href="/privacy.html#live">Privacy information</a> and <a href="/report.html#live">how to report a room</a>.</p>
         <noscript>JavaScript and age confirmation are required to load live rooms.</noscript>
         <p><a href="/">Back to discover</a> · <a href="/category/">All topics</a></p>`;

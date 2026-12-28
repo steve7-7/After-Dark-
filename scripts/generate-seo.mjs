@@ -910,6 +910,15 @@ ${collectionBlock}
 </nav>`;
   };
 
+  // Indexing thresholds: a hub or collection holding a single listing
+  // duplicates that listing's own watch-page value, and a pagination tail
+  // of a few cards is thin next to its fuller siblings. Such pages are
+  // still generated (internal links never break and the SPA can reach
+  // them) but carry noindex,follow and stay out of sitemap.xml until they
+  // hold enough listings to stand on their own.
+  const MIN_INDEXABLE_HUB_LISTINGS = 2;
+  const MIN_INDEXABLE_PAGE_LISTINGS = 6;
+
   // Per-topic archive counts + the original browsing notes each hub carries.
   // Everything is computed from this build's stored metadata (keyword and
   // performer frequencies, median runtime, HD share), so two hubs differ in
@@ -1016,6 +1025,9 @@ ${collectionBlock}
               : `<a href="${esc(hubCanonical(n).replace(BASE, ""))}">${n}</a>`)).join(" ")}</nav>`
         : "";
       const hubPopulated = all.length > 0;
+      const pageIndexable = pageNo === 1
+        ? all.length >= MIN_INDEXABLE_HUB_LISTINGS
+        : videos.length >= MIN_INDEXABLE_PAGE_LISTINGS;
       // Browsing notes for page 1: original, per-topic facts computed from
       // the stored metadata (see hubStatsFor). Rendered only when the hub
       // actually has listings to describe.
@@ -1047,7 +1059,7 @@ ${hubStats.keywordLinks ? `<div><dt>Common keywords</dt><dd>${hubStats.keywordLi
         title, description, canonical,
         // Empty hubs remain reachable so internal links never 404, but carry
         // noindex,follow and stay out of sitemap.xml until they hold listings.
-        robots: hubPopulated ? "index,follow" : "noindex,follow",
+        robots: pageIndexable ? "index,follow" : "noindex,follow",
         body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings${pageNo > 1 ? ` <small>page ${pageNo}</small>` : ""}</h1>
@@ -1092,7 +1104,10 @@ ${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
       await writeFile(path.join(dir, "index.html"), html);
       if (pageNo === 1) {
         firstPageVideos = videos;
-      } else {
+      } else if (videos.length >= MIN_INDEXABLE_PAGE_LISTINGS) {
+        // Only continuation pages holding a full enough slice are
+        // advertised in the sitemap; thinner tails stay crawlable via the
+        // pager but are not offered to Google as indexable URLs.
         extraPages.push({ slug: cat.slug, name: cat.name, page: pageNo });
       }
     }
@@ -1134,7 +1149,7 @@ ${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
     };
     const html = shell({
       title, description, canonical,
-      robots: colPopulated ? "index,follow" : "noindex,follow",
+      robots: videos.length >= MIN_INDEXABLE_HUB_LISTINGS ? "index,follow" : "noindex,follow",
       body: `<main class="wrap">
 <span class="eyebrow">Curated collection</span>
 <h1>${esc(col.name)}</h1>
@@ -1304,10 +1319,14 @@ ${sections}
 
   const urls = [
     ...staticPages.map((p) => ({ loc: `${BASE}${p}` })),
-    ...hubsWithContent.map((g) => ({ loc: `${BASE}/category/${g.slug}/` })),
+    ...hubsWithContent
+      .filter((g) => (byCategory.get(g.slug) || []).length >= MIN_INDEXABLE_HUB_LISTINGS)
+      .map((g) => ({ loc: `${BASE}/category/${g.slug}/` })),
     // Curated collections — listed only when they actually hold listings (same
     // thin-page sitemap rule as plain hubs).
-    ...collectionsWithContent.map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
+    ...collectionsWithContent
+      .filter((c) => (byCollection.get(c.slug) || []).length >= MIN_INDEXABLE_HUB_LISTINGS)
+      .map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
     // Stored performer profiles read from the archive. The live app serves
     // any profile, but only these have a static document with real content,
     // so only these are advertised here (a sitemap must not list JS-only
