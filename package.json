@@ -7,7 +7,7 @@
     "dev": "vite",
     "dev:live": "vite build --mode live && vite preview --mode live --port 5173 --strictPort",
     "test": "vitest run",
-    "build": "vite build && node scripts/generate-seo.mjs && node scripts/prerender-shell.mjs",
+    "build": "vite build && node scripts/generate-seo.mjs && node scripts/prerender-shell.mjs && node scripts/check-seo.mjs",
     "seo": "node scripts/generate-seo.mjs",
     "preview": "vite preview",
     "prerender": "node scripts/prerender-shell.mjs"

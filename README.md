@@ -7,7 +7,9 @@ Responsive React + Vite front end using the supplied Eporner API v2 OpenAPI desc
 - Searchable catalogue, sorting, category browse and pagination
 - Topic pages at `/category/<slug>/`: the same URL is a real static document for
   crawlers and the app route for readers, with live paging
-- Listing detail route (`#/video/{11-character-id}`) using `GET /video/id/`
+- Listing detail pages at `/watch/<slug>-<id>/` — the one canonical video URL
+  scheme, prerendered as static HTML (legacy `#/video/<id>` hash links and bare
+  `/watch/<id>/` URLs redirect to it); live detail data via `GET /video/id/`
 - Embedded player using the API's `embed` URL
 - Performer directory using `GET /pornstars/`
 - Performer profiles at `/performers/<name>/`: the performer's videos play in the
@@ -32,6 +34,7 @@ npm run build
 # 1. vite build                  -> dist/ assets and the app shell
 # 2. scripts/generate-seo.mjs    -> /category/*/, /watch/*/, sitemap.xml, robots.txt
 # 3. scripts/prerender-shell.mjs -> prerendered homepage + 404.html, JSON-LD, static pages
+# 4. scripts/check-seo.mjs       -> fails the build on canonical/noindex/sitemap violations
 # Build-time fallback data (homepage listings, directory, profiles, topic
 # page-1s) is read from the stored archive on the videos-data branch and
 # embedded in the prerendered documents — there is no snapshot bundle.
@@ -53,8 +56,8 @@ Why this matters:
   publisher's own CDN, never copied, proxied or rehosted — and deduplicated by
   URL, so the same thumbnail used for a card is not repeated per listing.
 - **The catalogue degrades gracefully.** If the live API request fails, the app
-  renders the build-time snapshot from `src/snapshot.js` (or an explanatory empty
-  state) instead of an empty grid.
+  renders the build-baked archive listings embedded in the page (or an
+  explanatory empty state) instead of an empty grid.
 - **The age gate is an overlay, not a blank screen.** The page renders behind a
   dismissible 18+ notice; no catalogue request is made until it is accepted.
 - **Performer profiles.** `/performers/<slug>/` (slug = the normalised name) is
@@ -95,16 +98,21 @@ Why this matters:
   an honest single page. `AFTERDARK_REQUIRE_LISTINGS=1` fails a build that would
   ship empty hubs (the default only warns).
 
-  `AFTERDARK_MAX_REQUESTS` (default 220) bounds `generate-seo.mjs` only: it is
-  the whole provider request budget for a deploy build now that the snapshot
-  step is gone. A malformed value falls back to the default with a warning
-  rather than turning into `NaN`, which would disable the cap entirely.
+  `AFTERDARK_MAX_REQUESTS` (default 120) bounds `generate-seo.mjs` only: it is
+  the whole provider request budget for a deploy build. Hubs seed from the
+  stored archive first, so live requests only fill archive gaps. A malformed
+  value falls back to the default with a warning rather than turning into
+  `NaN`, which would disable the cap entirely.
 - **Indexable pages beyond the homepage.** `/performers` is prerendered with
   directory copy and a performer grid (thumbnails where resolved, initials
   tiles otherwise), `/category/` is a grouped A–Z hub index, and both are in the
   sitemap alongside every `/category/<slug>/`, `/performers/<slug>/` and
-  `/watch/<id>/` URL. Pass
-  `npm run build` once with a populated `src/snapshot.js` to see the watch pages.
+  canonical `/watch/<slug>-<id>/` URL. Every stored listing gets a real
+  prerendered watch page (unique `<title>`, self-referencing canonical,
+  `VideoObject` JSON-LD); the bare `/watch/<id>/` form is a `noindex` redirect
+  stub to the canonical slugged page, legacy `#/video/<id>` hash links are
+  redirected by the app on arrival, and cards/internal links always use the
+  canonical slugged form via `watchPath()` in `src/watch-index.js`.
   Known watch URLs that must survive rotating provider results can be pinned in
   `src/watch-index.js` with verified provider metadata; they are generated and
   included in the sitemap even if that listing is absent from today's feeds.
@@ -116,16 +124,16 @@ Why this matters:
   (`SITE.baseUrl`), `public/CNAME`, `index.html` and the static pages. The
   generator imports the constant rather than duplicating it.
 
-A committed starter snapshot matters more than any single setting: the build
-fails soft, so a snapshot-less build ships 108 correctly-labelled empty hubs.
-Run `npm run content` once with the provider reachable and commit the result — or
-have CI fail on an empty one with `AFTERDARK_REQUIRE_SNAPSHOT=1`.
-
-Every build re-fetches the snapshot, and the deploy workflow also runs nightly
-(`schedule` in `.github/workflows/deploy.yml`) so topic hubs stay current. If the
-provider API is unreachable the build still succeeds using the committed
-snapshot and the keyword hubs in `src/content.js` — including the `/watch/<id>/`
-pages and category hubs, which are built from the snapshot rather than skipped.
+The stored archive (`videos-data` branch, refreshed hourly by
+`.github/workflows/archive-sweep.yml`) is the build's content source: every
+stored listing earns a watch page plus hub, homepage and sitemap entries, with
+or without the provider reachable, and the deploy workflow rebuilds nightly
+(`schedule` in `.github/workflows/deploy.yml`) so the pages stay fresh. The
+build fails soft — with neither archive nor provider it ships
+correctly-labelled empty hubs rather than inventing listings — and
+`AFTERDARK_REQUIRE_LISTINGS=1` turns that into a CI failure. With the provider
+unreachable, hubs fall back to `FALLBACK_CATEGORIES` in `src/content.js`
+matched against the archive contents.
 
 ## Live Cams
 

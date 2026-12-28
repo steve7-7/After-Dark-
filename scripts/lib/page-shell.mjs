@@ -6,17 +6,19 @@
 import { loadEnv } from "vite";
 import { liveConfig } from "../../src/chaturbate.js";
 import { LIVE_DIRECTORY } from "../../src/live.js";
-import { verificationMetaTags } from "./verification.mjs";
+import { ensureVerificationTags } from "./verification.mjs";
 
 // Like the production React nav, do not advertise an unconfigured directory.
 export const liveNav = liveConfig(loadEnv("production", process.cwd(), "CHATURBATE_"))
   ? `<a class="live-nav" href="${LIVE_DIRECTORY.path}">Live Cams</a>` : "";
 
-// Site-ownership tags (JuicyAds, Google Search Console) belong on every page:
-// verifiers sometimes fetch a deep URL instead of the root, and a tag that only
-// exists on "/" fails that check. Rendered once here so every generated page
-// carries the same head.
-const VERIFICATION_META = verificationMetaTags().join("\n");
+// Separation of concerns: page-level SEO controls (title, description,
+// robots, canonical, og:url) are rendered by renderShell() below purely from
+// the caller's parameters. Site-ownership verification (JuicyAds, Google
+// Search Console) is a document-level concern applied afterwards by
+// ensureVerificationTags(), which only ever adds its own two named tags and
+// cannot alter the SEO controls — so verification changes can never block
+// or redirect a page, and SEO changes never risk dropping a tag.
 
 // `base` defaults to the live origin; callers pass SITE.baseUrl when they have it.
 const esc = (value = "") =>
@@ -27,12 +29,11 @@ const esc = (value = "") =>
 // (og:title, og:description, og:image, og:url, og:type) so link previews
 // work on any shared URL. `og:type` defaults to the generic "website";
 // only actual video pages (/watch/<id>/) pass "video.other".
-export const shell = ({ title, description, canonical, image, ogType = "website", body, robots = "index,follow", base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
+const renderShell = ({ title, description, canonical, image, ogType = "website", body, robots = "index,follow", base = "https://afterdark.hyper.co.ke" }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-${VERIFICATION_META}
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <meta name="rating" content="adult">
@@ -130,4 +131,8 @@ ${body}
 </footer>
 </body>
 </html>`;
+
+// The public shell: page-level SEO controls from renderShell(), then the
+// separate ownership-verification step (see the separation note above).
+export const shell = (params) => ensureVerificationTags(renderShell(params)).html;
 

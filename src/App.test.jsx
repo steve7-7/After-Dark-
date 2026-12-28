@@ -45,6 +45,24 @@ describe("core discovery flows", () => {
     expect(searchVideos).toHaveBeenCalledWith(expect.objectContaining({ order: "latest", page: 1, perPage: 48 }));
   });
 
+  it("organises the homepage beyond the grid: browse shortcuts, collections and topics", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Ways into the catalogue" });
+    // Browsing shortcuts into the live catalogue, by length and type.
+    expect(screen.getByRole("link", { name: "short clips (under 10 minutes)" }).getAttribute("href")).toBe("/?duration=short");
+    expect(screen.getByRole("link", { name: "homemade listings" }).getAttribute("href")).toBe("/?production=homemade");
+    expect(screen.getByRole("link", { name: "newest additions" }).getAttribute("href")).toBe("/videos/latest/");
+    // Curated collections are linked by name from the homepage itself
+    // (sidebar chips plus the browse section's blurb list).
+    const collectionLinks = screen.getAllByRole("link", { name: "Amateur & Home" });
+    expect(collectionLinks.length).toBeGreaterThan(0);
+    expect(collectionLinks.every((a) => a.getAttribute("href") === "/category/amateur-home/")).toBe(true);
+    // And the full A–Z topic index is one click from the browse section.
+    const allTopics = screen.getAllByRole("link", { name: /All topics A–Z/ });
+    expect(allTopics.some((a) => a.getAttribute("href") === "/category/")).toBe(true);
+  });
+
   it("shows a dense grid of related listings from the current video's category", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/abcdefghijk/");

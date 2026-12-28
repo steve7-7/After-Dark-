@@ -69,14 +69,14 @@ export function getRobotsDirective(html = "") {
 /** Replace or insert `<meta name="robots" content="...">` in `<head>`. */
 export function setRobotsMeta(html = "", content = "index,follow") {
   const tag = `<meta name="robots" content="${escapeAttr(content)}">`;
-  const robots = /<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i;
-  if (robots.test(html)) {
-    return html.replace(robots, tag);
+  // Strip every existing robots directive first: a template that ever
+  // gains a second one must not leak a conflicting directive alongside
+  // the intended one (crawlers may honour the first they see).
+  const stripped = html.replace(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/gi, "");
+  if (/<\/head>/i.test(stripped)) {
+    return stripped.replace(/<\/head>/i, `${tag}\n</head>`);
   }
-  if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${tag}\n</head>`);
-  }
-  return `${tag}\n${html}`;
+  return `${tag}\n${stripped}`;
 }
 
 /**
@@ -182,8 +182,11 @@ export function buildVideoSitemapXml(entries = []) {
     if (embed) {
       parts.push(`      <video:player_loc allow_embed="${entry.allowEmbed === false ? "no" : "yes"}">${escapeXml(embed)}</video:player_loc>`);
     }
+    // Google accepts durations of 1..28800 seconds (8 hours) only; anything
+    // longer (compilations run to 11h+) omits the optional tag instead of
+    // invalidating the entry in Search Console.
     const duration = Math.trunc(Number(entry.durationSec));
-    if (Number.isFinite(duration) && duration > 0) {
+    if (Number.isFinite(duration) && duration >= 1 && duration <= 28800) {
       parts.push(`      <video:duration>${duration}</video:duration>`);
     }
     const publicationDate = String(entry.publicationDate || "").trim();

@@ -160,7 +160,10 @@ describe("SEO policy helpers", () => {
     expect(isIndexableStaticPage('<head><meta name="robots" content="index,follow"></head><p>Ready.</p>')).toBe(true);
 
     expect(setRobotsMeta('<head><meta name="robots" content="index,follow"></head>', "noindex,follow"))
-      .toBe('<head><meta name="robots" content="noindex,follow"></head>');
+      .toBe('<head><meta name="robots" content="noindex,follow">\n</head>');
+    // Duplicated directives in the source collapse to exactly one.
+    expect(setRobotsMeta('<head><meta name="robots" content="index,follow"><meta name="robots" content="noindex"></head>', "index,follow"))
+      .toBe('<head><meta name="robots" content="index,follow">\n</head>');
   });
 
   it("builds clean Sitemaps 0.9 XML without lastmod, changefreq, priority, or cross-domain image tags", () => {
@@ -256,6 +259,20 @@ describe("all five live sitemap & SEO fixes end-to-end", () => {
     expect(watchHtml).toContain("aaaaaaaaaaa");
     expect(watchHtml).toContain("Related listings");
     expect(watchHtml).toContain('href="/watch/older-listing-bbbbbbbbbbb/"');
+    // Beyond the API facts, the watch page carries original archive-context
+    // analysis computed from this build's own index (rank under its lead
+    // topic, view percentile) — not provider copy.
+    expect(watchHtml).toContain("Archive context, computed from AfterDark's stored catalogue");
+    expect(watchHtml).toContain("stored listings under “Amateur” by recorded views");
+
+    // Populated hubs carry original, per-topic browsing notes (median
+    // runtime computed from the hub's own rows) and a meta description
+    // built from the same computed stats, so hubs differ in substance.
+    const amateurHubHtml = await read(dist, "category/amateur/index.html");
+    expect(amateurHubHtml).toContain("Browsing Amateur on AfterDark");
+    expect(amateurHubHtml).toContain(">Typical runtime<");
+    expect(amateurHubHtml).toContain("10m 5s (median across the listings baked into this hub)");
+    expect(amateurHubHtml).toContain("typical runtime 10m 5s");
 
     // Five core OG tags in <head> on every generated document. The only
     // exceptions: 404.html omits og:url by design (it must not claim an
@@ -603,6 +620,19 @@ describe("buildVideoSitemapXml", () => {
       .toEqual(Array.from({ length: 32 }, (_, i) => String(i)));
     const title = xml.match(/<video:title>([^<]*)<\/video:title>/)?.[1];
     expect(title).toHaveLength(2048);
+  });
+
+  it("only emits durations inside Google's 1..28800 second range", () => {
+    // 8 hours is the ceiling: compilations longer than that (the archive
+    // holds 11h+ listings) must omit the optional tag, not invalidate
+    // the entry — Search Console rejects the whole value.
+    const atCeiling = buildVideoSitemapXml([entry({ durationSec: 28800 })]);
+    expect(atCeiling).toContain("<video:duration>28800</video:duration>");
+    const overCeiling = buildVideoSitemapXml([entry({ durationSec: 41799 })]);
+    expect(overCeiling).not.toContain("<video:duration>");
+    expect(overCeiling).toContain("<video:video>"); // entry itself survives
+    const fractional = buildVideoSitemapXml([entry({ durationSec: 600.9 })]);
+    expect(fractional).toContain("<video:duration>600</video:duration>");
   });
 
   it("escapes XML and honours allow_embed=no", () => {

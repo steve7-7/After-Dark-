@@ -670,6 +670,48 @@ async function main() {
     return scored.slice(0, 8).map((s) => s.other);
   };
 
+  // Archive-wide standing, computed once from this build's own index so each
+  // watch page can say something true and specific about where the listing
+  // sits in the stored catalogue — original AfterDark analysis of the
+  // metadata, not provider copy. Ranks are by recorded views within the
+  // listing's lead topic; the percentile is against every stored listing
+  // that carries a view count.
+  const archiveViews = [...videoIndex.values()]
+    .map(({ video }) => Number(video?.views) || 0)
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  const viewsPercentile = (views) => {
+    if (!views || !archiveViews.length) return null;
+    let lo = 0, hi = archiveViews.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (archiveViews[mid] < views) lo = mid + 1; else hi = mid;
+    }
+    return Math.round((100 * lo) / archiveViews.length);
+  };
+  const performerListingCounts = new Map();
+  const viewsBySlug = new Map();
+  for (const { video, cats } of videoIndex.values()) {
+    if (!video) continue;
+    for (const p of Array.isArray(video.pornstars) ? video.pornstars : []) {
+      if (!p?.name) continue;
+      const key = String(p.name).toLowerCase();
+      performerListingCounts.set(key, (performerListingCounts.get(key) || 0) + 1);
+    }
+    for (const s of cats) {
+      const list = viewsBySlug.get(s) || [];
+      list.push({ id: video.id, views: Number(video.views) || 0 });
+      viewsBySlug.set(s, list);
+    }
+  }
+  const categoryRank = new Map();
+  for (const [slug, list] of viewsBySlug) {
+    list.sort((a, b) => b.views - a.views || String(a.id).localeCompare(String(b.id)));
+    const ranks = new Map();
+    list.forEach((entry, i) => ranks.set(entry.id, { rank: i + 1, total: list.length }));
+    categoryRank.set(slug, ranks);
+  }
+
   // 2) prerender /watch/<slug>-<id>/ detail pages (+ legacy id-only redirect stubs)
   let watchWritten = 0;
   await mapConcurrent([...videoIndex.values()], 8, async ({ video: v, cats }) => {
@@ -719,6 +761,12 @@ async function main() {
     const exactViews = Number(v.views) > 0 ? Number(v.views).toLocaleString("en-US") : "";
     let sourceHost = "";
     try { sourceHost = v.url ? new URL(v.url).hostname.replace(/^www\./, "") : ""; } catch { sourceHost = ""; }
+    const qualityText = v.quality?.hd || v.quality?.vr
+      ? [
+          v.quality.hd ? `HD${Number(v.quality.fps) >= 60 ? ` (${Number(v.quality.fps)} fps)` : ""}` : "",
+          v.quality.vr ? "VR" : "",
+        ].filter(Boolean).join(" · ")
+      : "";
     const detailRows = [
       v.url && /^https?:\/\//i.test(v.url)
         ? ["Original listing", `<a href="${esc(v.url)}" rel="noreferrer nofollow">Open at ${esc(sourceHost || "the source")} ↗</a>`]
@@ -728,6 +776,7 @@ async function main() {
       durationText ? ["Duration", esc(durationText)] : null,
       exactViews ? ["Views when this page was built", esc(exactViews)] : null,
       v.rate ? ["Provider rating", esc(v.rate)] : null,
+      qualityText ? ["Picture quality", esc(qualityText)] : null,
     ].filter(Boolean);
     const factsHtml = detailRows
       .map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`)
@@ -743,6 +792,23 @@ async function main() {
       .map((p) => `<a class="pill" href="/performers/${esc(performerSlug(p.name))}/">${esc(p.name)}</a>`)
       .join(" ");
     const related = relatedFor(v.id, cats);
+    // Original archive-context sentence: this listing's standing among the
+    // stored catalogue, computed above from the build's own index. Every
+    // clause is checkable against metadata already on the page; listings
+    // with nothing to say get no paragraph rather than filler.
+    const archiveLeadSlug = [...cats][0];
+    const rankInfo = archiveLeadSlug ? categoryRank.get(archiveLeadSlug)?.get(v.id) : null;
+    const pct = viewsPercentile(Number(v.views) || 0);
+    const starListingMax = stars.length
+      ? Math.max(...stars.map((p) => performerListingCounts.get(String(p.name).toLowerCase()) || 0))
+      : 0;
+    const contextParts = [];
+    if (rankInfo) contextParts.push(`it ranks #${rankInfo.rank} of ${rankInfo.total.toLocaleString("en-US")} stored listings under “${topicNames[0]}” by recorded views`);
+    if (pct !== null) contextParts.push(`it has more recorded views than ${pct}% of the ${archiveViews.length.toLocaleString("en-US")} stored listings with a view count`);
+    if (starListingMax > 1) contextParts.push(`performers credited here appear in up to ${starListingMax} listings stored in the archive`);
+    const archiveContextHtml = contextParts.length
+      ? `<p class="sub">Archive context, computed from AfterDark's stored catalogue when this page was built: ${esc(contextParts.join("; ").replace(/^./, (c) => c.toUpperCase()))}.</p>`
+      : "";
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
@@ -785,6 +851,7 @@ ${posterHtml}
 <h2 style="margin:22px 0 8px;font-size:15px">About this listing</h2>
 <p class="sub">${esc(copy.summary)}</p>
 <p class="sub">${esc(copy.guidance)}</p>
+${archiveContextHtml}
 <h2 style="margin:22px 0 8px;font-size:15px">Listing details</h2>
 <dl class="fact-list">${factsHtml}</dl>
 <div class="notice">18+ adults only. Title, thumbnail and source link are supplied by a third-party provider through its public API; pressing Play loads the provider's player on this page, and the original listing is linked there too. If something is mislabelled or broken, use the <a href="/report.html">report page</a>.</div>
@@ -843,9 +910,75 @@ ${collectionBlock}
 </nav>`;
   };
 
+  // Indexing thresholds: a hub or collection holding a single listing
+  // duplicates that listing's own watch-page value, and a pagination tail
+  // of a few cards is thin next to its fuller siblings. Such pages are
+  // still generated (internal links never break and the SPA can reach
+  // them) but carry noindex,follow and stay out of sitemap.xml until they
+  // hold enough listings to stand on their own.
+  const MIN_INDEXABLE_HUB_LISTINGS = 2;
+  const MIN_INDEXABLE_PAGE_LISTINGS = 6;
+
+  // Per-topic archive counts + the original browsing notes each hub carries.
+  // Everything is computed from this build's stored metadata (keyword and
+  // performer frequencies, median runtime, HD share), so two hubs differ in
+  // substance — not just the topic name swapped into one template.
+  const archiveCountBySlug = new Map();
+  for (const archiveVideo of archivedListings) {
+    for (const c of filterSafeTopics(archiveVideo.categories || [])) {
+      archiveCountBySlug.set(c.slug, (archiveCountBySlug.get(c.slug) || 0) + 1);
+    }
+  }
+  const hubStatsFor = (cat, rows) => {
+    const secs = rows.map((v) => Number(v.length_sec) || 0).filter((n) => n > 0).sort((a, b) => a - b);
+    const medianText = secs.length ? formatListingDuration({ length_sec: secs[Math.floor(secs.length / 2)] }) : "";
+    const withQuality = rows.filter((v) => v.quality);
+    const hdPct = withQuality.length
+      ? Math.round((100 * withQuality.filter((v) => v.quality.hd).length) / withQuality.length)
+      : null;
+    const kwFreq = new Map();
+    for (const v of rows) {
+      for (const raw of String(v.keywords || "").split(",")) {
+        const label = raw.trim();
+        if (!label) continue;
+        const key = label.toLowerCase();
+        const slug = key.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+        if (!slug || slug === cat.slug) continue;
+        const hit = kwFreq.get(key) || { label, slug, count: 0 };
+        hit.count += 1;
+        kwFreq.set(key, hit);
+      }
+    }
+    const topKeywords = [...kwFreq.values()]
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .slice(0, 6);
+    const starFreq = new Map();
+    for (const v of rows) {
+      for (const p of Array.isArray(v.pornstars) ? v.pornstars : []) {
+        if (p?.name) starFreq.set(p.name, (starFreq.get(p.name) || 0) + 1);
+      }
+    }
+    const topStars = [...starFreq.entries()]
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+      .slice(0, 4);
+    const keywordLinks = topKeywords.map((k) => availableSlugs.has(k.slug)
+      ? `<a href="/category/${esc(k.slug)}/">${esc(k.label)}</a>`
+      : `<a rel="nofollow" href="/?q=${encodeURIComponent(k.label)}">${esc(k.label)}</a>`).join(" · ");
+    const starLinks = topStars
+      .map((s) => `<a class="pill" href="/performers/${esc(performerSlug(s.name))}/">${esc(s.name)}</a>`)
+      .join(" ");
+    return {
+      stored: archiveCountBySlug.get(cat.slug) || 0,
+      medianText, hdPct, topStars, starLinks, keywordLinks,
+      hasAny: Boolean(secs.length || withQuality.length || topStars.length || topKeywords.length),
+    };
+  };
+
   for (const cat of categories) {
     const all = byCategory.get(cat.slug) || [];
     const total = totals.get(cat.slug) || all.length;
+    const hubStats = hubStatsFor(cat, all);
     // Depth is earned per hub (rankTopicsForDepth), so the head of the list gets
     // a real archive while the tail stays at the one page it can fill.
     const depth = cat.depthPages || hubDepthTier(cat.rank || 1);
@@ -860,7 +993,9 @@ ${collectionBlock}
       const pageSuffix = pageNo > 1 ? ` — Page ${pageNo}` : "";
       const title = `${cat.name} Videos${pageSuffix} — AfterDark`;
       const description = pageNo === 1
-        ? `Browse ${cat.name} listings on AfterDark: the provider's most-watched results for that topic, refreshed at build time. Adults only, 18+.`
+        ? (all.length
+            ? `Browse ${cat.name} videos on AfterDark: ${hubStats.stored.toLocaleString("en-US")} listings stored in the archive${totals.has(cat.slug) && total > hubStats.stored ? `; the provider catalogue reports ${compact(total)} for this topic` : ""}${hubStats.topStars.length ? `; most-tagged performers include ${hubStats.topStars.slice(0, 2).map((s) => s.name).join(", ")}` : ""}${hubStats.medianText ? `; typical runtime ${hubStats.medianText}` : ""}. Adults only, 18+.`.slice(0, 200)
+            : `Browse ${cat.name} listings on AfterDark: the provider's most-watched results for that topic, refreshed at build time. Adults only, 18+.`)
         : `Page ${pageNo} of the ${cat.name} topic hub on AfterDark, continuing the provider's most-watched results for that topic. Adults only, 18+.`;
       const itemList = {
         "@context": "https://schema.org",
@@ -890,6 +1025,23 @@ ${collectionBlock}
               : `<a href="${esc(hubCanonical(n).replace(BASE, ""))}">${n}</a>`)).join(" ")}</nav>`
         : "";
       const hubPopulated = all.length > 0;
+      const pageIndexable = pageNo === 1
+        ? all.length >= MIN_INDEXABLE_HUB_LISTINGS
+        : videos.length >= MIN_INDEXABLE_PAGE_LISTINGS;
+      // Browsing notes for page 1: original, per-topic facts computed from
+      // the stored metadata (see hubStatsFor). Rendered only when the hub
+      // actually has listings to describe.
+      const browsingHtml = pageNo === 1 && hubPopulated && hubStats.hasAny
+        ? `<h2 style="margin:22px 0 8px;font-size:15px">Browsing ${esc(cat.name)} on AfterDark</h2>
+<p class="sub">Catalogue notes computed from the metadata stored for this topic's listings when this page was built — original to AfterDark, not copied from any listing description.</p>
+<dl class="fact-list">
+${hubStats.stored ? `<div><dt>Stored in the archive</dt><dd>${hubStats.stored.toLocaleString("en-US")} listings${total > hubStats.stored ? `; the provider catalogue reports ${compact(total)} for this topic` : ""}</dd></div>` : ""}
+${hubStats.medianText ? `<div><dt>Typical runtime</dt><dd>${esc(hubStats.medianText)} (median across the listings baked into this hub)</dd></div>` : ""}
+${hubStats.hdPct !== null ? `<div><dt>HD availability</dt><dd>${hubStats.hdPct}% of listings with quality data are marked HD</dd></div>` : ""}
+${hubStats.starLinks ? `<div><dt>Most-tagged performers</dt><dd>${hubStats.starLinks}</dd></div>` : ""}
+${hubStats.keywordLinks ? `<div><dt>Common keywords</dt><dd>${hubStats.keywordLinks}</dd></div>` : ""}
+</dl>`
+        : "";
       // Differentiating slice for page 1: this hub's most recently added
       // baked listings (by provider-added date), when at least two carry a
       // valid date. Derived from real metadata — a different cut of the
@@ -907,7 +1059,7 @@ ${collectionBlock}
         title, description, canonical,
         // Empty hubs remain reachable so internal links never 404, but carry
         // noindex,follow and stay out of sitemap.xml until they hold listings.
-        robots: hubPopulated ? "index,follow" : "noindex,follow",
+        robots: pageIndexable ? "index,follow" : "noindex,follow",
         body: `<main class="wrap">
 <span class="eyebrow">Topic hub</span>
 <h1>${esc(cat.name)} listings${pageNo > 1 ? ` <small>page ${pageNo}</small>` : ""}</h1>
@@ -939,6 +1091,7 @@ ${(() => {
 <div class="notice">18+ adults only. Third-party metadata and thumbnails; listings may be mismatched, mislabeled or low quality. For concerns use the <a href="/report.html">report page</a>. <a href="/">Search the full catalogue →</a></div>
 <div class="grid">${videos.map(videoCard).join("\n") || "<p>No listings available right now.</p>"}</div>
 ${newestHtml}
+${browsingHtml}
 ${pager}
 ${buildRelatedTopicsNav(cat.slug)}
 ${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
@@ -951,7 +1104,10 @@ ${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
       await writeFile(path.join(dir, "index.html"), html);
       if (pageNo === 1) {
         firstPageVideos = videos;
-      } else {
+      } else if (videos.length >= MIN_INDEXABLE_PAGE_LISTINGS) {
+        // Only continuation pages holding a full enough slice are
+        // advertised in the sitemap; thinner tails stay crawlable via the
+        // pager but are not offered to Google as indexable URLs.
         extraPages.push({ slug: cat.slug, name: cat.name, page: pageNo });
       }
     }
@@ -993,7 +1149,7 @@ ${pageNo === 1 ? topicDataScript(cat.slug, videos) : ""}
     };
     const html = shell({
       title, description, canonical,
-      robots: colPopulated ? "index,follow" : "noindex,follow",
+      robots: videos.length >= MIN_INDEXABLE_HUB_LISTINGS ? "index,follow" : "noindex,follow",
       body: `<main class="wrap">
 <span class="eyebrow">Curated collection</span>
 <h1>${esc(col.name)}</h1>
@@ -1163,10 +1319,14 @@ ${sections}
 
   const urls = [
     ...staticPages.map((p) => ({ loc: `${BASE}${p}` })),
-    ...hubsWithContent.map((g) => ({ loc: `${BASE}/category/${g.slug}/` })),
+    ...hubsWithContent
+      .filter((g) => (byCategory.get(g.slug) || []).length >= MIN_INDEXABLE_HUB_LISTINGS)
+      .map((g) => ({ loc: `${BASE}/category/${g.slug}/` })),
     // Curated collections — listed only when they actually hold listings (same
     // thin-page sitemap rule as plain hubs).
-    ...collectionsWithContent.map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
+    ...collectionsWithContent
+      .filter((c) => (byCollection.get(c.slug) || []).length >= MIN_INDEXABLE_HUB_LISTINGS)
+      .map((c) => ({ loc: `${BASE}/category/${c.slug}/` })),
     // Stored performer profiles read from the archive. The live app serves
     // any profile, but only these have a static document with real content,
     // so only these are advertised here (a sitemap must not list JS-only
@@ -1312,6 +1472,8 @@ Allow: /
 
 Sitemap: ${BASE}/sitemap.xml
 Sitemap: ${BASE}/video-sitemap.xml
+# RSS feed of the newest listings (rebuilt every deploy)
+Feed: ${BASE}/feed.xml
 `);
 
   // 8) llms.txt — the llms.txt convention: a plain-markdown overview of the
