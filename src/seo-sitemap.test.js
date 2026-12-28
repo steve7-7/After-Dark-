@@ -160,7 +160,10 @@ describe("SEO policy helpers", () => {
     expect(isIndexableStaticPage('<head><meta name="robots" content="index,follow"></head><p>Ready.</p>')).toBe(true);
 
     expect(setRobotsMeta('<head><meta name="robots" content="index,follow"></head>', "noindex,follow"))
-      .toBe('<head><meta name="robots" content="noindex,follow"></head>');
+      .toBe('<head><meta name="robots" content="noindex,follow">\n</head>');
+    // Duplicated directives in the source collapse to exactly one.
+    expect(setRobotsMeta('<head><meta name="robots" content="index,follow"><meta name="robots" content="noindex"></head>', "index,follow"))
+      .toBe('<head><meta name="robots" content="index,follow">\n</head>');
   });
 
   it("builds clean Sitemaps 0.9 XML without lastmod, changefreq, priority, or cross-domain image tags", () => {

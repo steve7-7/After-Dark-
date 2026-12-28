@@ -920,14 +920,20 @@ async function writeLivePages(template, rootPattern) {
         <p>Adults only (18+ or age of majority where you live). See <a href="/privacy.html#live">Privacy information</a> and <a href="/report.html#live">how to report a room</a>.</p>
         <noscript>JavaScript and age confirmation are required to load live rooms.</noscript>
         <p><a href="/">Back to discover</a> · <a href="/category/">All topics</a></p>`;
+    // The template is the Vite homepage shell, which carries the
+    // homepage's own canonical/robots/og:url. Strip all of those globally
+    // and inject exactly one correct set for this page — replace-first
+    // surgery would leak a homepage tag if the template ever gained a
+    // second one.
     let html = template
+      .replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi, "")
+      .replace(/<meta\b[^>]*\bname=["']robots["'][^>]*>/gi, "")
+      .replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi, "")
       .replace(/<title>.*?<\/title>/, `<title>${title} — AfterDark</title>`)
-      .replace(/<meta name="robots"[^>]*>/, robots)
-      .replace(/<link rel="canonical"[^>]*>/, `<link rel="canonical" href="${canonical}">`)
       .replace(/<meta name="description"[^>]*>/, `<meta name="description" content="${esc(description)}">`)
       .replace(/<meta property="og:description"[^>]*>/, `<meta property="og:description" content="${esc(description)}">`)
       .replace(/<meta property="og:title"[^>]*>/, `<meta property="og:title" content="${title} — AfterDark">`)
-      .replace(/<meta property="og:url"[^>]*>/, `<meta property="og:url" content="${canonical}">`)
+      .replace("</head>", `${robots}\n<link rel="canonical" href="${canonical}">\n<meta property="og:url" content="${canonical}">\n</head>`)
       .replace(rootPattern, `<div id="root"><main class="app-shell live-page"><h1>${title}</h1>\n        ${extraCopy}</main></div>`);
     html = ensureAdultRating(html).html;
     const dir = path.join(DIST, route);
@@ -940,14 +946,17 @@ async function writeLivePages(template, rootPattern) {
 // Keep the SPA shell for visitors without claiming that an arbitrary missing
 // URL is the homepage. The HTTP 404 still distinguishes it from real pages.
 function notFoundShell(html) {
-  const robots = /<meta\b[^>]*\bname=["']robots["'][^>]*>/i;
   const tag = '<meta name="robots" content="index,follow,max-image-preview:large">';
+  // Strip every canonical/robots/og:url first (globally), then inject the
+  // single intended robots directive — replace-first surgery would leak a
+  // second tag if the source template ever gained one.
   const fallback = html
     .replace(/<link\b[^>]*\brel=["']canonical["'][^>]*>/gi, "")
     .replace(/<meta\b[^>]*\bproperty=["']og:url["'][^>]*>/gi, "")
+    .replace(/<meta\b[^>]*\bname=["']robots["'][^>]*>/gi, "")
     .replace(/<script\b[^>]*\btype=["']application\/ld\+json["'][^>]*>[\s\S]*?<\/script>/gi, "")
     .replace(/<script\b[^>]*\bid=["']prerender-home-data["'][^>]*>[\s\S]*?<\/script>/gi, "");
-  return robots.test(fallback) ? fallback.replace(robots, tag) : fallback.replace("</head>", `${tag}</head>`);
+  return fallback.includes("</head>") ? fallback.replace("</head>", `${tag}\n</head>`) : `${tag}\n${fallback}`;
 }
 
 // Static legal/contact pages live in public/ and are copied to dist/ by Vite.

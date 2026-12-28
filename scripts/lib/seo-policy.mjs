@@ -69,14 +69,14 @@ export function getRobotsDirective(html = "") {
 /** Replace or insert `<meta name="robots" content="...">` in `<head>`. */
 export function setRobotsMeta(html = "", content = "index,follow") {
   const tag = `<meta name="robots" content="${escapeAttr(content)}">`;
-  const robots = /<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i;
-  if (robots.test(html)) {
-    return html.replace(robots, tag);
+  // Strip every existing robots directive first: a template that ever
+  // gains a second one must not leak a conflicting directive alongside
+  // the intended one (crawlers may honour the first they see).
+  const stripped = html.replace(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/gi, "");
+  if (/<\/head>/i.test(stripped)) {
+    return stripped.replace(/<\/head>/i, `${tag}\n</head>`);
   }
-  if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${tag}\n</head>`);
-  }
-  return `${tag}\n${html}`;
+  return `${tag}\n${stripped}`;
 }
 
 /**

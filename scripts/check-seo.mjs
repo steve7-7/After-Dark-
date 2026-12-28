@@ -23,5 +23,5 @@ if (violations.length) {
 }
 
 console.log(
-  `SEO checks passed: ${stats.sitemapUrls} sitemap URLs, ${stats.watchPages} watch pages, ${stats.categoryPages} category pages verified.`,
+  `SEO checks passed: ${stats.sitemapUrls} sitemap URLs, ${stats.watchPages} watch pages, ${stats.htmlPages} generated pages verified.`,
 );

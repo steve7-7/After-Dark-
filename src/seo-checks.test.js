@@ -48,9 +48,11 @@ describe("collectSeoViolations", () => {
       "watch/clip-AAAAAAAAAAA/index.html": page({ canonicals: [WATCH] }),
       // Bare-id stub: noindex + refresh to the canonical page is by design.
       "watch/AAAAAAAAAAA/index.html": page({ canonicals: [WATCH], robots: "noindex,follow", refresh: true }),
+      // The 404 shell intentionally has no canonical and is never indexed.
+      "404.html": page({}),
     });
     expect(violations).toEqual([]);
-    expect(stats).toEqual({ sitemapUrls: 3, watchPages: 2, categoryPages: 1 });
+    expect(stats).toEqual({ sitemapUrls: 3, watchPages: 2, htmlPages: 4 });
   });
 
   it("fails when a sitemap URL is marked noindex", async () => {
@@ -91,7 +93,7 @@ describe("collectSeoViolations", () => {
       "sitemap.xml": sitemap([WATCH]),
       "watch/clip-AAAAAAAAAAA/index.html": page({}),
     });
-    expect(violations.join("\n")).toMatch(/missing its canonical/);
+    expect(violations.join("\n")).toMatch(/generated page has no canonical/);
   });
 
   it("fails when a sitemap URL has no generated file", async () => {
@@ -99,6 +101,27 @@ describe("collectSeoViolations", () => {
       "sitemap.xml": sitemap([WATCH]),
     });
     expect(violations.join("\n")).toMatch(/no generated file/);
+  });
+
+  it("fails when any generated page (not just sitemap families) duplicates robots directives", async () => {
+    const dupRobots = `<html><head><link rel="canonical" href="${BASE}/videos/latest/">` +
+      `<meta name="robots" content="index,follow"><meta name="robots" content="noindex,follow">` +
+      `<title>T</title></head><body>x</body></html>`;
+    const { violations } = await audit({
+      "sitemap.xml": sitemap([`${BASE}/`]),
+      "index.html": page({ canonicals: [`${BASE}/`] }),
+      "videos/latest/index.html": dupRobots,
+    });
+    expect(violations.join("\n")).toMatch(/multiple robots directives \(2\) on generated page: \/videos\/latest\/index\.html/);
+  });
+
+  it("fails when a non-sitemap generated page inherits the homepage canonical", async () => {
+    const { violations } = await audit({
+      "sitemap.xml": sitemap([`${BASE}/`]),
+      "index.html": page({ canonicals: [`${BASE}/`] }),
+      "browse/index.html": page({ canonicals: [`${BASE}/`] }),
+    });
+    expect(violations.join("\n")).toMatch(/canonical mismatch on generated page: \/browse\/index\.html/);
   });
 
   it("fails when a video-sitemap duration leaves Google's 1..28800 range", async () => {
