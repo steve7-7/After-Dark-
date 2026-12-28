@@ -968,6 +968,22 @@ export default function App() {
     if (route.page === "home") return setRobotsMetaTag("index,follow,max-image-preview:large");
     return undefined;
   }, [route.page]);
+  // The homepage's canonical normally ships in the HTML source. But SPA
+  // fallback shells ship without one (Google's preferred pattern for
+  // JS-set canonicals), and page components that create the link remove
+  // it again on unmount — so arriving home by client-side navigation
+  // could otherwise leave the page with no canonical at all. Re-create
+  // the homepage canonical whenever it's absent here.
+  useEffect(() => {
+    if (route.page !== "home") return undefined;
+    let node = document.head.querySelector('link[rel="canonical"]');
+    if (node) return undefined;
+    node = document.createElement("link");
+    node.setAttribute("rel", "canonical");
+    node.setAttribute("href", `${SITE.baseUrl}/`);
+    document.head.appendChild(node);
+    return () => { node.remove(); };
+  }, [route.page]);
   const [videos,setVideos]=useState(()=>bakedHome.listings),[categories,setCategories]=useState(()=>bakedHome.topics),[categoriesError,setCategoriesError]=useState("");
   const [query,setQuery]=useState(""),[activeQuery,setActiveQuery]=useState("all"),[sort,setSort]=useState(DEFAULT_SORT),[duration,setDuration]=useState("all");
   const [page,setPage]=useState(1),[totalPages,setTotalPages]=useState(1),[totalCount,setTotalCount]=useState(()=>bakedHome.listings.length);

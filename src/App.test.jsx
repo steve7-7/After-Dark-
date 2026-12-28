@@ -154,6 +154,18 @@ describe("core discovery flows", () => {
     expect(container.querySelector("video.player-frame")).toBeNull();
   });
 
+  it("restores the homepage canonical when arriving home without one in the DOM", async () => {
+    // Simulate client-side arrival home after a page component created
+    // and then removed its canonical link (SPA fallback shells ship
+    // without one in the initial HTML at all).
+    document.head.querySelector('link[rel="canonical"]')?.remove();
+    window.history.replaceState({}, "", "/");
+    render(<App />);
+    await waitFor(() => expect(
+      document.head.querySelector('link[rel="canonical"]')?.getAttribute("href"),
+    ).toBe("https://afterdark.hyper.co.ke/"));
+  });
+
   it("never repeats the current listing in its related grid", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/abcdefghijk/");
