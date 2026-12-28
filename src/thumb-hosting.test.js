@@ -125,6 +125,21 @@ describe("hosted listing thumbnails", () => {
     // The homepage grid (and its baked payload) use the same hosted URL.
     const home = await read(dist, "index.html");
     expect(home).toContain(HOSTED_URL);
+
+    // The video sitemap declares the same watch URL as a video, with the
+    // hosted thumbnail and the provider embed as its playable locator.
+    const videoSitemap = await read(dist, "video-sitemap.xml");
+    expect(videoSitemap).toContain('xmlns:video="http://www.google.com/schemas/sitemap-video/1.0"');
+    expect(videoSitemap).toContain(`<loc>${BASE}/watch/hosted-thumb-clip-Abc123XYZab/</loc>`);
+    expect(videoSitemap).toContain(`<video:thumbnail_loc>${HOSTED_URL}</video:thumbnail_loc>`);
+    expect(videoSitemap).toContain('<video:player_loc allow_embed="yes">https://provider.example/embed/hosted</video:player_loc>');
+    expect(videoSitemap).toContain("<video:duration>600</video:duration>");
+    expect(videoSitemap).toContain("<video:publication_date>2026-01-15T10:00:00Z</video:publication_date>");
+
+    // robots.txt advertises both sitemaps for crawler discovery.
+    const robots = await read(dist, "robots.txt");
+    expect(robots).toContain(`Sitemap: ${BASE}/sitemap.xml`);
+    expect(robots).toContain(`Sitemap: ${BASE}/video-sitemap.xml`);
   });
 
   it("keeps the provider thumbnail URL for rows with no hosted copy", async () => {
@@ -132,6 +147,12 @@ describe("hosted listing thumbnails", () => {
     const watch = await read(dist, "watch/provider-thumb-clip-Bbc123XYZab/index.html");
     expect(watch).toContain('"thumbnailUrl":["https://img.example/provider.jpg"]');
     expect(watch).not.toContain("/thumbs/Bb/");
+
+    // Unmirrored rows are still declared as videos, with the provider
+    // thumbnail as thumbnail_loc until their hosted copy exists.
+    const videoSitemap = await read(dist, "video-sitemap.xml");
+    expect(videoSitemap).toContain("<video:thumbnail_loc>https://img.example/provider.jpg</video:thumbnail_loc>");
+    expect(videoSitemap).toContain("<video:duration>300</video:duration>");
   });
 
   it("falls back to provider URLs when no thumbs folder is staged", async () => {
@@ -139,5 +160,7 @@ describe("hosted listing thumbnails", () => {
     await expect(access(path.join(dist, "thumbs"))).rejects.toThrow();
     const watch = await read(dist, "watch/hosted-thumb-clip-Abc123XYZab/index.html");
     expect(watch).toContain('"thumbnailUrl":["https://img.example/hosted.jpg"]');
+    const videoSitemap = await read(dist, "video-sitemap.xml");
+    expect(videoSitemap).toContain("<video:thumbnail_loc>https://img.example/hosted.jpg</video:thumbnail_loc>");
   });
 });

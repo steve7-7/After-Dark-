@@ -22,7 +22,8 @@ import { COLLECTIONS, mergeCollectionResults } from "../src/collections.js";
 import { shell } from "./lib/page-shell.mjs";
 import { PINNED_WATCH_LISTINGS, mergeWatchListing, watchPath, watchSlugSegment } from "../src/watch-index.js";
 import {
-  buildSitemapXml, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, setRobotsMeta,
+  buildSitemapXml, buildVideoSitemapXml, ensureAdultRating, hasTemplatePlaceholders,
+  isIndexableStaticPage, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
 import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
 
@@ -125,6 +126,18 @@ const listingDate = (value) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return "";
   const parsed = new Date(`${date}T00:00:00Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : "";
+};
+
+// Full W3C datetime for the video sitemap's publication_date: the
+// provider's own timestamp when it has a valid time part, else midnight
+// UTC on the publish date. Provider times are treated as UTC, matching
+// listingDate's parse above.
+const publicationDateOf = (value) => {
+  const date = listingDate(value);
+  if (!date) return "";
+  const time = String(value || "").trim().replace(" ", "T").slice(11, 19);
+  const validTime = /^([01]\d|2[0-3]):[0-5]\d:[0-5]\d$/.test(time) ? time : "00:00:00";
+  return `${date}T${validTime}Z`;
 };
 
 async function api(pathname, params = {}) {
@@ -1103,6 +1116,34 @@ ${sections}
   const sitemap = buildSitemapXml(urls);
   await writeFile(path.join(DIST, "sitemap.xml"), sitemap);
 
+  // 5b) video-sitemap.xml — the same watch URLs declared as videos, so
+  // Google's video index registers them as video pages rather than only
+  // as web pages. Built from the same videoIndex (thumbnail already
+  // hosted-aware). Only listings with both a thumbnail and an embed
+  // player can be declared — player_loc is the playable locator, as the
+  // site hosts no video files — and entries are sorted by URL so the
+  // file is stable between builds with the same catalogue.
+  const videoSitemapEntries = [...videoIndex.values()]
+    .map(({ video: v }) => {
+      const embed = v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
+      const thumbnail = v.default_thumb?.src || "";
+      if (!embed || !thumbnail) return null;
+      return {
+        loc: watchUrl(v.id, v.title),
+        thumbnail,
+        title: String(v.title || "Untitled"),
+        description: `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 2048),
+        embed,
+        durationSec: v.length_sec || 0,
+        publicationDate: publicationDateOf(v.added),
+        tags: String(v.keywords || "").split(","),
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.loc.localeCompare(b.loc));
+  await writeFile(path.join(DIST, "video-sitemap.xml"), buildVideoSitemapXml(videoSitemapEntries));
+  console.log(`SEO: video-sitemap.xml (${videoSitemapEntries.length} videos)`);
+
   // 6) feed.xml — the newest listings as an RSS digest. Built from the same
   //    videoIndex as the sitemap so it can never advertise a URL the sitemap
   //    does not; capped at 50 items because a feed is a digest, not a sitemap.
@@ -1201,6 +1242,7 @@ User-agent: CCBot
 Allow: /
 
 Sitemap: ${BASE}/sitemap.xml
+Sitemap: ${BASE}/video-sitemap.xml
 `);
 
   // 8) llms.txt — the llms.txt convention: a plain-markdown overview of the
