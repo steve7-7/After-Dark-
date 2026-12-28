@@ -7,10 +7,12 @@ import path from "node:path";
 import { URL as NodeURL } from "node:url";
 import { promisify } from "node:util";
 import {
-  buildPlan, buildProfile, dayOf, dayPath, lookupPath, mergeRow, normalizePerformer,
-  normalizePornstars, normalizeProviderCategoryTotal, normalizeQuality, normalizeVideo,
-  performerSlug, performerThumbDue, pickPerformerThumb,
+  buildPlan, buildProfile, createFolderStore, dayOf, dayPath, downloadThumbImage,
+  lookupPath, mergeRow, normalizePerformer, normalizePornstars,
+  normalizeProviderCategoryTotal, normalizeQuality, normalizeVideo, performerSlug,
+  performerThumbDue, pickPerformerThumb, runSweep, thumbExtFor,
 } from "../scripts/archive-sweep.mjs";
+import { THUMB_FILE_RE, hostedThumbUrl, thumbFilePath } from "../scripts/lib/thumb.mjs";
 import { PINNED_WATCH_LISTINGS } from "./watch-index.js";
 
 const run = promisify(execFile);
@@ -19,6 +21,12 @@ const A = "AAAAAAAAAAA";
 const B = "BBBBBBBBBBB";
 const C = "CCCCCCCCCCC"; // only an excluded category: must never be stored
 const D = "DDDDDDDDDDD";
+// Minimal JPEG-shaped bytes: magic header + EOI marker is all the
+// thumbnail sniffer (and these fixtures) ever look at.
+const JPEG_BYTES = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+  0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9,
+]);
 
 const makeVideo = (overrides = {}) => ({
   id: A,
@@ -120,6 +128,12 @@ beforeAll(async () => {
       res.end(JSON.stringify({ videos, total_count: totalCount }));
       return;
     }
+    if (url.pathname === "/thumb.jpg") {
+      if (mode === "thumbs-down") { res.statusCode = 503; res.end("nope"); return; }
+      res.setHeader("Content-Type", "image/jpeg");
+      res.end(JPEG_BYTES);
+      return;
+    }
     res.statusCode = 404;
     res.end("{}");
   });
@@ -141,12 +155,13 @@ async function tempDir() {
   return dir;
 }
 
-function sweep(dir, { force = false, cellsPerPass = 50 } = {}) {
+function sweep(dir, { force = false, cellsPerPass = 50, listingThumbs = 0 } = {}) {
   const args = [
     "scripts/archive-sweep.mjs",
     "--dir", dir,
     "--passes", "1",
     "--cells-per-pass", String(cellsPerPass),
+    "--listing-thumbs", String(listingThumbs),
     "--pause", "0",
   ];
   if (force) args.push("--force");
@@ -460,5 +475,133 @@ describe("archive sweep against a fixture provider", () => {
     expect(error).not.toBeNull();
     expect(error.code).toBe(1);
     await expect(access(path.join(dir, "index.json"))).rejects.toThrow();
+  });
+
+  it("mirrors listing thumbnails into thumbs/ and records thumbFile on the row", async () => {
+    const dir = await tempDir();
+    const downloads = [];
+    const fetchThumbImage = async (url) => {
+      downloads.push(url);
+      return { bytes: JPEG_BYTES, ext: "jpg" };
+    };
+    const runOnce = async (store) => runSweep({
+      store,
+      categories: [],
+      fetchPage: async () => [makeVideo({
+        default_thumb: { src: `http://127.0.0.1:${port}/thumb.jpg` },
+      })],
+      fetchThumbImage,
+      thumbMirrorLimit: 10,
+      force: true,
+      maxCells: 50,
+    });
+
+    const store = createFolderStore(dir);
+    const stats = await runOnce(store);
+    expect(stats.ok).toBe(true);
+    // The fixture listing and the pinned listing both get mirrored.
+    expect(stats.thumbsMirrored).toBe(2);
+    expect(stats.thumbMirrorFailures).toBe(0);
+    await store.flush(Date.now());
+
+    const month = await readJson(dir, "month-listings/2026-01.json");
+    const a = month.listings.find((r) => r.id === A);
+    expect(a.thumbFile).toBe("AA/AAAAAAAAAAA.jpg");
+    expect(THUMB_FILE_RE.test(a.thumbFile)).toBe(true);
+    // The provider URL stays on the row as the fallback; thumbFile names
+    // the hosted copy alongside it.
+    expect(a.thumb).toContain("/thumb.jpg");
+
+    const stored = await readFile(path.join(dir, "thumbs/AA/AAAAAAAAAAA.jpg"));
+    expect(stored.equals(JPEG_BYTES)).toBe(true);
+
+    // A later pass does not re-download rows that already have a copy.
+    downloads.length = 0;
+    const again = await runOnce(createFolderStore(dir));
+    expect(again.thumbsMirrored).toBe(0);
+    expect(downloads).toHaveLength(0);
+  });
+
+  it("mirrors nothing when the budget is zero", async () => {
+    const dir = await tempDir();
+    const downloads = [];
+    const stats = await runSweep({
+      store: createFolderStore(dir),
+      categories: [],
+      fetchPage: async () => [makeVideo()],
+      fetchThumbImage: async (url) => { downloads.push(url); return { bytes: JPEG_BYTES, ext: "jpg" }; },
+      thumbMirrorLimit: 0,
+      force: true,
+      maxCells: 50,
+    });
+    expect(stats.thumbsMirrored).toBe(0);
+    expect(downloads).toHaveLength(0);
+  });
+
+  it("keeps the sweep alive and the provider URL when thumbnail downloads fail", async () => {
+    const dir = await tempDir();
+    const store = createFolderStore(dir);
+    const stats = await runSweep({
+      store,
+      categories: [],
+      fetchPage: async () => [makeVideo({
+        default_thumb: { src: `http://127.0.0.1:${port}/thumb.jpg` },
+      })],
+      fetchThumbImage: async () => { throw new Error("CDN down"); },
+      thumbMirrorLimit: 10,
+      force: true,
+      maxCells: 50,
+    });
+    expect(stats.ok).toBe(true);
+    expect(stats.thumbsMirrored).toBe(0);
+    expect(stats.thumbMirrorFailures).toBe(2); // fixture listing + pinned
+    await store.flush(Date.now());
+    const month = await readJson(dir, "month-listings/2026-01.json");
+    const a = month.listings.find((r) => r.id === A);
+    expect(a.thumbFile).toBeUndefined();
+    expect(a.thumb).toContain("/thumb.jpg");
+    await expect(access(path.join(dir, "thumbs"))).rejects.toThrow();
+  });
+
+  it("downloads and sniffs a real thumbnail from the provider CDN shape", async () => {
+    mode = "thumbs";
+    const image = await downloadThumbImage(`http://127.0.0.1:${port}/thumb.jpg`);
+    expect(image.ext).toBe("jpg");
+    expect(image.bytes.equals(JPEG_BYTES)).toBe(true);
+    mode = "thumbs-down";
+    await expect(downloadThumbImage(`http://127.0.0.1:${port}/thumb.jpg`)).rejects.toThrow(/HTTP 503/);
+    await expect(downloadThumbImage("not a url")).rejects.toThrow(/not a URL/);
+  });
+});
+
+describe("hosted thumbnail paths", () => {
+  it("builds sharded, id-named paths and rejects anything else", () => {
+    expect(thumbFilePath("Abc123XYZab", "jpeg")).toBe("Ab/Abc123XYZab.jpg");
+    expect(thumbFilePath("Abc123XYZab", ".PNG")).toBe("Ab/Abc123XYZab.png");
+    expect(thumbFilePath("short", "jpg")).toBe("");
+    expect(thumbFilePath("Abc123XYZab", "exe")).toBe("");
+    expect(THUMB_FILE_RE.test("../Abc123XYZab.jpg")).toBe(false);
+    expect(THUMB_FILE_RE.test("Ab/Abc123XYZab.jpg")).toBe(true);
+  });
+
+  it("resolves an own-domain URL only for staged files", () => {
+    const staged = new Set(["Ab/Abc123XYZab.jpg"]);
+    const base = "https://afterdark.hyper.co.ke";
+    expect(hostedThumbUrl({ thumbFile: "Ab/Abc123XYZab.jpg" }, staged, base))
+      .toBe("https://afterdark.hyper.co.ke/thumbs/Ab/Abc123XYZab.jpg");
+    expect(hostedThumbUrl({ thumbFile: "Cd/Cdef123XYZab.jpg" }, staged, base)).toBe("");
+    expect(hostedThumbUrl({ thumb: "https://cdn.example/x.jpg" }, staged, base)).toBe("");
+    expect(hostedThumbUrl({ thumbFile: "../../etc/passwd" }, staged, base)).toBe("");
+  });
+
+  it("sniffs image formats from magic bytes before content-type or URL", () => {
+    expect(thumbExtFor(JPEG_BYTES)).toBe("jpg");
+    expect(thumbExtFor(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]))).toBe("png");
+    expect(thumbExtFor(Buffer.from("GIF89a"))).toBe("gif");
+    expect(thumbExtFor(Buffer.from("RIFFxxxxWEBP"))).toBe("webp");
+    expect(thumbExtFor(Buffer.from("xxxxftypavif"), "image/png")).toBe("avif");
+    expect(thumbExtFor(Buffer.from("????"), "image/webp")).toBe("webp");
+    expect(thumbExtFor(Buffer.from("????"), "", "https://cdn.example/x.jpeg")).toBe("jpg");
+    expect(thumbExtFor(Buffer.from("????"))).toBe("");
   });
 });

@@ -9,7 +9,7 @@
 // Plus a fresh sitemap.xml (home + static + categories + watch pages) and robots.txt.
 // Usage: node scripts/generate-seo.mjs   (runs after `vite build`)
 
-import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -24,6 +24,7 @@ import { PINNED_WATCH_LISTINGS, mergeWatchListing, watchPath, watchSlugSegment }
 import {
   buildSitemapXml, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
+import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // DIST and API are overridable so the generator can be exercised against a
@@ -31,6 +32,28 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = process.env.AFTERDARK_DIST || path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
 const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
+
+// Hosted listing thumbnails: the sweeper mirrors each listing's thumbnail
+// into the videos-data branch (thumbs/<shard>/<id>.<ext>, named by the
+// row's `thumbFile`). The deploy workflow checks that folder out and
+// points AFTERDARK_THUMBS_DIR at it; staging copies it into dist/thumbs/
+// so GitHub Pages serves the images from our own domain. Rows without a
+// staged copy keep their provider thumbnail URL.
+const THUMBS_DIR = process.env.AFTERDARK_THUMBS_DIR || "";
+let hostedThumbSet = new Set();
+const hostedThumbSrc = (row) => hostedThumbUrl(row, hostedThumbSet, BASE);
+
+async function prepareHostedThumbs() {
+  if (!THUMBS_DIR) return;
+  try {
+    await cp(THUMBS_DIR, path.join(DIST, "thumbs"), { recursive: true });
+    hostedThumbSet = await collectThumbFiles(path.join(DIST, "thumbs"));
+    console.log(`SEO: staged ${hostedThumbSet.size} hosted thumbnails under /thumbs/`);
+  } catch (err) {
+    console.warn(`SEO: hosted thumbnails unavailable (${err.message}); using provider thumbnail URLs`);
+    hostedThumbSet = new Set();
+  }
+}
 
 // Hub pagination. Page 1 keeps /category/<slug>/ so existing links and the
 // canonical stay put; extra pages are real static documents. Beyond the baked
@@ -244,7 +267,8 @@ const archiveRowToVideo = (row) => {
     added: row.added || "",
     length_sec: Number(row.length_sec) || 0,
     length_min: row.length_min || "",
-    default_thumb: { src: row.thumb || "" },
+    thumbFile: row.thumbFile || "",
+    default_thumb: { src: hostedThumbSrc(row) || row.thumb || "" },
     categories: (Array.isArray(row.categories) ? row.categories : [])
       .filter((c) => c?.slug)
       .map((c) => ({ name: c.name || c.slug, slug: c.slug })),
@@ -395,6 +419,7 @@ async function main() {
   await rm(watchDir, { recursive: true, force: true });
   await mkdir(catDir, { recursive: true });
   await mkdir(watchDir, { recursive: true });
+  await prepareHostedThumbs();
 
   // 1) fetch top listings per category, dedup globally.
   //    When the provider is unreachable we still have the stored archive,
@@ -405,7 +430,12 @@ async function main() {
     const previous = videoIndex.get(video.id);
     const cats = previous?.cats || new Set();
     for (const slug of slugs) cats.add(slug);
-    videoIndex.set(video.id, { video: mergeWatchListing(previous?.video, video), cats });
+    const merged = mergeWatchListing(previous?.video, video);
+    // A hosted thumbnail copy beats the provider URL even when a fresher
+    // live row merged over the archive row that carried thumbFile.
+    const hosted = hostedThumbSrc(merged);
+    if (hosted) merged.default_thumb = { ...(merged.default_thumb || {}), src: hosted };
+    videoIndex.set(video.id, { video: merged, cats });
   };
   // Pinned URLs must not depend on today's popularity results or on the
   // provider answering at build time. Their known topics are linked only when

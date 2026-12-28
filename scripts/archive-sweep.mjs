@@ -5,9 +5,11 @@
 // This is the storage half of the method analysed in
 // docs/highlights-storage-analysis.md: a scheduled GitHub Action
 // (.github/workflows/archive-sweep.yml) runs this script and commits the
-// folder to the `videos-data` branch; the folder is the record. Only
-// metadata is stored — id, title, thumbnail, source page and embed URLs,
-// performer tags and quality flags. No video file
+// folder to the `videos-data` branch; the folder is the record.
+// Stored per listing: id, title, categories, performer tags, quality
+// flags, source page and embed URLs — plus the listing's thumbnail image
+// itself, mirrored under thumbs/ so the site serves it from its own
+// domain instead of the provider CDN. No video file
 // is downloaded or hosted. This script's only job is to accumulate the
 // archive; the site's design and behaviour are unchanged. (The build does
 // read the archive back — listings, directory and profiles — in
@@ -25,6 +27,10 @@
 //                               page per stored listing)
 //   listings/YYYY/MM/DD.json    one UTC day's listings (provider `added`)
 //   listings/undated.json       listings with no usable `added` date
+//   thumbs/<id[0..1]>/<id>.<ext>  the listing's thumbnail image bytes,
+//                               mirrored from the provider CDN (the row's
+//                               `thumbFile` names its copy; the build
+//                               stages these into dist/thumbs/)
 //   lookup/<shard>.json         listing id -> the day file that holds it
 //   state/cells.json            sweep cursor: query/order/page -> last swept
 //   performers/directory.json   latest performer directory (top 300:
@@ -60,6 +66,10 @@
 //   --performer-thumbs <n>  directory thumbnails to resolve per pass
 //                           (default 48, at most 300; like media warming,
 //                           only entries never checked or stale are due)
+//   --listing-thumbs <n>    listing thumbnails to mirror into thumbs/ per
+//                           pass (default 120, at most 300; newest stored
+//                           listings first, so new videos are hosted
+//                           immediately and the backfill walks backwards)
 //   --profiles <n>          performer profiles planned per pass, from the
 //                           stored directory (default 300, the whole
 //                           directory; due cells rotate through it)
@@ -75,6 +85,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { FALLBACK_CATEGORIES, filterSafeTopics } from "../src/content.js";
 import { PINNED_WATCH_LISTINGS } from "../src/watch-index.js";
+import { thumbFilePath } from "./lib/thumb.mjs";
 
 const DEFAULT_API = "https://www.eporner.com/api/v2";
 export const PAGE_SIZE = 60;
@@ -379,6 +390,14 @@ export function performerThumbDue(entry, atMs = Date.now()) {
 
 /**
  * Pick a representative listing thumbnail for a performer: a listing the
+ *{
+  if (!entry?.checkedAt) return true;
+  const age = atMs - entry.checkedAt;
+  return entry.thumb ? age >= PERFORMER_THUMB_TTL_MS : age >= PERFORMER_MISS_TTL_MS;
+}
+
+/**
+ * Pick a representative listing thumbnail for a performer: a listing the
  * provider ties to them, or whose title names
  * them, else the first listing returned. "" when nothing usable came back.
  */
@@ -439,6 +458,7 @@ export function buildProfile(performer, rawListings = [], atMs = Date.now()) {
 export function createFolderStore(dir, now = () => Date.now()) {
   const held = new Map(); // path -> parsed JSON (or null when absent)
   const dirty = new Set();
+  const binaryHeld = new Map(); // thumbFile path -> image bytes awaiting flush
   let indexPromise = null;
   let cellsPromise = null;
 
@@ -492,28 +512,75 @@ export function createFolderStore(dir, now = () => Date.now()) {
     dirty.add(file);
   }
 
+  /** The day files holding one month's rows, in day order. */
+  async function monthDayPaths(month) {
+    if (month === UNDATED) return [`listings/${UNDATED}.json`];
+    const files = [];
+    const folder = path.join(dir, "listings", month.slice(0, 4), month.slice(5, 7));
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name.endsWith(".json")) {
+        files.push(`listings/${month.slice(0, 4)}/${month.slice(5, 7)}/${entry.name}`);
+      }
+    }
+    return files.sort();
+  }
+
   /** All stored rows of one month (from its day files on disk), seq order. */
   async function readMonthRows(month) {
-    const files = [];
-    if (month === UNDATED) {
-      files.push(`listings/${UNDATED}.json`);
-    } else {
-      const folder = path.join(dir, "listings", month.slice(0, 4), month.slice(5, 7));
-      const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
-      for (const entry of entries) {
-        if (entry.isFile() && entry.name.endsWith(".json")) {
-          files.push(`listings/${month.slice(0, 4)}/${month.slice(5, 7)}/${entry.name}`);
-        }
-      }
-      files.sort();
-    }
     const rows = [];
-    for (const file of files) {
+    for (const file of await monthDayPaths(month)) {
       const data = await json(file);
       if (Array.isArray(data?.rows)) rows.push(...data.rows);
     }
     rows.sort((a, b) => (a.seq || 0) - (b.seq || 0));
     return rows;
+  }
+
+  /**
+   * Stored rows still missing a hosted thumbnail copy, newest first, so a
+   * per-pass budget always covers the freshest listings and the backfill
+   * of the existing archive walks backwards at a gentle pace. Each entry
+   * carries the day file the row lives in (needed to mark it dirty).
+   */
+  async function thumbBackfillCandidates(limit) {
+    const idx = await index();
+    const missing = [];
+    // Day files on disk plus any held in memory but not yet flushed:
+    // rows upserted earlier in this same run must be candidates too,
+    // or a new listing would wait a whole extra sweep for its thumbnail.
+    const files = new Set();
+    for (const month of Object.keys(idx.months || {})) {
+      for (const file of await monthDayPaths(month)) files.add(file);
+    }
+    for (const [file, data] of held) {
+      if (file.startsWith("listings/") && file.endsWith(".json") && Array.isArray(data?.rows)) {
+        files.add(file);
+      }
+    }
+    for (const file of files) {
+      const data = held.get(file) ?? (await json(file));
+      for (const row of Array.isArray(data?.rows) ? data.rows : []) {
+        if (row?.id && row.thumb && !row.thumbFile) missing.push({ row, file });
+      }
+    }
+    missing.sort((a, b) => (b.row.seq || 0) - (a.row.seq || 0));
+    return missing.slice(0, Math.max(0, limit));
+  }
+
+  /**
+   * Attach a downloaded thumbnail to its row: records `thumbFile` on the
+   * row (marking its day file dirty) and holds the bytes for flush. The
+   * bytes land under --dir/thumbs/ at flush time, at the thumbFile path
+   * (see the flush loop).
+   */
+  function attachThumb(row, file, bytes, ext) {
+    const thumbFile = thumbFilePath(row?.id, ext);
+    if (!thumbFile || !bytes?.length || !row) return "";
+    row.thumbFile = thumbFile;
+    binaryHeld.set(thumbFile, Buffer.from(bytes));
+    dirty.add(file);
+    return thumbFile;
   }
 
   async function findRow(id) {
@@ -788,6 +855,15 @@ export function createFolderStore(dir, now = () => Date.now()) {
       await writeAtomic(file, pretty({ version: 1, month, listings }));
       written.push(file);
     }
+    // Hosted thumbnail bytes mirrored this run. binaryHeld is keyed by
+    // thumbFile (relative to the thumbs/ folder itself, matching the
+    // served /thumbs/ URL), so the bytes land under thumbs/ on disk.
+    // Written before the index like every other file.
+    for (const [file, bytes] of binaryHeld) {
+      await writeAtomic(`thumbs/${file}`, bytes);
+      written.push(`thumbs/${file}`);
+    }
+    binaryHeld.clear();
     const idx = await index();
     idx.updatedAt = new Date(atMs).toISOString();
     idx.lastSweepAt = idx.updatedAt;
@@ -805,7 +881,7 @@ export function createFolderStore(dir, now = () => Date.now()) {
   return {
     dir, index, summary, upsert, findRow, cellDue, markCell, flush,
     loadDirectoryEntries, saveDirectory, warmPerformerThumb, saveProfile,
-    saveProviderCategoryTotals,
+    saveProviderCategoryTotals, thumbBackfillCandidates, attachThumb,
   };
 }
 
@@ -846,13 +922,15 @@ export function buildPlan(categories = [], directoryEntries = [], profileLimit =
  */
 export async function runSweep({
   store, categories, fetchPage, fetchDirectory = null, fetchThumbSearch = null,
-  fetchProfileSearch = null, performerThumbLimit = 48, profileLimit = 300,
+  fetchProfileSearch = null, fetchThumbImage = null, performerThumbLimit = 48,
+  profileLimit = 300, thumbMirrorLimit = 0,
   now = () => Date.now(), force = false, maxCells = 24,
 }) {
   const stats = {
     ok: true, reason: null, cells: 0, requests: 0, answered: 0,
     newListings: 0, refreshedListings: 0, skippedListings: 0, truncated: false,
     performersStored: 0, thumbsChecked: 0, profilesStored: 0, providerCategoryTotals: 0,
+    thumbsMirrored: 0, thumbMirrorFailures: 0,
   };
   const priorDirectory = store.loadDirectoryEntries ? await store.loadDirectoryEntries() : [];
   const plan = buildPlan(categories, priorDirectory, profileLimit);
@@ -948,6 +1026,27 @@ export async function runSweep({
     stats.cells += 1;
   }
 
+  // Mirror listing thumbnails into thumbs/ (bounded per pass, newest
+  // first). This runs after the cells so rows stored moments ago are
+  // candidates too, and it never fails the sweep: a thumbnail CDN outage
+  // just leaves the provider URL in place for a later pass. Skipped when
+  // the provider answered nothing, since that run writes nothing anyway.
+  if (fetchThumbImage && thumbMirrorLimit > 0 && stats.answered > 0
+    && store.thumbBackfillCandidates && store.attachThumb) {
+    const candidates = await store.thumbBackfillCandidates(thumbMirrorLimit);
+    for (const { row, file } of candidates) {
+      try {
+        const image = await fetchThumbImage(row.thumb);
+        if (!image?.bytes?.length) throw new Error("empty thumbnail download");
+        if (store.attachThumb(row, file, image.bytes, image.ext)) stats.thumbsMirrored += 1;
+        else stats.thumbMirrorFailures += 1;
+      } catch (err) {
+        stats.thumbMirrorFailures += 1;
+        console.warn(`archive: thumbnail download failed for ${row.id} (${row.thumb}): ${err.message}`);
+      }
+    }
+  }
+
   if (stats.requests > 0 && stats.answered === 0) {
     stats.ok = false;
     stats.reason = "provider-unavailable";
@@ -1023,6 +1122,72 @@ async function fetchThumbSearch(name) {
   return data?.videos || [];
 }
 
+/** Thumbnails are small preview images; anything bigger is not one. */
+export const MAX_THUMB_BYTES = 1_000_000;
+
+const ascii = (bytes, start, text) =>
+  bytes.length >= start + text.length
+  && text.split("").every((ch, i) => bytes[start + i] === ch.charCodeAt(0));
+
+/**
+ * The image format of downloaded bytes, by magic bytes first (the CDN has
+ * served the same URL in different formats before), then content-type,
+ * then the URL's own extension. Returns "" when nothing recognises it.
+ */
+export function thumbExtFor(bytes, contentType = "", url = "") {
+  const b = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes || []);
+  if (b[0] === 0xff && b[1] === 0xd8) return "jpg";
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
+  if (ascii(b, 0, "GIF8")) return "gif";
+  if (ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return "webp";
+  if (ascii(b, 4, "ftyp") && (ascii(b, 8, "avif") || ascii(b, 8, "avis"))) return "avif";
+  const byType = {
+    "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
+    "image/gif": "gif", "image/avif": "avif",
+  }[String(contentType || "").toLowerCase().split(";")[0].trim()];
+  if (byType) return byType;
+  const fromUrl = String(url || "").toLowerCase().match(/\.([a-z0-9]+)(?:[?#]|$)/)?.[1];
+  return ["jpg", "jpeg", "png", "webp", "gif", "avif"].includes(fromUrl || "")
+    ? (fromUrl === "jpeg" ? "jpg" : fromUrl)
+    : "";
+}
+
+/**
+ * One listing thumbnail from the provider CDN -> { bytes, ext } for
+ * store.attachThumb. Throws on anything that is not a plausibly-sized
+ * image; the caller counts it and leaves the provider URL on the row.
+ */
+export async function downloadThumbImage(url) {
+  const target = String(url || "").trim();
+  let parsed;
+  try {
+    parsed = new URL(target);
+  } catch {
+    throw new Error("thumbnail URL is not a URL");
+  }
+  if (!/^https?:$/.test(parsed.protocol)) throw new Error("thumbnail URL is not http(s)");
+  const res = await fetch(parsed, {
+    headers: {
+      Accept: "image/*",
+      "User-Agent": "AfterDark-Archive/1.0 (+https://afterdark.hyper.co.ke/)",
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`thumbnail -> HTTP ${res.status}`);
+  const type = res.headers.get("content-type") || "";
+  if (!type.toLowerCase().startsWith("image/")) {
+    throw new Error(`thumbnail content-type is ${type || "(none)"}`);
+  }
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (!bytes.length) throw new Error("empty thumbnail download");
+  if (bytes.length > MAX_THUMB_BYTES) {
+    throw new Error(`thumbnail too large (${bytes.length} bytes)`);
+  }
+  const ext = thumbExtFor(bytes, type, target);
+  if (!ext) throw new Error("thumbnail format not recognised");
+  return { bytes, ext };
+}
+
 /** The listings a performer profile is built from. */
 async function fetchProfileSearch(name) {
   const data = await api("/video/search/", {
@@ -1035,7 +1200,7 @@ async function fetchProfileSearch(name) {
 /* ── CLI ───────────────────────────────────────────────────────────────── */
 
 function parseArgs(argv) {
-  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 48, profiles: 300, force: false, dryRun: false, report: null };
+  const options = { dir: "", passes: 4, cellsPerPass: 24, pause: 4000, performerThumbs: 48, profiles: 300, listingThumbs: 120, force: false, dryRun: false, report: null };
   const number = (name, value, min, max) => {
     const n = Number(value);
     if (!Number.isFinite(n)) throw new Error(`${name} needs a number`);
@@ -1049,6 +1214,7 @@ function parseArgs(argv) {
     else if (arg === "--cells-per-pass") options.cellsPerPass = number(arg, value(), 1, 200);
     else if (arg === "--pause") options.pause = number(arg, value(), 0, 60_000);
     else if (arg === "--performer-thumbs") options.performerThumbs = number(arg, value(), 0, 300);
+    else if (arg === "--listing-thumbs") options.listingThumbs = number(arg, value(), 0, 300);
     else if (arg === "--profiles") options.profiles = number(arg, value(), 0, 300);
     else if (arg === "--report") options.report = value() ?? null;
     else if (arg === "--force") options.force = true;
@@ -1086,7 +1252,9 @@ async function main() {
     if (pass > 0) await wait(options.pause);
     const result = await runSweep({
       store, categories, fetchPage, fetchDirectory, fetchThumbSearch, fetchProfileSearch,
+      fetchThumbImage: downloadThumbImage,
       performerThumbLimit: options.performerThumbs, profileLimit: options.profiles,
+      thumbMirrorLimit: options.listingThumbs,
       force: options.force, maxCells: options.cellsPerPass,
     });
     passes.push(result);
@@ -1094,7 +1262,7 @@ async function main() {
       `pass ${pass + 1}: ${result.ok ? "ok" : `not run (${result.reason ?? "unknown"})`}` +
       ` · ${result.cells} cells · ${result.requests} requests` +
       ` · ${result.newListings} new · ${result.refreshedListings} refreshed` +
-      ` · ${result.skippedListings} skipped · ${result.performersStored} performers · ${result.profilesStored} profiles · ${result.providerCategoryTotals} category totals${result.truncated ? " · more waiting" : ""}`,
+      ` · ${result.skippedListings} skipped · ${result.thumbsMirrored} thumbnails mirrored${result.thumbMirrorFailures ? ` (${result.thumbMirrorFailures} failed)` : ""} · ${result.performersStored} performers · ${result.profilesStored} profiles · ${result.providerCategoryTotals} category totals${result.truncated ? " · more waiting" : ""}`,
     );
     if (!result.ok) break;
     // Nothing was due and nothing remains: every cell is inside its interval.
@@ -1133,6 +1301,7 @@ async function main() {
     `- Cells swept: ${total("cells")} · requests to provider: ${total("requests")}`,
     `- Performers: ${ran.at(-1)?.performersStored || 0} in directory · ${total("thumbsChecked")} thumbnail checks · ${total("profilesStored")} profiles stored`,
     `- Provider category totals: ${providerCategoryTotals + total("providerCategoryTotals")} stored in index.json`,
+    `- Listing thumbnails mirrored: ${total("thumbsMirrored")} stored under thumbs/ (${total("thumbMirrorFailures")} failed)`,
     `- Files written: ${options.dryRun || failed ? "none" : written.length}`,
     "",
   ].join("\n");
@@ -1151,3 +1320,4 @@ if (invokedAsScript) {
     },
   );
 }
+

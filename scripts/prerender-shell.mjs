@@ -24,6 +24,7 @@ import {
   appendSitemapUrls, ensureAdultRating, hasTemplatePlaceholders, isIndexableStaticPage,
   removeSitemapUrls, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
+import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
@@ -35,6 +36,17 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // Overridable so the prerenderer can be exercised against a fixture build.
 const DIST = process.env.AFTERDARK_DIST || path.join(ROOT, "dist");
 const BASE = SITE.baseUrl;
+
+// Hosted thumbnails staged by generate-seo.mjs into dist/thumbs/ (from the
+// videos-data checkout the deploy workflow provides). Collected in main()
+// before any archive row is mapped; rows without a staged copy keep their
+// provider thumbnail URL.
+let hostedThumbSet = new Set();
+const hostedThumbSrc = (row) => hostedThumbUrl(row, hostedThumbSet, BASE);
+// Listing id -> hosted thumbnail URL, filled while the homepage archive
+// rows are mapped. Stored performer profiles carry their own listing
+// copies without thumbFile, so profile cards resolve through this map.
+const hostedThumbById = new Map();
 
 const esc = (s = "") =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -557,6 +569,8 @@ async function fetchArchiveDirectory() {
 const archiveRowToHomeListing = (row) => {
   const id = String(row?.id || "").trim();
   if (!/^[A-Za-z0-9]{11}$/.test(id) || !row?.title) return null;
+  const hosted = hostedThumbSrc(row);
+  if (hosted) hostedThumbById.set(id, hosted);
   return {
     id,
     title: String(row.title).slice(0, 160),
@@ -573,7 +587,8 @@ const archiveRowToHomeListing = (row) => {
     embed: row.embed || "",
     pornstars: Array.isArray(row.pornstars) ? row.pornstars : [],
     quality: row.quality && typeof row.quality === "object" ? row.quality : null,
-    default_thumb: { src: row.thumb || row.default_thumb?.src || "" },
+    thumbFile: row.thumbFile || "",
+    default_thumb: { src: hostedThumbSrc(row) || row.thumb || row.default_thumb?.src || "" },
   };
 };
 
@@ -653,7 +668,7 @@ async function writePerformerProfilePages(profiles) {
     // Archive rows carry `thumb`; normalise to default_thumb for the cards.
     const listings = (Array.isArray(p.listings) ? p.listings : []).map((v) => ({
       ...v,
-      default_thumb: v.default_thumb?.src ? v.default_thumb : { src: v.thumb || "" },
+      default_thumb: v.default_thumb?.src ? v.default_thumb : { src: hostedThumbSrc(v) || hostedThumbById.get(String(v.id || "")) || v.thumb || "" },
     }));
     const photos = listings.map((v) => v.default_thumb?.src).filter(Boolean);
     const topics = Array.isArray(p.topics) ? p.topics : [];
@@ -867,6 +882,11 @@ async function main() {
   html = rated.html;
   if (rated.added) {
     console.warn('prerender: restored missing <meta name="rating" content="adult"> in dist/index.html');
+  }
+
+  hostedThumbSet = await collectThumbFiles(path.join(DIST, "thumbs"));
+  if (hostedThumbSet.size) {
+    console.log(`prerender: ${hostedThumbSet.size} hosted thumbnails available under /thumbs/`);
   }
 
   // Homepage listings come from the stored archive itself; when it is

@@ -2,7 +2,8 @@
 #
 # The same division of labour as the reference implementation analysed in
 # docs/highlights-storage-analysis.md: this job writes, the site (for now)
-# does not read. Only metadata is kept — the videos stay with the provider.
+# does not read. Metadata plus listing thumbnail images are kept — the
+# videos themselves stay with the provider.
 #
 # Every hour the job runs the bounded sweeper (scripts/archive-sweep.mjs)
 # against a worktree of the data branch and commits whatever changed. The
