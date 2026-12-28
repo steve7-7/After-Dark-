@@ -293,8 +293,39 @@ describe("prerender homepage hydration data", () => {
     expect(topics).toHaveLength(1);
     expect(topics[0]).toMatchObject({ slug: "amateur", name: "Amateur", count: 42 });
 
-    expect(readPrerenderHomeData({ getElementById: () => ({ textContent: "{bad json" }) })).toEqual({ listings: [], topics: [] });
-    expect(readPrerenderHomeData({ getElementById: () => null })).toEqual({ listings: [], topics: [] });
+    const emptyStats = { storedListings: 0, topicCount: 0, performerCount: 0, newestAdded: "", topTopics: [], topPerformers: [] };
+    expect(readPrerenderHomeData({ getElementById: () => ({ textContent: "{bad json" }) })).toEqual({ listings: [], topics: [], stats: emptyStats });
+    expect(readPrerenderHomeData({ getElementById: () => null })).toEqual({ listings: [], topics: [], stats: emptyStats });
+    // A payload without stats (older builds) parses to the emptystats shape.
+    expect(parsed.stats).toEqual(emptyStats);
+  });
+
+  it("normalises build-time homepage stats and drops malformed entries", async () => {
+    const { initialHomeStats } = await import("./content.js");
+    const stats = initialHomeStats({
+      stats: {
+        storedListings: "6464",
+        topicCount: 70,
+        performerCount: 812,
+        newestAdded: "28 December 2026",
+        topTopics: [
+          { name: "Brunette", slug: "brunette", count: "3747" },
+          { name: "No slug" },
+          null,
+        ],
+        topPerformers: [{ name: "Ada Stone", count: 12 }, { count: 3 }],
+      },
+    });
+    expect(stats).toEqual({
+      storedListings: 6464,
+      topicCount: 70,
+      performerCount: 812,
+      newestAdded: "28 December 2026",
+      topTopics: [{ name: "Brunette", slug: "brunette", count: 3747 }],
+      topPerformers: [{ name: "Ada Stone", count: 12 }],
+    });
+    expect(initialHomeStats(null).storedListings).toBe(0);
+    expect(initialHomeStats({}).topTopics).toEqual([]);
   });
 
   it("picks semantically related hubs and restricts links to populated targets when available", async () => {

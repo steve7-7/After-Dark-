@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   SITE, EDITORIAL,
-  FALLBACK_CATEGORIES, formatCount, listingImageAlt, filterSafeTopics,
+  FALLBACK_CATEGORIES, formatCount, formatListingDate, listingImageAlt, filterSafeTopics,
 } from "../src/content.js";
 import { COLLECTIONS } from "../src/collections.js";
 import { SORTS } from "../src/sorts.js";
@@ -216,7 +216,94 @@ function editorialMarkup() {
     </section>`;
 }
 
-function shellBody(listings, topics) {
+// Catalogue-at-a-glance figures for the homepage, computed from the full
+// stored archive pool (not the 24 baked listings): stored totals, the
+// biggest topics, and the most-credited performers. The same object is
+// embedded in #prerender-home-data so the hydrated app renders the identical
+// section — original AfterDark organisation of third-party metadata, with
+// every number traced to the archive it came from.
+function homeStatsFor(listings, topics) {
+  const starFreq = new Map();
+  const topicSlugs = new Set();
+  let newestAddedRaw = "";
+  for (const v of listings) {
+    for (const c of Array.isArray(v.categories) ? v.categories : []) {
+      if (c?.slug) topicSlugs.add(c.slug);
+    }
+    for (const p of Array.isArray(v.pornstars) ? v.pornstars : []) {
+      if (p?.name) starFreq.set(p.name, (starFreq.get(p.name) || 0) + 1);
+    }
+    if (v.added && String(v.added) > newestAddedRaw) newestAddedRaw = String(v.added);
+  }
+  const topPerformers = [...starFreq.entries()]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, 6);
+  return {
+    storedListings: listings.length,
+    topicCount: topicSlugs.size,
+    performerCount: starFreq.size,
+    newestAdded: newestAddedRaw ? formatListingDate(newestAddedRaw) || newestAddedRaw.slice(0, 10) : "",
+    topTopics: (topics || [])
+      .filter((t) => t?.slug && t?.name)
+      .slice(0, 8)
+      .map((t) => ({ name: t.name, slug: t.slug, count: Number(t.count) || 0 })),
+    topPerformers,
+  };
+}
+
+function archiveBrowseMarkup(stats, topics) {
+  const s = stats && typeof stats === "object"
+    ? stats
+    : { storedListings: 0, topicCount: 0, performerCount: 0, newestAdded: "", topTopics: [], topPerformers: [] };
+  const statsLine = s.storedListings
+    ? `<p class="sub">The AfterDark archive currently stores ${s.storedListings.toLocaleString("en-US")} listings across ${s.topicCount} topics, credited to ${s.performerCount.toLocaleString("en-US")} performers. The archive is refreshed hourly from the provider catalogue and these pages are rebuilt nightly${s.newestAdded ? `; the newest stored listing was added to the provider catalogue on ${esc(s.newestAdded)}` : ""}.</p>`
+    : "";
+  const topicRows = s.topTopics?.length
+    ? s.topTopics
+    : (topics || []).slice(0, 8).map((t) => ({ name: t.name, slug: t.slug, count: Number(t.count) || 0 }));
+  const topicPills = topicRows
+    .filter((t) => t?.slug && t?.name)
+    .map((t) => `<a class="category-chip" href="/category/${esc(t.slug)}/">${esc(t.name)}${t.count ? ` <small>(${formatCount(t.count)})</small>` : ""}</a>`)
+    .join("\n          ");
+  const collectionItems = COLLECTIONS
+    .map((c) => `<li><a href="/category/${esc(c.slug)}/">${esc(c.name)}</a> — ${esc(c.blurb)}</li>`)
+    .join("\n          ");
+  const performerArticle = s.topPerformers?.length
+    ? `<article class="content-section"><h3>Most-credited performers</h3>
+          <p>The performers named on the most stored listings, drawn from listing credits rather than a directory ranking.</p>
+          <div class="category-row">${s.topPerformers.map((p) => `<a class="category-chip" href="/performers/${esc(performerSlugOf(p.name))}/">${esc(p.name)}</a>`).join(" ")}<a class="category-chip" href="/performers">Performer directory →</a></div>
+        </article>`
+    : "";
+  return `<section class="prerender-block" id="browse-archive">
+      <div class="section-heading"><div>
+        <p class="eyebrow">BROWSE THE ARCHIVE</p>
+        <h2>Ways into the catalogue</h2>
+      </div></div>
+      ${statsLine}
+      <div class="content-sections">
+        <article class="content-section"><h3>By topic, with stored counts</h3>
+          <p>The topics with the most listings in the stored archive. Counts describe what is baked into this site's static pages, which is a subset of the provider's whole catalogue.</p>
+          <div class="category-row">
+          ${topicPills}
+          <a class="category-chip" href="/category/">All topics A–Z →</a>
+          </div>
+        </article>
+        <article class="content-section"><h3>Curated collections</h3>
+          <p>Hand-built shelves that union a few related catalogue searches into one deduplicated page, each with its own static hub.</p>
+          <ul>
+          ${collectionItems}
+          </ul>
+        </article>
+        <article class="content-section"><h3>By length, type and recency</h3>
+          <p>Quick ways into the live catalogue: <a href="/?duration=short">short clips (under 10 minutes)</a>, <a href="/?duration=medium">10–30 minutes</a>, <a href="/?duration=long">features (30+ minutes)</a>, <a href="/?production=homemade">homemade listings</a> or <a href="/?production=professional">professional listings</a> — or the static shelves of <a href="/videos/latest/">newest additions</a> and <a href="/videos/most-popular/">most popular</a>.</p>
+        </article>
+        ${performerArticle}
+      </div>
+    </section>`;
+}
+
+function shellBody(listings, topics, stats) {
   // Keep slugs so every sidebar and chip link points at a real hub page.
   topics = topics?.length ? topics : FALLBACK_CATEGORIES;
   const collectionTopics = COLLECTIONS.map((c) => ({ id: c.slug, name: c.name, slug: c.slug, count: 0, isCollection: true }));
@@ -261,6 +348,7 @@ function shellBody(listings, topics) {
         </div>
       </section>
       ${grid}
+      ${archiveBrowseMarkup(stats, topics)}
       ${editorialMarkup()}
       <section class="prerender-block safety" id="safety">
         <div><h3>Adults-only access</h3>
@@ -944,7 +1032,8 @@ async function main() {
       console.warn(`prerender: stored archive homepage listings unavailable (${err.message}); using topic cards`);
     }
   }
-  const body = shellBody(listings, homeTopics);
+  const homeStats = homeStatsFor(listings, homeTopics);
+  const body = shellBody(listings, homeTopics, homeStats);
 
   // Replace Vite's empty mount node with prerendered markup. React mounts over
   // this same node, and #prerender-home-data lets React preserve the baked
@@ -957,6 +1046,7 @@ async function main() {
   }
   await writeLivePages(html, rootPattern);
   const prerenderHomeData = {
+    stats: homeStats,
     listings: [...listings].sort(byPopularity).slice(0, 24).map((v) => ({
       id: v.id,
       title: v.title,

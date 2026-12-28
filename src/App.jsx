@@ -9,7 +9,7 @@ import { SORTS, DEFAULT_SORT } from "./sorts";
 import { PRODUCTION, PRODUCTION_OPTIONS, matchesProduction, productionBreakdown } from "./production";
 import {
   SITE, EDITORIAL, FALLBACK_CATEGORIES,
-  filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics,
+  filterSafeTopics, formatCount, readPrerenderHomeData, initialHomeListings, initialHomeTopics, initialHomeStats,
   readPrerenderPerformersData,
   listingCopy, formatListingDuration, formatListingDate, listingImageAlt
 } from "./content";
@@ -609,6 +609,40 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
   </main>;
 }
 
+// Original organisation of the catalogue: archive-at-a-glance figures and
+// the ways into the stored collection (topics with stored counts, curated
+// collections, length/type/recency shortcuts, most-credited performers).
+// Mirrors archiveBrowseMarkup() in scripts/prerender-shell.mjs, rendering
+// from the same build-time stats so the section survives hydration intact.
+function ArchiveBrowseSection({ stats, topics }) {
+  const s = stats || {};
+  const collectionSlugs = new Set(COLLECTIONS.map((c) => c.slug));
+  const topicRows = s.topTopics?.length
+    ? s.topTopics
+    : (topics || []).filter((t) => !collectionSlugs.has(t.slug)).slice(0, 8);
+  return <section className="content-sections" id="browse-archive">
+    <div className="section-heading"><div><p className="eyebrow">BROWSE THE ARCHIVE</p><h2>Ways into the catalogue</h2></div></div>
+    {s.storedListings > 0 && <p className="sub">The AfterDark archive currently stores {s.storedListings.toLocaleString("en-US")} listings across {s.topicCount} topics, credited to {s.performerCount.toLocaleString("en-US")} performers. The archive is refreshed hourly from the provider catalogue and these pages are rebuilt nightly{s.newestAdded ? `; the newest stored listing was added to the provider catalogue on ${s.newestAdded}` : ""}.</p>}
+    <div className="content-sections">
+      <article className="content-section"><h3>By topic, with stored counts</h3>
+        <p>The topics with the most listings in the stored archive. Counts describe what is baked into this site's static pages, which is a subset of the provider's whole catalogue.</p>
+        <div className="category-row">{topicRows.map((t) => <a className="category-chip" key={t.slug} href={`/category/${t.slug}/`}>{t.name}{t.count ? ` (${formatCount(t.count)})` : ""}</a>)}<a className="category-chip" href="/category/">All topics A–Z →</a></div>
+      </article>
+      <article className="content-section"><h3>Curated collections</h3>
+        <p>Hand-built shelves that union a few related catalogue searches into one deduplicated page, each with its own static hub.</p>
+        <ul>{COLLECTIONS.map((c) => <li key={c.slug}><a href={`/category/${c.slug}/`}>{c.name}</a> — {c.blurb}</li>)}</ul>
+      </article>
+      <article className="content-section"><h3>By length, type and recency</h3>
+        <p>Quick ways into the live catalogue: <a href="/?duration=short">short clips (under 10 minutes)</a>, <a href="/?duration=medium">10–30 minutes</a>, <a href="/?duration=long">features (30+ minutes)</a>, <a href="/?production=homemade">homemade listings</a> or <a href="/?production=professional">professional listings</a> — or the static shelves of <a href="/videos/latest/">newest additions</a> and <a href="/videos/most-popular/">most popular</a>.</p>
+      </article>
+      {s.topPerformers?.length > 0 && <article className="content-section"><h3>Most-credited performers</h3>
+        <p>The performers named on the most stored listings, drawn from listing credits rather than a directory ranking.</p>
+        <div className="category-row">{s.topPerformers.map((p) => <a className="category-chip" key={p.name} href={performerPath(p.name)}>{p.name}</a>)}<a className="category-chip" href="/performers">Performer directory →</a></div>
+      </article>}
+    </div>
+  </section>;
+}
+
 // Standalone written content that stays on the page after hydration, so the
 // site's own copy does not disappear when React replaces the prerendered HTML.
 function EditorialSections() {
@@ -985,6 +1019,7 @@ export default function App() {
     return {
       listings: initialHomeListings(prerender),
       topics: initialHomeTopics(prerender),
+      stats: initialHomeStats(prerender),
     };
   }, []);
   const [route,setRoute]=useState(routeFromPath);
@@ -1211,6 +1246,7 @@ export default function App() {
           width="850" height="523" loading="lazy" allow="autoplay; fullscreen" allowFullScreen referrerPolicy="no-referrer"/>
       </section>}
       <Catalogue ageOk={ageOk} awaitingAgeGate={!ageOk && !hasLoadedLive && !error} browseTopics={topicSource} videos={videos} savedIds={savedIds} toggleSave={toggleSave} loading={loading} error={error} retry={()=>load()} page={page} totalPages={totalPages} totalCount={totalCount} sort={sort} setSort={s=>load({sort:s,page:1})} duration={duration} setDuration={d=>load({duration:d,page:1})} clearDuration={()=>load({duration:"all",page:1})} heading={heading} onPage={p=>{load({page:p});window.scrollTo({top:520,behavior:"smooth"});}} emptyAction={()=>{setQuery("");load({query:"all",page:1});}} fallback={catalogueFallback} production={production} setProduction={p=>load({production:p,page:1})} hiddenByProduction={hiddenByProduction}/>
+      <ArchiveBrowseSection stats={bakedHome.stats} topics={bakedHome.topics}/>
       <EditorialSections/>
       <section className="safety" id="safety" style={{marginTop:40}}><div className="safety-icon"><ShieldCheck/></div><div><h3>Adults-only access</h3><p>This interface is intended for adults. Follow applicable local laws, platform terms, and content rights requirements. Do not upload, link to, or promote illegal, non-consensual, or underage material. Report and remove any content that violates the provider's policies.</p></div></section>
       </main>

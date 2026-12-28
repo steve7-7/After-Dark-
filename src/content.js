@@ -41,6 +41,10 @@ export const EDITORIAL = {
       heading: "Age confirmation and reporting",
       body: "You must be an adult to use this site. The confirmation screen you pass through is a basic notice, not certified age verification. Every listing must involve consenting adults, and topic keywords suggesting otherwise are withheld from the pages we generate. If you find something mislabelled, broken or outside those limits, the report page explains how to flag it; the provider's own removal process handles the underlying file.",
     },
+    {
+      heading: "How these pages are built — and how to check them",
+      body: "Every listing here is metadata about a file that stays with its original publisher: title, thumbnail, running time, view count and source link. AfterDark stores that metadata in its own archive, refreshed hourly, and rebuilds these pages nightly, so counts are labelled by where they came from — stored-archive totals describe what is baked into this site, while provider totals describe the wider catalogue. Topic keywords suggesting minors or non-consensual content are withheld from generated pages, and any listing can be flagged on the report page with its ID so it can be checked against the source.",
+    },
   ],
   faq: [
     {
@@ -189,18 +193,45 @@ export function listingImageAlt(video, fallback = "Listing thumbnail") {
 // Build-time homepage data embedded in dist/index.html by scripts/prerender-shell.mjs.
 // React reads it on mount so prerendered listings and topics survive JS hydration
 // even before the visitor accepts the age gate (fixing the "0 listings" wipeout).
+// Catalogue-at-a-glance figures computed at build time from the full stored
+// archive pool (not just the 24 baked listings): how much is stored, the
+// biggest topics by stored count, and the most-credited performers. Plain
+// data; both the prerendered homepage and the hydrated app render the same
+// "Ways into the catalogue" section from it.
+function normaliseHomeStats(raw) {
+  const s = raw && typeof raw === "object" ? raw : {};
+  return {
+    storedListings: Number(s.storedListings) || 0,
+    topicCount: Number(s.topicCount) || 0,
+    performerCount: Number(s.performerCount) || 0,
+    newestAdded: typeof s.newestAdded === "string" ? s.newestAdded : "",
+    topTopics: (Array.isArray(s.topTopics) ? s.topTopics : [])
+      .filter((t) => t && t.name && t.slug)
+      .map((t) => ({ name: t.name, slug: t.slug, count: Number(t.count) || 0 }))
+      .slice(0, 8),
+    topPerformers: (Array.isArray(s.topPerformers) ? s.topPerformers : [])
+      .filter((p) => p && p.name)
+      .map((p) => ({ name: p.name, count: Number(p.count) || 0 }))
+      .slice(0, 6),
+  };
+}
+
+export function initialHomeStats(prerenderData = readPrerenderHomeData()) {
+  return normaliseHomeStats(prerenderData?.stats);
+}
+
 export function readPrerenderHomeData(root = typeof document !== "undefined" ? document : null) {
-  const empty = { listings: [], topics: [] };
+  const empty = () => ({ listings: [], topics: [], stats: normaliseHomeStats(null) });
   try {
     const node = root?.getElementById?.("prerender-home-data");
-    if (!node?.textContent) return empty;
+    if (!node?.textContent) return empty();
     const parsed = JSON.parse(node.textContent);
-    if (!parsed || typeof parsed !== "object") return empty;
+    if (!parsed || typeof parsed !== "object") return empty();
     const listings = Array.isArray(parsed.listings) ? parsed.listings : [];
     const topics = Array.isArray(parsed.topics) ? parsed.topics : [];
-    return { listings, topics };
+    return { listings, topics, stats: normaliseHomeStats(parsed.stats) };
   } catch {
-    return empty;
+    return empty();
   }
 }
 
