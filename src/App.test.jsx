@@ -127,6 +127,33 @@ describe("core discovery flows", () => {
     expect(screen.queryByText("Catalogue offline")).toBeNull();
   });
 
+  it("plays hosted media in the modal instead of the provider embed when the listing carries mediaUrl", async () => {
+    sessionStorage.setItem("adult-confirmed", "yes");
+    window.history.replaceState({}, "", "/watch/abcdefghijk/");
+    getVideoById.mockResolvedValue({
+      ...sampleVideo,
+      embed: "https://www.eporner.com/embed/abcdefghijk/",
+      mediaUrl: "https://media.example/videos/ab/abcdefghijk/source.mp4",
+      categories: [{ id: "cat-1", name: "BBW" }],
+    });
+    searchVideos.mockResolvedValue({ videos: [], total_pages: 1, total_count: 0 });
+    const { container } = render(<App />);
+    await screen.findByRole("heading", { level: 1, name: /Sample listing/ });
+    const poster = container.querySelector("button.watch-poster");
+    expect(poster).toBeTruthy();
+    // Nothing playable loads before Play is pressed.
+    expect(container.querySelector("video.player-frame")).toBeNull();
+    expect(container.querySelector("iframe.player-frame")).toBeNull();
+    await userEvent.click(poster);
+    // The hosted file plays; the provider embed is not generated at all.
+    expect(container.querySelector("video.player-frame")?.getAttribute("src"))
+      .toBe("https://media.example/videos/ab/abcdefghijk/source.mp4");
+    expect(container.querySelector("iframe.player-frame")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Close player" }));
+    expect(container.querySelector(".player-overlay")).toBeNull();
+    expect(container.querySelector("video.player-frame")).toBeNull();
+  });
+
   it("never repeats the current listing in its related grid", async () => {
     sessionStorage.setItem("adult-confirmed", "yes");
     window.history.replaceState({}, "", "/watch/abcdefghijk/");

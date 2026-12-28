@@ -615,6 +615,25 @@ describe("buildVideoSitemapXml", () => {
     expect(xml).toContain('<video:player_loc allow_embed="no">https://embed.example/watch?a=1&amp;b=2</video:player_loc>');
   });
 
+  it("declares a hosted copy via content_loc, with no player_loc needed", () => {
+    const xml = buildVideoSitemapXml([entry({
+      embed: "",
+      content: "https://media.example/videos/AA/AAAAAAAAAAA/source.mp4",
+    })]);
+    expect(xml).toContain("<video:content_loc>https://media.example/videos/AA/AAAAAAAAAAA/source.mp4</video:content_loc>");
+    expect(xml).not.toContain("<video:player_loc");
+  });
+
+  it("can declare both locators, and drops an entry with neither", () => {
+    const both = buildVideoSitemapXml([entry({
+      content: "https://media.example/videos/AA/AAAAAAAAAAA/source.mp4",
+    })]);
+    expect(both).toContain("<video:content_loc>");
+    expect(both).toContain("<video:player_loc");
+    const neither = buildVideoSitemapXml([entry({ embed: "", content: "" })]);
+    expect(neither).not.toContain("<url>");
+  });
+
   it("renders a valid empty urlset when nothing can be declared", () => {
     const xml = buildVideoSitemapXml([]);
     expect(xml).toContain('xmlns:video="http://www.google.com/schemas/sitemap-video/1.0"');

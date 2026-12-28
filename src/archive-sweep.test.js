@@ -605,3 +605,73 @@ describe("hosted thumbnail paths", () => {
     expect(thumbExtFor(Buffer.from("????"))).toBe("");
   });
 });
+
+describe("hosted media fields on stored rows", () => {
+  const cell = { query: "all", order: "latest", page: 1 };
+
+  it("attachMedia records the hosted pointer and candidates clear once set", async () => {
+    const dir = await tempDir();
+    const store = createFolderStore(dir);
+    const ts = Date.now();
+    await store.upsert(normalizeVideo(makeVideo(), cell), ts);
+
+    const before = await store.hostedMediaCandidates(10);
+    expect(before.map((c) => c.row.id)).toEqual([A]);
+
+    const found = await store.findRow(A);
+    expect(found).toBeTruthy();
+    expect(store.attachMedia(found.row, found.file, { file: "source.MP4", bytes: 48.9 }))
+      .toBe("AA/AAAAAAAAAAA/source.mp4");
+    expect(found.row).toMatchObject({
+      mediaFile: "AA/AAAAAAAAAAA/source.mp4",
+      mediaKind: "mp4",
+      mediaBytes: 48,
+      mediaStatus: "hosted",
+    });
+    await store.flush(ts);
+
+    const month = await readJson(dir, "month-listings/2026-01.json");
+    expect(month.listings.find((r) => r.id === A)).toMatchObject({
+      mediaFile: "AA/AAAAAAAAAAA/source.mp4",
+      mediaKind: "mp4",
+      mediaBytes: 48,
+      mediaStatus: "hosted",
+    });
+
+    const after = await createFolderStore(dir).hostedMediaCandidates(10);
+    expect(after).toEqual([]);
+
+    // Unsafe file names and ids are rejected without touching the row.
+    expect(store.attachMedia(found.row, found.file, { file: "../evil.mp4" })).toBe("");
+    expect(store.attachMedia({ id: "short" }, found.file, { file: "source.mp4" })).toBe("");
+    expect(found.row.mediaFile).toBe("AA/AAAAAAAAAAA/source.mp4");
+  });
+
+  it("orders ingest candidates most-viewed first", async () => {
+    const dir = await tempDir();
+    const store = createFolderStore(dir);
+    const ts = Date.now();
+    await store.upsert(normalizeVideo(makeVideo({ views: 50 }), cell), ts);
+    await store.upsert(normalizeVideo(makeVideo({ id: B, title: "Quiet Harbour Morning", views: 500 }), cell), ts);
+    const candidates = await store.hostedMediaCandidates(10);
+    expect(candidates.map((c) => c.row.id)).toEqual([B, A]);
+  });
+
+  it("provider refreshes never blank hosted media fields", () => {
+    const row = {
+      ...normalizeVideo(makeVideo(), cell),
+      mediaFile: "AA/AAAAAAAAAAA/source.mp4",
+      mediaKind: "mp4",
+      mediaBytes: 12345,
+      mediaStatus: "hosted",
+    };
+    mergeRow(row, normalizeVideo(makeVideo({ views: 999 }), cell), "2026-01-03");
+    expect(row.views).toBe(999);
+    expect(row).toMatchObject({
+      mediaFile: "AA/AAAAAAAAAAA/source.mp4",
+      mediaKind: "mp4",
+      mediaBytes: 12345,
+      mediaStatus: "hosted",
+    });
+  });
+});

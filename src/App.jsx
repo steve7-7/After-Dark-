@@ -401,7 +401,13 @@ function setRobotsMetaTag(content) {
 }
 
 function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
-  const fallback = pinnedWatchListing(id);
+  // Seed from the pinned listing or the build-baked homepage pool (which
+  // carries any hosted mediaUrl); the live fetch below merges over it and
+  // never blanks fields it does not supply.
+  const fallback = useMemo(
+    () => pinnedWatchListing(id) || initialHomeListings().find((v) => v.id === id) || null,
+    [id],
+  );
   const [video,setVideo]=useState(fallback), [loading,setLoading]=useState(!fallback), [error,setError]=useState("");
   const [playing,setPlaying]=useState(false);
   useEffect(() => {
@@ -489,14 +495,16 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
     topics: categories.map((c) => c.name),
   });
   const durationText = formatListingDuration(video);
-  // In-page play without the embed appearing on the player card: the poster
-  // button carries only the listing ID; pressing Play generates the
-  // provider embed iframe inside a modal overlay (from the `embed` URL
-  // already in memory) and closing the modal removes it again. The source
-  // listing stays linked below the poster as the secondary path, and is
-  // the only path when a listing carries no embed URL.
+  // In-page play without anything appearing on the player card: the poster
+  // button carries only the listing ID; pressing Play opens a modal
+  // overlay with our hosted media file (<video>) when the listing has
+  // one, else the provider embed iframe generated from the `embed` URL
+  // already in memory. Closing the modal unmounts the player again. The
+  // source listing stays linked below the poster as the secondary path,
+  // and is the only path when neither hosted media nor embed exists.
   const sourceUrl = /^https?:\/\//i.test(video.url || "") ? video.url : "";
   const embedUrl = /^https?:\/\//i.test(video.embed || "") ? video.embed : "";
+  const mediaUrl = /^https?:\/\//i.test(video.mediaUrl || "") ? video.mediaUrl : "";
   const poster = video.default_thumb?.src || video.thumb || "";
   const posterAlt = listingImageAlt(video);
   const knownTopicSlugs = new Set(
@@ -515,7 +523,7 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
             ? <a key={`${k}-${slug}`} href={`/category/${slug}/`}>{k}</a>
             : <a rel="nofollow" key={k} href={`/?q=${encodeURIComponent(k)}`}>{k}</a>;
         })}</div>}
-        {embedUrl ? (
+        {(mediaUrl || embedUrl) ? (
           <div className="watch-play">
             <button type="button" className="watch-poster" data-video-id={video.id} onClick={()=>setPlaying(true)} aria-label={`Play “${video.title}” on AfterDark`}>
               {poster ? <img src={poster} alt={posterAlt} loading="lazy" decoding="async"/> : <span className="watch-poster-placeholder"><Play size={36}/></span>}
@@ -527,7 +535,11 @@ function VideoDetail({ id, savedIds, toggleSave, showLive, ageOk }) {
               <div className="player-overlay" role="dialog" aria-modal="true" aria-label={`Play “${video.title}”`} onClick={(e)=>{ if(e.target===e.currentTarget) setPlaying(false); }}>
                 <div className="player-modal">
                   <button type="button" className="player-close" onClick={()=>setPlaying(false)} aria-label="Close player" autoFocus><X size={18}/></button>
-                  <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+                  {mediaUrl ? (
+                    <video className="player-frame" src={mediaUrl} poster={poster || undefined} controls playsInline preload="metadata"/>
+                  ) : (
+                    <iframe className="player-frame" src={embedUrl} title={`Play “${video.title}”`} allowFullScreen allow="accelerometer; autoplay; encrypted-media; picture-in-picture" referrerPolicy="no-referrer"/>
+                  )}
                 </div>
               </div>
             )}

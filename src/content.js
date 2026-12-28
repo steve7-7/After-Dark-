@@ -220,6 +220,9 @@ function normaliseHomeListing(v) {
     embed: v.embed || "",
     pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
     quality: v.quality && typeof v.quality === "object" ? v.quality : null,
+    // Resolved hosted-playback URL baked at build time (only http(s)
+    // survives; the resolver already gated on mediaStatus "hosted").
+    mediaUrl: /^https?:\/\//i.test(v.mediaUrl || "") ? v.mediaUrl : "",
     default_thumb: v.default_thumb?.src
       ? { src: v.default_thumb.src }
       : v.thumb

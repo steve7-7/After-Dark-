@@ -26,6 +26,7 @@ import {
   isIndexableStaticPage, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
 import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
+import { hostedMediaUrl } from "./lib/media.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // DIST and API are overridable so the generator can be exercised against a
@@ -43,6 +44,13 @@ const API = process.env.AFTERDARK_API || "https://www.eporner.com/api/v2";
 const THUMBS_DIR = process.env.AFTERDARK_THUMBS_DIR || "";
 let hostedThumbSet = new Set();
 const hostedThumbSrc = (row) => hostedThumbUrl(row, hostedThumbSet, BASE);
+
+// Hosted playback: rows marked mediaStatus "hosted" carry a mediaFile key
+// into object storage; AFTERDARK_MEDIA_BASE is that storage's public base
+// (e.g. https://media.example/videos). Unset means nothing resolves and
+// every listing keeps the provider embed — the pre-hosted behaviour.
+const MEDIA_BASE = process.env.AFTERDARK_MEDIA_BASE || "";
+const hostedMediaSrc = (row) => hostedMediaUrl(row, MEDIA_BASE);
 
 async function prepareHostedThumbs() {
   if (!THUMBS_DIR) return;
@@ -281,6 +289,11 @@ const archiveRowToVideo = (row) => {
     length_sec: Number(row.length_sec) || 0,
     length_min: row.length_min || "",
     thumbFile: row.thumbFile || "",
+    mediaFile: row.mediaFile || "",
+    mediaKind: row.mediaKind || "",
+    mediaBytes: Number(row.mediaBytes) || 0,
+    mediaStatus: row.mediaStatus || "",
+    mediaUrl: hostedMediaSrc(row) || "",
     default_thumb: { src: hostedThumbSrc(row) || row.thumb || "" },
     categories: (Array.isArray(row.categories) ? row.categories : [])
       .filter((c) => c?.slug)
@@ -359,6 +372,7 @@ const topicDataScript = (slug, videos) => `<script type="application/json" id="p
     pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
     quality: v.quality && typeof v.quality === "object" ? v.quality : null,
     thumb: v.default_thumb?.src || v.thumb || "",
+    mediaUrl: v.mediaUrl || hostedMediaSrc(v) || "",
   })),
 })}</script>`;
 
@@ -448,6 +462,10 @@ async function main() {
     // live row merged over the archive row that carried thumbFile.
     const hosted = hostedThumbSrc(merged);
     if (hosted) merged.default_thumb = { ...(merged.default_thumb || {}), src: hosted };
+    // Same for owned playback: a hosted media copy (from the archive row)
+    // survives fresher live merges and resolves to its CDN URL here.
+    const hostedMedia = hostedMediaSrc(merged);
+    if (hostedMedia) merged.mediaUrl = hostedMedia;
     videoIndex.set(video.id, { video: merged, cats });
   };
   // Pinned URLs must not depend on today's popularity results or on the
@@ -635,7 +653,11 @@ async function main() {
       uploadDate,
       duration: v.length_sec ? isoDuration(v.length_sec) : undefined,
       url: canonical,
-      ...(v.embed && /^https?:\/\//i.test(v.embed) ? { embedUrl: v.embed } : {}),
+      // Owned playback declares our own file as contentUrl; the provider
+      // embed is the fallback locator only when no hosted copy resolves.
+      ...(hostedMediaSrc(v)
+        ? { contentUrl: hostedMediaSrc(v) }
+        : v.embed && /^https?:\/\//i.test(v.embed) ? { embedUrl: v.embed } : {}),
       ...(v.views ? { interactionStatistic: { "@type": "InteractionCounter", interactionType: { "@type": "WatchAction" }, userInteractionCount: Number(v.views) } } : {}),
     };
     // Original, verifiable page content beyond the provider's raw fields:
@@ -681,22 +703,24 @@ async function main() {
     const relatedHtml = related.length
       ? `<h2 style="margin:22px 0 8px;font-size:15px">Related listings</h2>\n<p class="sub">More from the same topics and keywords as this listing, ordered by recorded views. Each one opens its own detail page here.</p>\n<div class="grid">${related.map(videoCard).join("\n")}</div>`
       : "";
-    // In-page play without the embed appearing on the player card: the
+    // In-page play without anything appearing on the player card: the
     // poster button carries only the listing ID. Pressing Play generates
-    // the provider embed iframe inside a modal overlay (src from the
-    // page-level prerender-player-data block, or derived from the ID);
-    // closing the modal removes the iframe again. Without JavaScript the
-    // source link below the poster is the path. Listings with no embed URL
-    // keep the direct source handoff.
+    // the player inside a modal overlay — our hosted media file
+    // (<video>) when the row has one, else the provider embed iframe —
+    // from the page-level prerender-player-data block (the embed src may
+    // also be derived from the ID); closing the modal removes it again.
+    // Without JavaScript the source link below the poster is the path.
+    // Listings with neither keep the direct source handoff.
     const sourceUrl = v.url && /^https?:\/\//i.test(v.url) ? v.url : "";
     const embedUrl = v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
+    const hostedMedia = hostedMediaSrc(v);
     const poster = v.default_thumb?.src || "";
     const posterMedia = poster
       ? `<img src="${esc(poster)}" alt="${esc(listingImageAlt(v))}" loading="lazy" decoding="async">`
       : `<span class="watch-poster-placeholder" aria-hidden="true">▶</span>`;
     const posterDuration = v.length_min ? `<span class="watch-poster-duration">${esc(v.length_min)}</span>` : "";
-    const posterHtml = embedUrl
-      ? `<div class="watch-play"><button type="button" class="watch-poster" data-video-id="${esc(v.id)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}<div class="player-overlay" hidden role="dialog" aria-modal="true" aria-label="Play ${esc(v.title || "this listing")}"><div class="player-modal"><button type="button" class="player-close" aria-label="Close player">✕</button><div class="player-slot"></div></div></div><script type="application/json" id="prerender-player-data">${ld({ id: v.id, embed: embedUrl })}</script><script>(function(){var b=document.querySelector("[data-video-id]");if(!b)return;var o=document.querySelector(".player-overlay");var slot=o.querySelector(".player-slot");var close=o.querySelector(".player-close");var embed="";try{embed=JSON.parse(document.getElementById("prerender-player-data").textContent).embed||"";}catch(e){}if(!embed)embed="https://www.eporner.com/embed/"+b.getAttribute("data-video-id")+"/";function open(){if(slot.children.length)return;var f=document.createElement("iframe");f.className="player-frame";f.src=embed;f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");slot.appendChild(f);o.hidden=false;close.focus();}function shut(){slot.innerHTML="";o.hidden=true;b.focus();}b.addEventListener("click",open);close.addEventListener("click",shut);o.addEventListener("click",function(e){if(e.target===o)shut();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!o.hidden)shut();});})();</script></div>`
+    const posterHtml = embedUrl || hostedMedia
+      ? `<div class="watch-play"><button type="button" class="watch-poster" data-video-id="${esc(v.id)}" aria-label="Play ${esc(v.title || "this listing")} on AfterDark">${posterMedia}<span class="watch-poster-label">▶ Play</span>${posterDuration}</button>${sourceUrl ? `<p class="watch-source-note"><a href="${esc(sourceUrl)}" rel="noreferrer nofollow">Watch at source instead ↗</a></p>` : ""}<div class="player-overlay" hidden role="dialog" aria-modal="true" aria-label="Play ${esc(v.title || "this listing")}"><div class="player-modal"><button type="button" class="player-close" aria-label="Close player">✕</button><div class="player-slot"></div></div></div><script type="application/json" id="prerender-player-data">${ld({ id: v.id, embed: embedUrl, mediaUrl: hostedMedia, poster })}</script><script>(function(){var b=document.querySelector("[data-video-id]");if(!b)return;var o=document.querySelector(".player-overlay");var slot=o.querySelector(".player-slot");var close=o.querySelector(".player-close");var embed="",mediaUrl="",poster="";try{var pd=JSON.parse(document.getElementById("prerender-player-data").textContent);embed=pd.embed||"";mediaUrl=pd.mediaUrl||"";poster=pd.poster||"";}catch(e){}if(!embed&&!mediaUrl)embed="https://www.eporner.com/embed/"+b.getAttribute("data-video-id")+"/";function open(){if(slot.children.length)return;var f;if(mediaUrl){f=document.createElement("video");f.className="player-frame";f.src=mediaUrl;if(poster)f.poster=poster;f.controls=true;f.playsInline=true;f.preload="metadata";}else{f=document.createElement("iframe");f.className="player-frame";f.src=embed;f.title="Video player";f.allowFullscreen=true;f.setAttribute("allow","accelerometer; autoplay; encrypted-media; picture-in-picture");f.setAttribute("referrerpolicy","no-referrer");}slot.appendChild(f);o.hidden=false;close.focus();}function shut(){slot.innerHTML="";o.hidden=true;b.focus();}b.addEventListener("click",open);close.addEventListener("click",shut);o.addEventListener("click",function(e){if(e.target===o)shut();});document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!o.hidden)shut();});})();</script></div>`
       : sourceUrl
         ? `<a class="watch-poster" href="${esc(sourceUrl)}" rel="noreferrer nofollow" aria-label="Watch ${esc(v.title || "this listing")} at the source">${posterMedia}<span class="watch-poster-label">▶ Watch at source ↗</span>${posterDuration}</a>`
         : `<div class="watch-poster is-unavailable">${posterMedia}<span class="watch-poster-label">Source link unavailable</span>${posterDuration}</div>`;
@@ -1119,20 +1143,22 @@ ${sections}
   // 5b) video-sitemap.xml — the same watch URLs declared as videos, so
   // Google's video index registers them as video pages rather than only
   // as web pages. Built from the same videoIndex (thumbnail already
-  // hosted-aware). Only listings with both a thumbnail and an embed
-  // player can be declared — player_loc is the playable locator, as the
-  // site hosts no video files — and entries are sorted by URL so the
+  // hosted-aware). A listing needs a thumbnail plus a playable locator:
+  // our hosted media file (content_loc) when the row has one, else the
+  // provider embed player (player_loc). Entries are sorted by URL so the
   // file is stable between builds with the same catalogue.
   const videoSitemapEntries = [...videoIndex.values()]
     .map(({ video: v }) => {
-      const embed = v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
+      const hosted = hostedMediaSrc(v);
+      const embed = !hosted && v.embed && /^https?:\/\//i.test(v.embed) ? v.embed : "";
       const thumbnail = v.default_thumb?.src || "";
-      if (!embed || !thumbnail) return null;
+      if ((!embed && !hosted) || !thumbnail) return null;
       return {
         loc: watchUrl(v.id, v.title),
         thumbnail,
         title: String(v.title || "Untitled"),
         description: `${v.title || "Listing"}. ${compact(v.views)} views${v.length_min ? ` · ${v.length_min}` : ""}. Adults only, 18+.`.slice(0, 2048),
+        content: hosted,
         embed,
         durationSec: v.length_sec || 0,
         publicationDate: publicationDateOf(v.added),

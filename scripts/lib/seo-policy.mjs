@@ -147,11 +147,12 @@ export function buildSitemapXml(entries = []) {
  * sitemap-video namespace) so sitemap.xml keeps the plain policy above.
  *
  * Google requires per video: thumbnail_loc, title, description, and a
- * playable locator — `player_loc` here, since the site hosts no video
- * files and playback is the provider's embed player. Entries missing any
- * of those are dropped rather than emitted invalid; a listing without a
- * thumbnail/embed still gets its watch page and VideoObject, it just
- * cannot be declared in this file. `thumbnail_loc` may point at the
+ * playable locator — `content_loc` for a hosted copy (our own media
+ * file) or `player_loc` for the provider's embed player. Entries missing
+ * all playable locators (or any other required field) are dropped rather
+ * than emitted invalid; a listing without a thumbnail or any playable
+ * copy still gets its watch page and VideoObject, it just cannot be
+ * declared in this file. `thumbnail_loc` may point at the
  * provider CDN for rows whose hosted copy has not been mirrored yet —
  * Google fetches the thumbnail directly either way, and callers pass the
  * hosted URL whenever one is staged.
@@ -165,14 +166,22 @@ export function buildVideoSitemapXml(entries = []) {
     const title = String(entry?.title || "").trim().slice(0, 2048);
     const description = String(entry?.description || "").trim().slice(0, 2048);
     const embed = String(entry?.embed || "").trim();
-    if (!loc || !thumbnail || !title || !description || !embed || seen.has(loc)) continue;
+    // A hosted copy (`content`: our own media file) is the playable
+    // locator for owned playback; `player_loc` (the provider embed) is
+    // the fallback. Either one satisfies Google, but at least one is
+    // required — an entry with neither declares nothing playable.
+    const content = String(entry?.content || "").trim();
+    if (!loc || !thumbnail || !title || !description || (!content && !embed) || seen.has(loc)) continue;
     seen.add(loc);
     const parts = [
       `      <video:thumbnail_loc>${escapeXml(thumbnail)}</video:thumbnail_loc>`,
       `      <video:title>${escapeXml(title)}</video:title>`,
       `      <video:description>${escapeXml(description)}</video:description>`,
-      `      <video:player_loc allow_embed="${entry.allowEmbed === false ? "no" : "yes"}">${escapeXml(embed)}</video:player_loc>`,
     ];
+    if (content) parts.push(`      <video:content_loc>${escapeXml(content)}</video:content_loc>`);
+    if (embed) {
+      parts.push(`      <video:player_loc allow_embed="${entry.allowEmbed === false ? "no" : "yes"}">${escapeXml(embed)}</video:player_loc>`);
+    }
     const duration = Math.trunc(Number(entry.durationSec));
     if (Number.isFinite(duration) && duration > 0) {
       parts.push(`      <video:duration>${duration}</video:duration>`);

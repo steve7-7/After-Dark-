@@ -46,6 +46,9 @@
 //   - one row per listing id; re-seeing a listing refreshes it in place
 //   - `seq` and `discovered_at` never change; a row never moves day files
 //   - thumb/url/embed are never overwritten with empty values
+//   - hosted-playback fields (mediaFile/mediaKind/mediaBytes/mediaStatus)
+//     are ingest-owned: a provider refresh never touches them, and only
+//     store.attachMedia sets them (status "hosted" gates build playback)
 //   - performer tags and quality refresh only when the provider supplies
 //     them (a non-empty tag list / a quality object), never blanked by
 //     a response that omitted those fields
@@ -86,6 +89,7 @@ import { pathToFileURL } from "node:url";
 import { FALLBACK_CATEGORIES, filterSafeTopics } from "../src/content.js";
 import { PINNED_WATCH_LISTINGS } from "../src/watch-index.js";
 import { thumbFilePath } from "./lib/thumb.mjs";
+import { mediaFilePath, mediaKindForFile } from "./lib/media.mjs";
 
 const DEFAULT_API = "https://www.eporner.com/api/v2";
 export const PAGE_SIZE = 60;
@@ -543,12 +547,13 @@ export function createFolderStore(dir, now = () => Date.now()) {
    * of the existing archive walks backwards at a gentle pace. Each entry
    * carries the day file the row lives in (needed to mark it dirty).
    */
-  async function thumbBackfillCandidates(limit) {
+  /**
+   * Every day file holding stored rows: those on disk for recorded months
+   * plus any held in memory but not yet flushed (rows upserted earlier in
+   * this same run must be visible to the candidate scans below).
+   */
+  async function listingFiles() {
     const idx = await index();
-    const missing = [];
-    // Day files on disk plus any held in memory but not yet flushed:
-    // rows upserted earlier in this same run must be candidates too,
-    // or a new listing would wait a whole extra sweep for its thumbnail.
     const files = new Set();
     for (const month of Object.keys(idx.months || {})) {
       for (const file of await monthDayPaths(month)) files.add(file);
@@ -558,7 +563,12 @@ export function createFolderStore(dir, now = () => Date.now()) {
         files.add(file);
       }
     }
-    for (const file of files) {
+    return files;
+  }
+
+  async function thumbBackfillCandidates(limit) {
+    const missing = [];
+    for (const file of await listingFiles()) {
       const data = held.get(file) ?? (await json(file));
       for (const row of Array.isArray(data?.rows) ? data.rows : []) {
         if (row?.id && row.thumb && !row.thumbFile) missing.push({ row, file });
@@ -581,6 +591,45 @@ export function createFolderStore(dir, now = () => Date.now()) {
     binaryHeld.set(thumbFile, Buffer.from(bytes));
     dirty.add(file);
     return thumbFile;
+  }
+
+  /**
+   * Record a hosted media copy on a row (the ingest half of owned
+   * playback). Unlike attachThumb no bytes are held here: video files
+   * live in object storage/CDN, outside this git branch, and the row only
+   * carries the pointer — `mediaFile` (key relative to the media base),
+   * `mediaKind`, `mediaBytes` and `mediaStatus: "hosted"`, which is the
+   * exact gate the build's resolver checks before serving our copy
+   * instead of the provider embed. Marks the row's day file dirty.
+   */
+  function attachMedia(row, file, media = {}) {
+    const mediaFile = mediaFilePath(row?.id, media.file || media.filename || "");
+    if (!row || !mediaFile) return "";
+    row.mediaFile = mediaFile;
+    row.mediaKind = mediaKindForFile(mediaFile);
+    row.mediaBytes = Number(media.bytes) > 0 ? Math.trunc(Number(media.bytes)) : 0;
+    row.mediaStatus = "hosted";
+    dirty.add(file);
+    return mediaFile;
+  }
+
+  /**
+   * Stored rows with no hosted media copy yet, most-viewed first (then
+   * newest): the order a future ingest pilot should work through when
+   * sourcing files for the listings most likely to earn video indexing.
+   * Each entry carries the day file the row lives in.
+   */
+  async function hostedMediaCandidates(limit) {
+    const missing = [];
+    for (const file of await listingFiles()) {
+      const data = held.get(file) ?? (await json(file));
+      for (const row of Array.isArray(data?.rows) ? data.rows : []) {
+        if (row?.id && row.mediaStatus !== "hosted") missing.push({ row, file });
+      }
+    }
+    missing.sort((a, b) => (Number(b.row.views) || 0) - (Number(a.row.views) || 0)
+      || (b.row.seq || 0) - (a.row.seq || 0));
+    return missing.slice(0, Math.max(0, limit));
   }
 
   async function findRow(id) {
@@ -882,6 +931,7 @@ export function createFolderStore(dir, now = () => Date.now()) {
     dir, index, summary, upsert, findRow, cellDue, markCell, flush,
     loadDirectoryEntries, saveDirectory, warmPerformerThumb, saveProfile,
     saveProviderCategoryTotals, thumbBackfillCandidates, attachThumb,
+    attachMedia, hostedMediaCandidates,
   };
 }
 

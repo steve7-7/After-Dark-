@@ -9,7 +9,11 @@ flags, lengths, view counts, dates, and the addresses of the provider's
 thumbnails, source pages and embed players. Each listing's thumbnail
 image is also mirrored to `thumbs/<shard>/<id>.<ext>` (named by the row's
 `thumbFile`), and the site build stages those files into `dist/thumbs/`
-so images are served from our own domain. No video file is stored here — playback stays with the
+so images are served from our own domain. A row may also carry hosted
+playback fields (`mediaFile`, `mediaKind`, `mediaBytes`,
+`mediaStatus: "hosted"`) pointing at a media file in object storage —
+the JSON here is the record; the video bytes themselves are never stored
+on this branch. Until a row is marked hosted, playback stays with the
 provider, as it does everywhere else on the site. The build reads this
 archive directly: listings become indexed watch pages, the homepage grid and
 the offline hub fallback, and the performer directory/profiles seed the

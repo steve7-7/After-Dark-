@@ -25,6 +25,7 @@ import {
   removeSitemapUrls, setRobotsMeta,
 } from "./lib/seo-policy.mjs";
 import { collectThumbFiles, hostedThumbUrl } from "./lib/thumb.mjs";
+import { hostedMediaUrl } from "./lib/media.mjs";
 
 // Query-param links for the prerendered sidebar (the app handles these client-side).
 const SORT_LINKS = SORTS;
@@ -47,6 +48,15 @@ const hostedThumbSrc = (row) => hostedThumbUrl(row, hostedThumbSet, BASE);
 // rows are mapped. Stored performer profiles carry their own listing
 // copies without thumbFile, so profile cards resolve through this map.
 const hostedThumbById = new Map();
+
+// Hosted playback, same gate as generate-seo.mjs: archive rows marked
+// mediaStatus "hosted" resolve against AFTERDARK_MEDIA_BASE; unset means
+// embed-only everywhere (the pre-hosted behaviour).
+const MEDIA_BASE = process.env.AFTERDARK_MEDIA_BASE || "";
+const hostedMediaSrc = (row) => hostedMediaUrl(row, MEDIA_BASE);
+// Listing id -> hosted media URL, for stored profile copies that carry
+// no media fields of their own (same pattern as hostedThumbById).
+const hostedMediaById = new Map();
 
 const esc = (s = "") =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -571,6 +581,8 @@ const archiveRowToHomeListing = (row) => {
   if (!/^[A-Za-z0-9]{11}$/.test(id) || !row?.title) return null;
   const hosted = hostedThumbSrc(row);
   if (hosted) hostedThumbById.set(id, hosted);
+  const hostedMedia = hostedMediaSrc(row);
+  if (hostedMedia) hostedMediaById.set(id, hostedMedia);
   return {
     id,
     title: String(row.title).slice(0, 160),
@@ -588,6 +600,11 @@ const archiveRowToHomeListing = (row) => {
     pornstars: Array.isArray(row.pornstars) ? row.pornstars : [],
     quality: row.quality && typeof row.quality === "object" ? row.quality : null,
     thumbFile: row.thumbFile || "",
+    mediaFile: row.mediaFile || "",
+    mediaKind: row.mediaKind || "",
+    mediaBytes: Number(row.mediaBytes) || 0,
+    mediaStatus: row.mediaStatus || "",
+    mediaUrl: hostedMediaSrc(row) || "",
     default_thumb: { src: hostedThumbSrc(row) || row.thumb || row.default_thumb?.src || "" },
   };
 };
@@ -698,6 +715,7 @@ async function writePerformerProfilePages(profiles) {
         pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
         quality: v.quality && typeof v.quality === "object" ? v.quality : null,
         thumb: v.default_thumb?.src || "",
+        mediaUrl: v.mediaUrl || hostedMediaSrc(v) || hostedMediaById.get(String(v.id || "")) || "",
       })),
     };
     const facts = [
@@ -933,6 +951,7 @@ async function main() {
       pornstars: Array.isArray(v.pornstars) ? v.pornstars : [],
       quality: v.quality && typeof v.quality === "object" ? v.quality : null,
       thumb: v.default_thumb?.src || "",
+      mediaUrl: v.mediaUrl || hostedMediaSrc(v) || "",
     })),
     topics: [
       ...homeTopics.slice(0, 24).map((t) => ({
