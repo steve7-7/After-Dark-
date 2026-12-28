@@ -60,6 +60,37 @@ describe("verification tags", () => {
     expect(html.indexOf(juicyads.content)).toBeLessThan(html.indexOf("</head>"));
   });
 
+  it("keeps page-level SEO controls independent of verification tags in shell()", () => {
+    const canonical = "https://afterdark.hyper.co.ke/watch/some-clip-AAAAAAAAAAA/";
+    const html = shell({ title: "t", description: "d", canonical, body: "", robots: "noindex,follow" });
+    // Exactly one robots directive and one canonical, carrying the caller's
+    // values verbatim — verification insertion must not alter either.
+    expect(html.match(/<meta name="robots"[^>]*>/g)).toEqual(['<meta name="robots" content="noindex,follow">']);
+    expect(html.match(/<link rel="canonical"[^>]*>/g)).toEqual([`<link rel="canonical" href="${canonical}">`]);
+    for (const tag of VERIFICATION_TAGS) {
+      expect(html.split(`name="${tag.name}"`).length - 1).toBe(1);
+      expect(hasVerificationTag(html, tag)).toBe(true);
+    }
+    const indexed = shell({ title: "t", description: "d", canonical, body: "" });
+    expect(indexed.match(/<meta name="robots"[^>]*>/g)).toEqual(['<meta name="robots" content="index,follow">']);
+  });
+
+  it("never alters robots/canonical while repairing a stale verification tag", () => {
+    const input = `<html><head><meta charset="utf-8">` +
+      `<meta name="robots" content="index,follow,max-image-preview:large">` +
+      `<link rel="canonical" href="https://example.test/watch/x/">` +
+      `<meta name="juicyads-site-verification" content="STALE-TOKEN"></head><body></body></html>`;
+    const { html, added } = ensureVerificationTags(input);
+    expect(added.map((t) => t.name)).toEqual(["juicyads-site-verification", "google-site-verification"]);
+    // SEO controls byte-for-byte intact.
+    expect(html).toContain('<meta name="robots" content="index,follow,max-image-preview:large">');
+    expect(html).toContain('<link rel="canonical" href="https://example.test/watch/x/">');
+    // Stale content replaced: exactly one JuicyAds tag, the correct one.
+    expect(html.split('name="juicyads-site-verification"').length - 1).toBe(1);
+    expect(html).not.toContain("STALE-TOKEN");
+    expect(hasVerificationTag(html, juicyads)).toBe(true);
+  });
+
   it("recognises hand-edited markup (attribute order, quotes, self-closing slash)", () => {
     const html = `<head><meta content='${juicyads.content}' name='juicyads-site-verification' /></head>`;
     expect(hasVerificationTag(html, juicyads)).toBe(true);

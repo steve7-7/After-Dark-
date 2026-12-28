@@ -50,21 +50,32 @@ export function hasVerificationTag(html, { name, content }) {
 
 /**
  * Insert any missing verification tags immediately after `<head>`.
- * Existing tags are left untouched (never duplicated). Returns the new HTML
+ * Correct existing tags are left untouched; a same-named tag carrying stale
+ * or wrong content is removed (only ever that exact name) so each
+ * verification name ends up present exactly once, with the right content.
+ * Nothing else in the document is altered — in particular page-level SEO
+ * controls (robots, canonical) are never touched. Returns the new HTML
  * plus the tags that had to be added, so callers can log what happened.
  */
 export function ensureVerificationTags(html) {
-  const added = VERIFICATION_TAGS.filter((tag) => !hasVerificationTag(html, tag));
+  const added = [];
+  let out = html;
+  for (const tag of VERIFICATION_TAGS) {
+    if (hasVerificationTag(out, tag)) continue;
+    const nameRe = attrPattern("name", tag.name);
+    out = out.replace(/<meta\b[^>]*>/gi, (meta) => (nameRe.test(meta) ? "" : meta));
+    added.push(tag);
+  }
   if (!added.length) return { html, added };
 
   const markup = added
     .map(({ name, content }) => `<meta name="${name}" content="${escapeAttr(content)}">`)
     .join("\n");
 
-  if (/<head[^>]*>/i.test(html)) {
-    return { html: html.replace(/<head[^>]*>/i, (open) => `${open}\n${markup}`), added };
+  if (/<head[^>]*>/i.test(out)) {
+    return { html: out.replace(/<head[^>]*>/i, (open) => `${open}\n${markup}`), added };
   }
   // No <head> at all: put the tags at the top of the document rather than drop
   // them. Every generated page has a head, so this is only a safety net.
-  return { html: `${markup}\n${html}`, added };
+  return { html: `${markup}\n${out}`, added };
 }
