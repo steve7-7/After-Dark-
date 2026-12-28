@@ -158,10 +158,11 @@ describe("hosted listing thumbnails", () => {
     expect(videoSitemap).toContain("<video:duration>600</video:duration>");
     expect(videoSitemap).toContain("<video:publication_date>2026-01-15T10:00:00Z</video:publication_date>");
 
-    // robots.txt advertises both sitemaps for crawler discovery.
+    // robots.txt advertises both sitemaps and the RSS feed for discovery.
     const robots = await read(dist, "robots.txt");
     expect(robots).toContain(`Sitemap: ${BASE}/sitemap.xml`);
     expect(robots).toContain(`Sitemap: ${BASE}/video-sitemap.xml`);
+    expect(robots).toContain(`Feed: ${BASE}/feed.xml`);
   });
 
   it("keeps the provider thumbnail URL for rows with no hosted copy", async () => {

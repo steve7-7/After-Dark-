@@ -1312,6 +1312,8 @@ Allow: /
 
 Sitemap: ${BASE}/sitemap.xml
 Sitemap: ${BASE}/video-sitemap.xml
+# RSS feed of the newest listings (rebuilt every deploy)
+Feed: ${BASE}/feed.xml
 `);
 
   // 8) llms.txt — the llms.txt convention: a plain-markdown overview of the
